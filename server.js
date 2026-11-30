@@ -9515,9 +9515,10 @@ function _isChangeRequest(req) {
   return String(req.query && req.query.send) === '1';   // 带 ?send=1 的 GET 会真的发东西 (例如立刻发面试日报)
 }
 // 总监发客服短信不用审批: 手机短信 (/phone-sms) 和 SMS Inbox 上发一条短信要用到的接口
-// (翻译、传图、发送、撤回还没发出的、标已读) 直接放行。备注 / 标签 / 群发 / 设置等仍要审批。
+// (翻译、传图、发送、撤回还没发出的、标已读) 和改号码的备注名 / 备注 直接放行。标签 / 群发 / 设置等仍要审批。
 const _CS_SMS_SEND_POST = new Set([
   '/api/device-sms/translate', '/api/device-sms/retranslate', '/api/device-sms/media', '/api/device-sms/send',
+  '/api/device-sms/notes',
   '/api/sms/translate', '/api/sms/translate-batch', '/api/sms/upload-media', '/api/sms/start-thread'
 ]);
 function _isCsSmsSend(req, p) {
