@@ -9515,11 +9515,12 @@ function _isChangeRequest(req) {
   return String(req.query && req.query.send) === '1';   // 带 ?send=1 的 GET 会真的发东西 (例如立刻发面试日报)
 }
 // 总监发客服短信不用审批: 手机短信 (/phone-sms) 和 SMS Inbox 上发一条短信要用到的接口
-// (翻译、传图、发送、撤回还没发出的、标已读) 和改号码的备注名 / 备注 / 标签、关闭会话、翻译语言 直接放行。群发 / 设置等仍要审批。
+// (翻译、传图、发送、撤回还没发出的、标已读) 和改号码的备注名 / 备注 / 标签、关闭会话、翻译语言, 以及 SMS Inbox 群发 直接放行 (群发照样过 AI 合规审核)。设置等仍要审批。
 const _CS_SMS_SEND_POST = new Set([
   '/api/device-sms/translate', '/api/device-sms/retranslate', '/api/device-sms/media', '/api/device-sms/send',
   '/api/device-sms/notes',
-  '/api/sms/translate', '/api/sms/translate-batch', '/api/sms/upload-media', '/api/sms/start-thread'
+  '/api/sms/translate', '/api/sms/translate-batch', '/api/sms/upload-media', '/api/sms/start-thread',
+  '/api/sms/broadcast'
 ]);
 function _isCsSmsSend(req, p) {
   if (req.method === 'POST' && _CS_SMS_SEND_POST.has(p)) return true;
@@ -41711,8 +41712,8 @@ app.post('/api/sms/broadcast', requireAdmin, requireRole('admin'), async (req, r
     if (!message || !message.trim()) return res.status(400).json({ error: 'message required' });
     if (phones.length > 100) return res.status(400).json({ error: 'Max 100 recipients per broadcast' });
 
-    // 🛡️ AI 合规审核: 客服(非 admin)群发前先过 red-flag 检查, 命中即整批拦截并短信通知 admin
-    if (req.userRole !== 'admin') {
+    // 🛡️ AI 合规审核: 客服(非 admin)和 director (群发不用审批了) 群发前先过 red-flag 检查, 命中即整批拦截并短信通知 admin
+    if (req.userRole !== 'admin' || req.needsApproval) {
       const review = await aiReviewOutboundSms(message.trim());
       if (review && review.ok === false) {
         recordAiBlockAndNotify({
