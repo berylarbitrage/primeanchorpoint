@@ -9515,7 +9515,7 @@ function _isChangeRequest(req) {
   return String(req.query && req.query.send) === '1';   // 带 ?send=1 的 GET 会真的发东西 (例如立刻发面试日报)
 }
 // 总监发客服短信不用审批: 手机短信 (/phone-sms) 和 SMS Inbox 上发一条短信要用到的接口
-// (翻译、传图、发送、撤回还没发出的、标已读) 和改号码的备注名 / 备注 / 标签 直接放行。群发 / 设置等仍要审批。
+// (翻译、传图、发送、撤回还没发出的、标已读) 和改号码的备注名 / 备注 / 标签、关闭会话 直接放行。群发 / 设置等仍要审批。
 const _CS_SMS_SEND_POST = new Set([
   '/api/device-sms/translate', '/api/device-sms/retranslate', '/api/device-sms/media', '/api/device-sms/send',
   '/api/device-sms/notes',
@@ -9525,10 +9525,10 @@ function _isCsSmsSend(req, p) {
   if (req.method === 'POST' && _CS_SMS_SEND_POST.has(p)) return true;
   if (req.method === 'DELETE' && /^\/api\/device-sms\/outbox\/\d+$/.test(p)) return true;
   if (req.method === 'POST' && /^\/api\/sms\/threads\/\d+\/(messages|read|retry\/\d+)$/.test(p)) return true;
-  // 打开会话自动标已读 / 标为未读, 以及标签弹窗 (标签 / 会什么语言 / 打分 / 所在州 / 备注名 / 备注) 直接放行;
-  // 带了别的字段 (关闭会话、翻译语言、自动翻译等) 照样审批
+  // 打开会话自动标已读 / 标为未读、关闭 / 重新打开会话, 以及标签弹窗 (标签 / 会什么语言 / 打分 / 所在州 / 备注名 / 备注) 直接放行;
+  // 带了别的字段 (翻译语言、自动翻译等) 照样审批
   if (req.method === 'POST' && p === '/api/device-sms/peer') {
-    const OK = ['peer', 'read', 'tags', 'spoken_langs', 'ratings', 'us_state', 'alias', 'note'];
+    const OK = ['peer', 'read', 'status', 'tags', 'spoken_langs', 'ratings', 'us_state', 'alias', 'note'];
     const keys = Object.keys(req.body || {});
     return keys.some(k => k !== 'peer') && keys.every(k => OK.includes(k));
   }
