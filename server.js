@@ -9515,7 +9515,9 @@ function _isChangeRequest(req) {
   return String(req.query && req.query.send) === '1';   // 带 ?send=1 的 GET 会真的发东西 (例如立刻发面试日报)
 }
 // 总监发客服短信不用审批: 手机短信 (/phone-sms) 和 SMS Inbox 上发一条短信要用到的接口
-// (翻译、传图、发送、撤回还没发出的、标已读) 和改号码的备注名 / 备注 / 标签、关闭会话、翻译语言, 以及 SMS Inbox 群发 直接放行 (群发照样过 AI 合规审核)。设置等仍要审批。
+// (翻译、传图、发送、撤回还没发出的、标已读) 和改号码的备注名 / 备注 / 标签、关闭会话、翻译语言, 以及 SMS Inbox 群发 直接放行 (群发照样过 AI 合规审核)。
+// 手机短信 ⚙ 设置 (加号码 / 改备注名、生成配对码、设备改名 / 归号、双卡归号、认号码、停用设备) 也直接放行;
+// 「清空服务器上所有手机短信」不可撤销, 仍要审批。
 const _CS_SMS_SEND_POST = new Set([
   '/api/device-sms/translate', '/api/device-sms/retranslate', '/api/device-sms/media', '/api/device-sms/send',
   '/api/device-sms/notes',
@@ -9524,6 +9526,9 @@ const _CS_SMS_SEND_POST = new Set([
 ]);
 function _isCsSmsSend(req, p) {
   if (req.method === 'POST' && _CS_SMS_SEND_POST.has(p)) return true;
+  if (req.method === 'POST' && (p === '/api/device-sms/lines' || p === '/api/device-sms/devices'
+    || /^\/api\/device-sms\/devices\/\d+(\/identify|\/sims\/[^/]+(\/identify)?)?$/.test(p))) return true;
+  if (req.method === 'DELETE' && /^\/api\/device-sms\/devices\/\d+$/.test(p)) return true;
   if (req.method === 'DELETE' && /^\/api\/device-sms\/outbox\/\d+$/.test(p)) return true;
   if (req.method === 'POST' && /^\/api\/sms\/threads\/\d+\/(messages|read|retry\/\d+)$/.test(p)) return true;
   // 打开会话自动标已读 / 标为未读、关闭 / 重新打开会话、翻译语言 (对方 / 我的, 跟自动翻译开关一起存),
