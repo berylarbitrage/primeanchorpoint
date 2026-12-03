@@ -1282,7 +1282,7 @@ function _bsInvRowHtml(box, it, i, showNo, canDel) {
       <div style="display:flex;gap:.3rem">
         <input type="date" class="bs-bx-pstart" title="账期开始" value="${esc(it.ps)}" onchange="bsInvItemField(${box.id},${i},'ps',this.value)" style="flex:1;min-width:0;padding:.3rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.78rem">
         <input type="date" class="bs-bx-pend" title="账期结束" value="${esc(it.pe)}" onchange="bsInvItemField(${box.id},${i},'pe',this.value)" style="flex:1;min-width:0;padding:.3rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.78rem">
-        <input type="number" step="0.01" class="bs-bx-inv-amt" placeholder="这张金额" title="这张发票对应的金额" value="${esc(it.amt)}" onchange="bsInvItemField(${box.id},${i},'amt',this.value)" style="flex:0 0 96px;padding:.3rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.78rem">
+        <input type="number" step="0.01" class="bs-bx-inv-amt" placeholder="这张金额" title="这张发票对应的金额" value="${esc(it.amt)}" oninput="bsInvItemField(${box.id},${i},'amt',this.value)" style="flex:0 0 96px;padding:.3rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.78rem">
       </div>
     </div>`;
 }
@@ -1350,9 +1350,11 @@ function _bsInvAutoFill(box, mode) {
     const w = wraps[i];
     const fillAmt = mode === 'full' ? Number(info.subtotal)
       : _bsAmtMode(box) === 'emp' && box.pay_portion === 'full' ? Number(_bsWorkerWage(box, info, it)) : 0;
-    if (!String(it.amt).trim() && fillAmt > 0) {
+    // 正在输入的框 (清空了重打) 不要自动塞回发票金额
+    const a = w && w.querySelector('.bs-bx-inv-amt');
+    if (!String(it.amt).trim() && fillAmt > 0 && !(a && a === document.activeElement)) {
       it.amt = fillAmt.toFixed(2); changed = true;
-      const a = w && w.querySelector('.bs-bx-inv-amt'); if (a) a.value = it.amt;
+      if (a) a.value = it.amt;
     }
     if (!it.ps && !it.pe && info.period_start && info.period_end) {
       it.ps = info.period_start; it.pe = info.period_end; changed = true;
