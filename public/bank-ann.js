@@ -1450,20 +1450,31 @@ function _bsAnnCheckHtml(box, items, mode) {
             : `<div style="color:#dc2626;font-weight:700;padding-left:1.1rem">💰 ${calc} → ⚠️ 多付了 ${money(-left)}（超过这张工资 ${money(wage)}）</div>`;
         }
       } else {
-        // 只有一张发票: 银行金额(扣掉车补/介绍费/其他) 和发票上的工资比; 多张才看各张填的
-        const paid = many ? filled : Math.round((Math.abs(Number(box.amount) || 0) - _bsExtras(box).sum) * 100) / 100;
-        if (paid > 0 && Math.abs(paid - wage) >= 0.01) probs.push(`金额差 ${money(Math.abs(paid - wage))}（${esc(who)} 这张工资 ${money(wage)}，${many ? '填了' : '银行实付'} ${money(paid)}）`);
+        // 手填的「这张金额」和发票上的工资比; 只有一张发票再拿银行实付(扣掉车补/介绍费/其他)比
+        const bad = [];
+        if (filled > 0 && Math.abs(filled - wage) >= 0.01) bad.push(`这张金额填了 ${money(filled)}，${esc(who)} 这张工资 ${money(wage)}，差 ${money(Math.abs(filled - wage))}`);
+        if (!many) {
+          const paid = Math.round((Math.abs(Number(box.amount) || 0) - _bsExtras(box).sum) * 100) / 100;
+          if (paid > 0 && Math.abs(paid - wage) >= 0.01) bad.push(`银行实付 ${money(paid)}，${esc(who)} 这张工资 ${money(wage)}，差 ${money(Math.abs(paid - wage))}`);
+        }
+        if (bad.length) probs.push(...bad);
         else oks.push(`${esc(who)} 工资 ${money(wage)}`);
         if (others.length) probs.push(`这张之前已经付过 ${others.map(o => `${money(o.amt)}（${esc(o.date.slice(5) || '?')}）`).join('、')}，这笔又选了全额，检查是不是重复付了`);
       }
     }
     if (mode === 'full') {
-      // 金额: 单张发票 = 银行金额(扣掉车补/介绍费/其他) 和系统发票金额比; 多张用各张填的金额
-      const amt = many ? (parseFloat(it.amt) || 0)
-        : Math.round((Math.abs(Number(box.amount) || 0) - _bsExtras(box).sum) * 100) / 100;
-      if (amt && info.subtotal) {
-        if (Math.abs(amt - info.subtotal) < 0.01) oks.push('金额');
-        else probs.push(`金额差 ${money(Math.abs(amt - info.subtotal))}（发票 ${money(info.subtotal)}，${many ? '填了' : '银行实付'} ${money(amt)}）`);
+      // 金额: 手填的「这张金额」和系统发票金额比; 单张发票再拿银行实付(扣掉车补/介绍费/其他)比
+      if (info.subtotal) {
+        const sub = Number(info.subtotal);
+        const filled = parseFloat(it.amt);
+        const bad = [];
+        if (filled > 0 && Math.abs(filled - sub) >= 0.01) bad.push(`这张金额填了 ${money(filled)}，系统发票是 ${money(sub)}，差 ${money(Math.abs(filled - sub))}`);
+        if (!many) {
+          const paid = Math.round((Math.abs(Number(box.amount) || 0) - _bsExtras(box).sum) * 100) / 100;
+          if (paid > 0 && Math.abs(paid - sub) >= 0.01) bad.push(`银行实付 ${money(paid)}，系统发票是 ${money(sub)}，差 ${money(Math.abs(paid - sub))}`);
+        }
+        if (bad.length) probs.push(...bad);
+        else if (filled > 0 || !many) oks.push('金额');
       }
       // 公司: 标注选的公司要和发票抬头一致 (去空格/大小写比较); 同名公司组
       // (Wecharmer=Nexware) 按同一家算
