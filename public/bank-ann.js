@@ -1284,6 +1284,7 @@ function _bsInvRowHtml(box, it, i, showNo, canDel) {
         <input type="date" class="bs-bx-pend" title="账期结束" value="${esc(it.pe)}" onchange="bsInvItemField(${box.id},${i},'pe',this.value)" style="flex:1;min-width:0;padding:.3rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.78rem">
         <input type="number" step="0.01" class="bs-bx-inv-amt" placeholder="这张金额" title="这张发票对应的金额" value="${esc(it.amt)}" oninput="bsInvItemField(${box.id},${i},'amt',this.value)" style="flex:0 0 96px;padding:.3rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.78rem">
       </div>
+      ${_bsPayeeKind(box) === 'wagereturn' ? '<div class="bs-wr-pick" style="margin-top:.3rem"></div>' : ''}
     </div>`;
 }
 function _bsInvItemsHtml(box) {
@@ -1333,10 +1334,43 @@ async function _bsAnnCheckRun(boxId) {
   }
   if (box.id !== _annOpenId) return;
   _bsInvAutoFill(box, mode);
+  _bsWrPickRender(box);
   el.innerHTML = _bsAnnCheckHtml(box, items, mode);
   _bsAutoSameCompanyNote(box, items);
   // 只认金额的木板客户 (48): 发票金额查回来后才知道对不对得上, 备注框提示和行内徽章跟着刷新
   if (_bsPalletAmountOnly(box)) { bsRefreshNoteState(box.id); annRefreshChip(box); }
+}
+// 员工工资退回款: 发票号查到后列出这张发票上的每个人和金额, 选一个 → 「这张金额」填上他的工资
+function _bsWrPickRender(box) {
+  if (_bsPayeeKind(box) !== 'wagereturn') return;
+  const items = _bsInvItems(box);
+  const wraps = document.querySelectorAll(`.bs-box-item[data-id="${box.id}"] .bs-inv-item`);
+  items.forEach((it, i) => {
+    const el = wraps[i] && wraps[i].querySelector('.bs-wr-pick');
+    if (!el) return;
+    const info = _bsInvCheckCache[String(it.inv || '').trim().toUpperCase()];
+    const ws = info && info.found && Array.isArray(info.workers) ? info.workers : [];
+    if (!ws.length) { el.innerHTML = ''; return; }
+    const cur = String(it.who || '').trim();
+    const k = _bsCashKey(cur);
+    const opts = ws.map(w => `<option value="${esc(w.name)}"${k && _bsCashKey(w.name) === k ? ' selected' : ''}>${esc(w.name)} — ${money(w.amt)}</option>`).join('');
+    el.innerHTML = `<select class="bs-bx-wr-who" title="选这笔退回的是发票上哪个人的工资" onchange="bsWrPick(${box.id},${i},this.value)" style="width:100%;box-sizing:border-box;padding:.3rem .4rem;border:1px solid ${cur ? 'var(--gray-200)' : '#f59e0b'};border-radius:6px;font-size:.8rem;background:#fff">
+      <option value="">— 选退回的是谁的工资（发票上 ${ws.length} 人）—</option>${opts}</select>`;
+  });
+}
+function bsWrPick(boxId, idx, name) {
+  const box = _bsBoxList.find(b => b.id === boxId); if (!box) return;
+  const items = _bsInvItems(box); const it = items[idx]; if (!it) return;
+  const info = _bsInvCheckCache[String(it.inv || '').trim().toUpperCase()];
+  it.who = String(name || '');
+  const w = name && info && Array.isArray(info.workers) ? info.workers.find(x => x.name === name) : null;
+  it.amt = w ? Number(w.amt).toFixed(2) : '';
+  const wrap = document.querySelectorAll(`.bs-box-item[data-id="${boxId}"] .bs-inv-item`)[idx];
+  const a = wrap && wrap.querySelector('.bs-bx-inv-amt'); if (a) a.value = it.amt;
+  const sel = wrap && wrap.querySelector('.bs-bx-wr-who'); if (sel) sel.style.borderColor = name ? 'var(--gray-200)' : '#f59e0b';
+  _bsInvItemsSave(box, items);
+  const sumEl = document.querySelector(`.bs-box-item[data-id="${boxId}"] .bs-inv-sum`);
+  if (sumEl) sumEl.innerHTML = _bsInvSumLineHtml(box, items);
 }
 // 发票号在系统里查到了 → 空着的「这张金额」/账期自动填上发票的数 (已填的不动),
 // 合计行跟着自动算。只认工资发票的 (exist) 不带金额, 只补账期。
@@ -1460,6 +1494,18 @@ function _bsAnnCheckHtml(box, items, mode) {
         if (bad.length) probs.push(...bad);
         else oks.push(`${esc(who)} 工资 ${money(wage)}`);
         if (others.length) probs.push(`这张之前已经付过 ${others.map(o => `${money(o.amt)}（${esc(o.date.slice(5) || '?')}）`).join('、')}，这笔又选了全额，检查是不是重复付了`);
+      }
+    }
+    if (_bsPayeeKind(box) === 'wagereturn' && Array.isArray(info.workers) && info.workers.length) {
+      const who = String(it.who || '').trim();
+      const wage = who ? _bsWorkerWage(box, info, it) : null;
+      if (!who) probs.push('选一下退回的是发票上哪个人的工资');
+      else if (wage == null) probs.push(`发票上没有「${esc(who)}」`);
+      else {
+        oks.push(`${esc(who)} 这张工资 ${money(wage)}`);
+        const bank = Math.abs(Number(box.amount) || 0);
+        if (!many && bank > 0 && Math.abs(bank - wage) >= 0.01) paidLine = `<div style="color:#b45309;padding-left:1.1rem">银行退回 ${money(bank)}，${esc(who)} 这张工资 ${money(wage)}，${bank > wage ? '多' : '少'} ${money(Math.abs(bank - wage))}</div>`;
+        else if (!many && bank > 0) paidLine = `<div style="color:#059669;padding-left:1.1rem">✅ 银行退回 ${money(bank)} = ${esc(who)} 这张工资</div>`;
       }
     }
     if (mode === 'full') {
