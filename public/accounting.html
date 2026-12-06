@@ -2880,6 +2880,64 @@ async function refTransferSave(id) {
     if (_refList.length) loadRefList();
   } catch (e) { toast(e.message || '操作失败', true); }
 }
+// ── 录入查重: 已经在上班中的有同名 / 同手机号 → 弹窗选 换仓库 / 兼职 / 不是同一个人 ──
+// 返回 null = 照常新增; false = 取消; {id, type:'transfer'|'parttime', end} = 合并进那条
+async function _raDupPick(name, phone) {
+  let items = [];
+  try { const j = await api(`/api/acct/referral-dup-check?name=${encodeURIComponent(name)}&phone=${encodeURIComponent(phone)}`); items = (j && j.items) || []; } catch (e) { items = []; }
+  if (!items.length) return null;
+  return new Promise(done => {
+    const ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:97;display:flex;align-items:center;justify-content:center;padding:16px';
+    const who = x => x.hr_self ? `HR 自己招的${x.hr_name ? ' · ' + x.hr_name : ''}` : x.foreman_name ? `工头 ${x.foreman_name}` : '';
+    const today = _refYmd(new Date());
+    ov.innerHTML = `<div class="card" style="max-width:540px;width:100%;padding:1.1rem 1.2rem;max-height:92vh;overflow:auto">
+      <div style="font-weight:800;color:#c2410c;font-size:1rem;margin-bottom:.3rem">⚠ 这个人已经在上班了（重复）</div>
+      <div style="font-size:.78rem;color:var(--g500);margin-bottom:.5rem">上班中的介绍里有${items.some(x => x.match.includes('phone')) ? '同一个手机号' : ''}${items.some(x => x.match.includes('phone')) && items.some(x => x.match.includes('name')) ? ' / ' : ''}${items.some(x => x.match.includes('name')) ? '同名' : ''}的：</div>
+      ${items.map((x, i) => `<label style="display:flex;gap:.5rem;align-items:flex-start;border:1px solid #fed7aa;background:#fff7ed;border-radius:8px;padding:.45rem .6rem;margin-bottom:.35rem;cursor:pointer;font-size:.8rem;line-height:1.55">
+        <input type="radio" name="raDupRef" value="${x.id}" ${i === 0 ? 'checked' : ''} style="margin-top:3px"${items.length === 1 ? ' hidden' : ''}>
+        <div><b>#${x.id} ${esc(x.worker_name || '—')}</b> · 📞 ${esc(x.worker_phone || '')} <span style="color:#c2410c;font-size:.72rem">（${x.match.map(m => m === 'phone' ? '手机号一样' : '名字一样').join('、')}）</span>
+          <div style="color:var(--g500)">🏭 ${esc(x.warehouse_name || '?')}${x.job_title ? ` · ${esc(x.job_title)}` : ''}</div>
+          <div style="color:var(--g500)">${esc(x.work_start_date)} 开始上班${x.worker_wage ? ` · 💵 ${esc(x.worker_wage)}` : ''}${who(x) ? ` · ${esc(who(x))}` : ''}</div></div></label>`).join('')}
+      <div style="font-weight:700;font-size:.84rem;margin:.6rem 0 .3rem">是哪种情况？</div>
+      <label style="display:block;border:1px solid var(--g200);border-radius:8px;padding:.45rem .6rem;margin-bottom:.35rem;cursor:pointer;font-size:.8rem;line-height:1.55">
+        <input type="radio" name="raDupType" value="transfer" checked> <b>1. 🔁 换仓库</b>（之前的仓库不干了）
+        <div style="color:var(--g500);margin-left:1.3rem">之前那个仓库标「中途不去了」，仓库 / 岗位 / 工资换成这次填的，<b>合并进原来那条，推荐金接着之前的周数算</b>（不另算过面试、第一周）。</div>
+        <div style="margin:.25rem 0 0 1.3rem">之前那个仓库最后上班那天 <input type="date" id="raDupEnd" value="${today}" style="font-size:.78rem;padding:.1rem .3rem"></div></label>
+      <label style="display:block;border:1px solid var(--g200);border-radius:8px;padding:.45rem .6rem;margin-bottom:.35rem;cursor:pointer;font-size:.8rem;line-height:1.55">
+        <input type="radio" name="raDupType" value="parttime"> <b>2. ➕ 兼职</b>（两个仓库都做）
+        <div style="color:var(--g500);margin-left:1.3rem">原来的上班信息不变，这次的仓库加成兼职仓库合并进去。同一周只算一张发票的推荐金，所以推荐金不受影响。</div></label>
+      <label style="display:block;border:1px dashed var(--g200);border-radius:8px;padding:.35rem .6rem;cursor:pointer;font-size:.76rem;color:var(--g500)">
+        <input type="radio" name="raDupType" value="new"> 不是同一个人（只是重名 / 号码巧合），照常新增一条</label>
+      <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:.8rem">
+        <button class="btn btn-outline" id="raDupCancel">取消</button><button class="btn" style="background:#ea580c;color:#fff" id="raDupOk">确定</button></div></div>`;
+    document.body.appendChild(ov);
+    const close = v => { ov.remove(); done(v); };
+    ov.querySelector('#raDupCancel').onclick = () => close(false);
+    ov.querySelector('#raDupOk').onclick = () => {
+      const type = (ov.querySelector('input[name="raDupType"]:checked') || {}).value;
+      if (type === 'new') return close(null);
+      const id = Number((ov.querySelector('input[name="raDupRef"]:checked') || {}).value);
+      const end = ov.querySelector('#raDupEnd').value;
+      if (type === 'transfer' && !/^\d{4}-\d{2}-\d{2}$/.test(end)) return toast('请填写之前那个仓库最后上班那天', true);
+      close({ id, type, end });
+    };
+  });
+}
+// 卡片「工作仓库」下面: 换过的仓库 (之前的标中途不去了) / 兼职仓库
+function _refWhHist(r) {
+  let h = []; try { h = JSON.parse(r.wh_history || '[]') || []; } catch (e) { h = []; }
+  if (!Array.isArray(h) || !h.length) return '';
+  const line = (ic, bg, bd, fg, html) => `<div style="margin-top:3px;font-size:.72rem;line-height:1.45;background:${bg};border:1px solid ${bd};color:${fg};border-radius:6px;padding:2px 7px">${ic} ${html}</div>`;
+  return h.map(e => {
+    const by = `<span style="color:var(--g400)">${esc(e.by || '')} ${esc(String(e.at || '').slice(0, 10))}</span>`;
+    if (e.type === 'transfer') {
+      const p = e.prev || {};
+      return line('🔁', '#fff7ed', '#fed7aa', '#9a3412', `<b>换仓库</b> · 之前 ${esc(p.warehouse_name || '?')}${p.job_title ? ` · ${esc(p.job_title)}` : ''}${p.worker_wage ? ` · ${esc(p.worker_wage)}` : ''} · <b>中途不去了</b>（做到 ${esc(p.end_date || '?')}）→ 换到 ${esc(e.warehouse_name || '?')} · 推荐金接着算 ${by}`);
+    }
+    return line('➕', '#f0f9ff', '#bae6fd', '#075985', `<b>兼职</b> · ${esc(e.warehouse_name || '?')}${e.job_title ? ` · ${esc(e.job_title)}` : ''}${e.worker_wage ? ` · 💵 ${esc(e.worker_wage)}` : ''}${e.interview_at ? ` · ${esc(String(e.interview_at).replace('T', ' ').slice(0, 16))} 面试` : ''} ${by}`);
+  }).join('');
+}
 function _refHrOf(r) {
   // HR 自己招的: 选了哪个 HR 就算谁的; 没选的按提交人 (提交人在 HR 名单里才算)
   if (r.hr_self) return r.hr_name || (REF_HRS.includes(r.hr_credit) ? r.hr_credit : '');
@@ -4282,7 +4340,7 @@ function renderRefList() {
           <div>${lbl('被介绍工人')}${person(r.worker_name, r.worker_phone, (r.worker_wage ? ` · <span style="color:#047857;font-weight:700">💵 ${esc(r.worker_wage)}</span>` : '') + attHtml)}${_refProfileChip(r)}${_refTransferChip(r)}</div>
         </div>
         <div>${lbl('工作仓库')}<div style="font-weight:700;font-size:.84rem;color:#0f172a;line-height:1.3">${esc(whMain)}</div>
-          ${whSub ? `<div style="font-size:.74rem;color:var(--g500);line-height:1.3">${esc(whSub)}</div>` : ''}${r.job_title ? `<div style="font-size:.72rem;color:#7c3aed;margin-top:2px">📌 ${esc(r.job_title)}</div>` : ''}</div>
+          ${whSub ? `<div style="font-size:.74rem;color:var(--g500);line-height:1.3">${esc(whSub)}</div>` : ''}${r.job_title ? `<div style="font-size:.72rem;color:#7c3aed;margin-top:2px">📌 ${esc(r.job_title)}</div>` : ''}${_refWhHist(r)}</div>
         <div>${lbl('面试')}<div style="font-size:.82rem;font-weight:600;white-space:nowrap;margin-bottom:3px">${esc((r.interview_at || '').replace('T', ' ')) || '—'}</div>${_refInterviewMarkCell(r)}</div>
         <div>${lbl(r.fee_unit === 'container' ? '介绍费 / 柜' : '介绍费 / 周')}${_refTwoTier(r)
           ? `<div style="font-size:.74rem;color:var(--g500);white-space:nowrap">第一周 <b style="color:#0f4c6b;font-size:.95rem">${money(r.first_week_amount)}</b></div><div style="font-size:.74rem;color:var(--g500);white-space:nowrap">之后 <b style="color:#0f4c6b;font-size:.95rem">${money(r.amount)}</b></div>`
@@ -5324,11 +5382,23 @@ async function submitRefAdd() {
     fd.append('transfer', document.getElementById('raTransfer').checked ? '1' : '0');
     if (_refEditId && _raRemove.size) fd.append('remove_attachments', JSON.stringify([..._raRemove]));
     [...document.getElementById('raFiles').files].forEach(f => fd.append('invoice', f));
-    const r = await fetch(_refEditId ? '/api/acct/referrals/' + _refEditId : '/api/acct/referrals',
+    // 新增: 先查这个人是不是已经在上班 (同名 / 同手机号) → 换仓库 / 兼职 就合并进原来那条, 不另建
+    let url = _refEditId ? '/api/acct/referrals/' + _refEditId : '/api/acct/referrals', mergeTxt = '';
+    if (!_refEditId) {
+      const pick = await _raDupPick(wName, document.getElementById('raWorkerPhone').value.trim());
+      if (pick === false) { btn.disabled = false; btn.textContent = '提交'; return; }
+      if (pick) {
+        fd.append('merge_type', pick.type);
+        fd.append('prev_end_date', pick.end || '');
+        url = `/api/acct/referrals/${pick.id}/merge`;
+        mergeTxt = pick.type === 'transfer' ? '🔁 已按换仓库合并进原来那条，推荐金接着算' : '➕ 已按兼职合并进原来那条';
+      }
+    }
+    const r = await fetch(url,
       { method: _refEditId ? 'PUT' : 'POST', headers: { 'Authorization': 'Bearer ' + TOKEN }, body: fd }).then(x => x.json());
     if (r.error) throw new Error(r.error);
     closeRefAdd();
-    toast(_refEditId ? '✅ 已保存' : '✅ 已提交，等待管理员核查');
+    toast(mergeTxt || (_refEditId ? '✅ 已保存' : '✅ 已提交，等待管理员核查'));
     loadRefList();
   } catch (e) { toast(e.message || '提交失败', true); }
   btn.disabled = false; btn.textContent = '提交';
