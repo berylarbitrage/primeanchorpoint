@@ -405,7 +405,7 @@ function foldAll(mode) {
   renderList();
 }
 function foldOne(k) { const key = D.rows[k].key; EXP.delete(key); COL.add(key); renderList(); }
-const PM_LABEL = { gusto: 'Gusto 入职', cash: '现金', check: '支票', zelle: 'Zelle', cashapp: 'Cash App', ach: 'ACH 转账', skip: '不用处理' };
+const PM_LABEL = { gusto: 'Gusto 入职', cash: '现金', check: '支票', zelle: 'Zelle', cashapp: 'Cash App', ach: 'ACH 转账', skip: '不用处理', buyout: '买断（不用付）' };
 
 function esc(s) { if (s == null) return ''; const d = document.createElement('div'); d.textContent = String(s); return d.innerHTML; }
 function money(v) { if (v == null) return ''; return '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -675,7 +675,7 @@ function card(w, k) {
         ${splitBox(w, k, pdis)}
         ${carBox(w, k, pdis)}
         ${payConfirm(w, k)}
-        ${hasEmp(w) ? '' : '<div class="muted" style="margin:-.2rem 0 .4rem;color:#b45309">① 先关联员工档案（实在没有就备注特例），再选付款方式</div>'}
+        ${hasEmp(w) || w.pay_method === 'buyout' ? '' : '<div class="muted" style="margin:-.2rem 0 .4rem;color:#b45309">① 先关联员工档案（实在没有就备注特例），再选付款方式</div>'}
         ${zelleLine(w, k)}
         <textarea ${dis} rows="2" placeholder="备注：支票抬头 / 现金谁给 …" onchange="save(${k},{pay_note:this.value})">${esc(w.pay_note)}</textarea>
         ${w.updated_by ? `<div class="muted">最后修改 ${esc(w.updated_by)} ${esc((w.updated_at || '').slice(0, 16))}</div>` : ''}
@@ -877,7 +877,7 @@ function whSelect(w, k, dis) {
   return `<select ${dis} style="width:100%;margin-bottom:.4rem" onchange="save(${k},{warehouse:this.value})" title="默认取发票的客户公司">
     ${opts.map(o => `<option ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
 }
-const PM_SHORT = { gusto: 'Gusto', cash: '现金', check: '支票', zelle: 'Zelle', cashapp: 'Cash App', ach: 'ACH', skip: '不用处理' };
+const PM_SHORT = { gusto: 'Gusto', cash: '现金', check: '支票', zelle: 'Zelle', cashapp: 'Cash App', ach: 'ACH', skip: '不用处理', buyout: '买断' };
 function zList(list) { return (list || []).map(z => `${z.type === 'ach' ? '路由 ' + esc(z.routing) + ' 账号 ' : z.type === 'check' ? '支票 #' : ''}${esc(z.account)}（${esc(z.name)}）`).join('、'); }
 // 付款方式下面: Zelle / Cash App 账号 (直接在这里填, 可以多个) + 以前用过的付款方式
 // 每个账号都要上传截图 (显示账号和名字的那一页), AI 读出账号 / 名字自动填上, 人再对照截图核对一遍
@@ -1078,7 +1078,7 @@ function carBox(w, k, pdis) {
         <button class="btn btn-blue btn-sm" onclick="carSave(${k})">保存</button></div></div>`;
   }
   // 还没选付款方式也能先加车补; 标了「不用处理」的不用
-  if (w.pay_method === 'skip' && !w.car_allow) return '';
+  if (['skip', 'buyout'].includes(w.pay_method) && !w.car_allow) return '';
   if (w.car_allow) return `<div style="margin:0 0 .4rem"><div class="row" style="margin:0;gap:.3rem;align-items:center"><span class="tag" style="background:#fef3c7;color:#92400e">🚗 ${esc(carDesc(w.car_allow, w))}</span>
     ${pdis ? '' : `<button class="btn btn-outline btn-sm" onclick="carEdit(${k})">修改</button><button class="btn btn-outline btn-sm" onclick="carOff(${k})">不要车补</button>`}</div>${carHoursHtml(w, k)}</div>`;
   return pdis ? '' : `<button class="btn btn-outline btn-sm" style="margin:0 0 .4rem" onclick="carEdit(${k})">＋ 车补</button>`;
@@ -1118,12 +1118,12 @@ function splitDesc(m1, m2, sp) {
 // 「怎么付」下面: 分两种方式付 (第二种方式 + 固定金额 / 比例, 剩下的走主要方式)
 const SPLIT = {};   // 正在编辑的: key → {m2, type, value, on, acc2}
 function splitBox(w, k, pdis) {
-  if (!w.pay_method || w.pay_method === 'skip') return '';
+  if (!w.pay_method || ['skip', 'buyout'].includes(w.pay_method)) return '';
   const ed = SPLIT[w.key];
   if (ed) {
     const S = `SPLIT[D.rows[${k}].key]`;
     // 第二种可以和主要方式一样: Zelle / Cash App / ACH 付到两个不同账号
-    const opts = Object.keys(PM_LABEL).filter(m => m !== 'skip' && (m !== w.pay_method || ['zelle', 'cashapp', 'ach'].includes(m)));
+    const opts = Object.keys(PM_LABEL).filter(m => !['skip', 'buyout'].includes(m) && (m !== w.pay_method || ['zelle', 'cashapp', 'ach'].includes(m)));
     const same = ed.m2 && ed.m2 === w.pay_method, sameAccs = same ? accsOf(w, ed.m2) : [];
     const sp = { type: ed.type, value: ed.value || 'X', on: ed.on, acc2: ed.acc2 };
     return `<div class="zbox" style="border-color:#c4b5fd;background:#faf5ff">
@@ -1544,9 +1544,10 @@ function pmBtns(w, k, pdis, sug) {
     const click = editing ? (m === editing ? '' : m === w.pay_method ? `delete ZEDIT[D.rows[${k}].key];renderList()` : `pickPay(${k},'${m}')`)
       : `pickPay(${k},'${w.pay_method === m ? '' : m}')`;
     const u = used[m];
-    const tip = [!hasEmp(w) ? '先关联员工档案，或备注没有档案的特例' : editing && m === w.pay_method ? '现在的付款方式，点一下取消填写' : '',
+    const bdis = m === 'buyout' && D.can_edit ? '' : pdis;   // 买断不用先关联档案
+    const tip = [m === 'buyout' ? '买断的员工不用付钱，付款清单里直接跳过（不用先关联员工档案）' : !hasEmp(w) ? '先关联员工档案，或备注没有档案的特例' : editing && m === w.pay_method ? '现在的付款方式，点一下取消填写' : '',
       u ? `之前用过 ${u.length} 次：${u.join('，')}` : ''].filter(Boolean).join('\n');
-    return `<button ${pdis} title="${esc(tip)}" class="${cls} ${sug === m && hasEmp(w) ? 'sug' : ''} ${u ? 'used' : ''}" ${click ? `onclick="${click}"` : ''}>${PM_LABEL[m]}${editing && m === w.pay_method && m !== editing ? '（现在）' : ''}${u ? `<span class="pmu">用过${u.length > 1 ? ' ' + u.length + '次' : ''}</span>` : ''}</button>`;
+    return `<button ${bdis} title="${esc(tip)}" class="${cls} ${sug === m && hasEmp(w) ? 'sug' : ''} ${u ? 'used' : ''}" ${click ? `onclick="${click}"` : ''}>${PM_LABEL[m]}${editing && m === w.pay_method && m !== editing ? '（现在）' : ''}${u ? `<span class="pmu">用过${u.length > 1 ? ' ' + u.length + '次' : ''}</span>` : ''}</button>`;
   }).join('');
 }
 function pickPay(k, m) {

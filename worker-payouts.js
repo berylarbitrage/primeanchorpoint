@@ -55,7 +55,7 @@ function itemsAmount(items) {
   return { amount, formula: parts.join('+') || `$${num(amount)}` };
 }
 
-const METHOD_LABEL = { gusto: 'Gusto', cash: '现金', check: '支票', zelle: 'Zelle', cashapp: 'Cash App', ach: 'ACH' };
+const METHOD_LABEL = { gusto: 'Gusto', cash: '现金', check: '支票', zelle: 'Zelle', cashapp: 'Cash App', ach: 'ACH', buyout: '买断' };
 
 // 收款方式那几行: 户主名字和工人对不上 (帮别人收) 才写户主
 // gusto = { name: Gusto 上的收款人, shared_with: [和谁共用这个 Gusto (几个人发给了同一个人)] }

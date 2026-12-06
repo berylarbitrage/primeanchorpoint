@@ -47923,7 +47923,7 @@ function _wobBuild() {
     // 全部做完才算: Gusto 三步都完成; Zelle / Cash App / ACH 的账号都审核通过了; 也没有还在等审核的
     const accOk = curAccs.length > 0 && curAccs.every(z => z.ok)
       && (!REG_TYPES.includes(w.pay_method2) || (accs2.length > 0 && accs2.every(z => z.ok)));
-    w.done = !!(w.employee || w.no_emp) && !w.pending_review && !w.pay_confirm && (w.pay_method === 'skip'
+    w.done = (w.pay_method === 'buyout' && !w.pay_confirm) || !!(w.employee || w.no_emp) && !w.pending_review && !w.pay_confirm && (w.pay_method === 'skip'
       || (!!w.pay_method && (w.pay_method === 'gusto' ? w.checklist.done : REG_TYPES.includes(w.pay_method) ? accOk : true)
         // 第二种方式: 账号 / 支票要审核通过; Gusto 要入职走完
         && (!REG_TYPES.includes(w.pay_method2) || (accs2.length > 0 && accs2.every(z => z.ok)))
@@ -47931,7 +47931,7 @@ function _wobBuild() {
       || (!w.pay_method && !!(w.gusto && w.gusto.link) && w.checklist.done));
     // 发票上的三种: 已定 = 全部做完; 进行中 = 选了付款方式但步骤 / 审核还没做完; 待定 = 还没选
     w.settled = w.done;
-    w.stage = w.done ? 'settled' : ((w.employee || w.no_emp) && (w.pay_method || (w.gusto && w.gusto.link))) ? 'progress' : 'pending';
+    w.stage = w.done ? 'settled' : (((w.employee || w.no_emp) && (w.pay_method || (w.gusto && w.gusto.link))) || w.pay_method === 'buyout') ? 'progress' : 'pending';
   }
   return { list, unmatched, bank };
 }
@@ -48139,7 +48139,7 @@ function _wobPendingChanges() {
   _wobCloseNoopChanges();
   const rows = db.prepare(`SELECT id, user_id, username, display_name, method, path, body, created_at FROM pending_changes
     WHERE status='pending' AND path LIKE '/api/acct/onboarding%' ORDER BY id`).all();
-  const PM = { gusto: 'Gusto 入职', cash: '现金', check: '支票', zelle: 'Zelle', cashapp: 'Cash App', ach: 'ACH 转账', skip: '不用处理', '': '不选' };
+  const PM = { gusto: 'Gusto 入职', cash: '现金', check: '支票', zelle: 'Zelle', cashapp: 'Cash App', ach: 'ACH 转账', skip: '不用处理', buyout: '买断（不用付）', '': '不选' };
   const empName = id => { const e = id && db.prepare('SELECT first_name, last_name, employee_id FROM employees WHERE id=?').get(id); return e ? `${e.first_name} ${e.last_name}${e.employee_id ? '（' + e.employee_id + '）' : ''}` : (id ? '#' + id : '无'); };
   const gName = u => { const c = u && db.prepare('SELECT name FROM gusto_contractors WHERE uuid=?').get(u); return c ? c.name : (u || '无'); };
   const evOf = id => db.prepare('SELECT id, kind, name, date FROM gusto_email_events WHERE id=?').get(parseInt(id, 10) || 0);
@@ -48565,8 +48565,8 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       if (b.pay_method2 !== undefined && m2 && m2 === next.pay_method && !ACC_TYPES.includes(m2))
         return res.status(400).json({ error: '两部分都是同一种方式的，只能是 Zelle / Cash App / ACH（付到两个不同账号）' });
       // 主要方式清空 / 不用处理 / 换成了跟第二种一样的 (又不是付到两个账号): 第二种跟着清掉
-      if (!next.pay_method || next.pay_method === 'skip' || (m2 === next.pay_method && !ACC_TYPES.includes(m2))) m2 = '';
-      if (m2 && (!wob.PAY_METHODS.includes(m2) || m2 === 'skip')) return res.status(400).json({ error: '第二种付款方式不对' });
+      if (!next.pay_method || ['skip', 'buyout'].includes(next.pay_method) || (m2 === next.pay_method && !ACC_TYPES.includes(m2))) m2 = '';
+      if (m2 && (!wob.PAY_METHODS.includes(m2) || ['skip', 'buyout'].includes(m2))) return res.status(400).json({ error: '第二种付款方式不对' });
       let sp = null;
       if (m2) {
         const raw = b.pay_split !== undefined ? b.pay_split : _wobJson(next.pay_split, null);
@@ -48642,11 +48642,12 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
     }
     // 第一步一律是关联员工档案: 没有已通过的档案不能选付款方式 (备注了「没有档案」特例的除外)
     // (审批重放不卡: 总监先选了付款方式、档案关联还在等审批时, 不管先同意哪个都能生效)
-    if (next.pay_method && next.pay_method !== (cur.pay_method || '') && !(next.employee_id && next.emp_ok) && !next.no_emp_note && !req.isApprovalReplay) {
+    // 买断的不用档案 (不用付钱)
+    if (next.pay_method && next.pay_method !== 'buyout' && next.pay_method !== (cur.pay_method || '') && !(next.employee_id && next.emp_ok) && !next.no_emp_note && !req.isApprovalReplay) {
       return res.status(400).json({ error: '先关联员工档案（并审核通过），或者备注没有档案的特例，再选付款方式' });
     }
     // 修改历史: 一条一条记下改了什么
-    const PM = { gusto: 'Gusto 入职', cash: '现金', check: '支票', zelle: 'Zelle', cashapp: 'Cash App', ach: 'ACH 转账', skip: '不用处理', '': '未选' };
+    const PM = { gusto: 'Gusto 入职', cash: '现金', check: '支票', zelle: 'Zelle', cashapp: 'Cash App', ach: 'ACH 转账', skip: '不用处理', buyout: '买断（不用付）', '': '未选' };
     const logs = [];
     const chg = (field, label, fmt) => { const a = cur[field] == null ? '' : cur[field], z = next[field] == null ? '' : next[field];
       if (String(a) !== String(z)) logs.push([label, `${fmt ? fmt(a) : (a || '空')} → ${fmt ? fmt(z) : (z || '空')}`]); };
@@ -49373,7 +49374,7 @@ function _payRows(invs) {
       const main = w ? (w.pay_method || (w.gusto && w.gusto.link ? 'gusto' : '')) : '';
       const accsOf = m => !w ? [] : m === 'zelle' ? w.zelle_accounts : m === 'cashapp' ? w.cashapp_accounts : m === 'ach' ? w.ach_accounts : m === 'check' ? w.check_accounts : [];
       // 分两种方式付: 按固定金额 (每周) / 比例拆成两段, 每段自己的收款账号
-      const m2 = w && main && main !== 'skip' ? w.pay_method2 : '', sp = w && w.pay_split;
+      const m2 = w && main && !['skip', 'buyout'].includes(main) ? w.pay_method2 : '', sp = w && w.pay_split;
       const left = m2 && sp && sp.type === 'fixed' ? fixedLeft(p.key, v.week, v.id, Number(sp.value) || 0) : null;
       const sameAcc = m2 && m2 === main && sp && sp.acc2;   // 同一种方式付到两个账号: ② 付到 acc2, ① 付到其他的
       const parts = wpay.splitAmount(amount, main, m2, sp, left)
@@ -49389,6 +49390,7 @@ function _payRows(invs) {
       const gustoDone = w && ((w.checklist && w.checklist.done) || w.first_payment);
       if (!w) reason = '入职页里找不到这个人';
       else if (main === 'skip') reason = '标了不用处理';
+      else if (main === 'buyout') reason = w.pay_confirm ? '买断：等 admin 确认' : '买断员工，不用付';
       else if (!main) reason = '付款方式待定';
       else if (w.pay_confirm) reason = '付款方式等 admin 确认';
       else if (parts.some(pt => REG_TYPES.includes(pt.method) && !pt.accounts.length))
@@ -49402,10 +49404,11 @@ function _payRows(invs) {
         invoice_number: v.invoice_number, name: p.name, formula, amount, method: parts[0] ? parts[0].method : main, accounts: parts[0] ? parts[0].accounts : [], parts, note: w.pay_note, gusto });
       const s = saved.get(v.id + '|' + p.key);
       const proofs = s ? _wobJson(s.proofs, []) : [];
+      const noPay = method === 'skip' || (method === 'buyout' && !w.pay_confirm);
       return { key: p.key, name: p.name, method: method === 'skip' ? 'skip' : method, method_text: methodText, amount, formula, text, reason, car,
         gusto: parts.some(pt => pt.method === 'gusto') ? gusto : null,
         account: parts.map(pt => _payAccText(pt.method, pt.accounts.length ? pt.accounts : pt.all)).filter(Boolean).join('\n'),
-        status: s ? s.status : method === 'skip' ? 'skip' : reason ? 'blocked' : 'ready',
+        status: s ? s.status : noPay ? 'skip' : reason ? 'blocked' : 'ready',
         payout: s ? { id: s.id, status: s.status, pay_text: s.pay_text, amount: s.amount, pay_method: s.pay_method,
           generated_at: s.generated_at, generated_by: s.generated_by, paid_at: s.paid_at, paid_by: s.paid_by, proofs, note: s.note || '', check_no: s.check_no || '' } : null,
         // 生成之后付款信息又改了 (换了账号 / 改了工时), 还没付的提示重新生成
