@@ -78,6 +78,12 @@ pre.txt.dim{color:var(--g400)}
 .empty{text-align:center;color:var(--g500);padding:2rem}
 .modal{position:fixed;inset:0;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center;z-index:2000;padding:16px}
 .modal .card{max-width:620px;width:100%;max-height:88vh;overflow:auto}
+.aiEng{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:.5rem;margin-bottom:.6rem}
+.aiEng>div{border:1px solid #e2e8f0;border-radius:8px;padding:.5rem .6rem;font-size:.82rem}
+.aiT{width:100%;border-collapse:collapse;font-size:.8rem}.aiT th,.aiT td{border-bottom:1px solid #e5e7eb;padding:.35rem .4rem;text-align:left;vertical-align:top}
+.aiT th{background:#f8fafc;color:#475569;font-size:.75rem}.aiT ul{margin:.1rem 0 0 1rem;padding:0}
+.aiV{display:inline-block;border-radius:999px;padding:0 .45rem;font-weight:700;font-size:.72rem}
+.aiV.ok{background:#dcfce7;color:#166534}.aiV.warn{background:#fef3c7;color:#92400e}.aiV.bad{background:#fee2e2;color:#991b1b}
 #imgView{position:fixed;inset:0;background:rgba(15,23,42,.88);display:none;align-items:center;justify-content:center;z-index:3000;cursor:zoom-out}
 #imgView img{max-width:94vw;max-height:92vh;border-radius:8px;background:#fff}
 </style>
@@ -138,6 +144,13 @@ pre.txt.dim{color:var(--g400)}
 <div class="modal" id="resModal" onclick="if(event.target===this)this.style.display='none'">
   <div class="card"><div id="resBody"></div>
     <div style="text-align:right;margin-top:.6rem"><button class="btn btn-blue" onclick="document.getElementById('resModal').style.display='none'">好的</button></div>
+  </div>
+</div>
+<div class="modal" id="aiModal" onclick="if(event.target===this)this.style.display='none'">
+  <div class="card" style="max-width:1100px;width:100%">
+    <div style="display:flex;align-items:center;gap:.5rem;margin-bottom:.4rem"><b style="font-size:1.05rem">🤖 AI 核对付款截图</b><span class="muted" id="aiSub"></span>
+      <button class="btn btn-outline btn-sm" style="margin-left:auto" onclick="document.getElementById('aiModal').style.display='none'">关闭</button></div>
+    <div id="aiBody"></div>
   </div>
 </div>
 <div id="imgView" onclick="this.style.display='none'"><img id="imgViewImg"></div>
@@ -544,7 +557,75 @@ async function invPdf(id, btn) {
     a.href = URL.createObjectURL(blob); a.download = m ? m[1] : 'invoice-paid.pdf';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    aiOpen(id);
   } finally { btn.disabled = false; btn.textContent = t; }
+}
+// ---- 🤖 AI 核对: 同一份资料给 Claude / ChatGPT / Muse 各看一遍 ----
+let AI = null;   // { id, info, res: {engine: {busy, result, err, at, by, cached}} }
+async function aiOpen(id) {
+  AI = { id, info: null, res: {} };
+  document.getElementById('aiModal').style.display = 'flex';
+  document.getElementById('aiBody').innerHTML = '<div class="muted">加载中…</div>';
+  const j = await api(`/api/acct/payouts/invoice/${id}/ai-check`);
+  if (!AI || AI.id !== id) return;
+  if (j.error) { document.getElementById('aiBody').innerHTML = `<div style="color:#b91c1c">${esc(j.error)}</div>`; return; }
+  AI.info = j;
+  for (const e of j.engines) {
+    AI.res[e.id] = e.result ? { result: e.result, at: e.at, by: e.by, stale: e.stale } : {};
+    if (e.configured && (!e.result || e.stale)) aiRun(e.id, false);
+  }
+  aiDraw();
+}
+async function aiRun(eng, force) {
+  const id = AI.id;
+  AI.res[eng] = { ...(AI.res[eng] || {}), busy: true, err: '' }; aiDraw();
+  const j = await api(`/api/acct/payouts/invoice/${id}/ai-check`, { method: 'POST', body: { engine: eng, force: !!force } }).catch(e => ({ error: e.message }));
+  if (!AI || AI.id !== id) return;
+  if (j.error) AI.res[eng] = { ...AI.res[eng], busy: false, err: j.error };
+  else if (j.result && j.result.error) AI.res[eng] = { ...AI.res[eng], busy: false, err: j.result.error + (j.result.raw ? '：' + j.result.raw.slice(0, 200) : '') };
+  else AI.res[eng] = { busy: false, result: j.result, at: j.at, by: j.by, cached: j.cached, stale: false };
+  aiDraw();
+}
+function aiDraw() {
+  if (!AI || !AI.info) return;
+  const I = AI.info, E = I.engines;
+  document.getElementById('aiSub').textContent = `${I.invoice_number} · ${I.people.length} 人 · ${I.images} 张截图`;
+  const vIcon = v => `<span class="aiV ${v}">${v === 'ok' ? '✓ 没问题' : v === 'bad' ? '✗ 有问题' : '⚠ 要看一下'}</span>`;
+  const cards = E.map(e => {
+    const r = AI.res[e.id] || {};
+    let body;
+    if (!e.configured) body = `<div class="muted">还没配置 API key</div><div class="muted" style="font-size:.72rem;margin-top:.2rem">${e.id === 'chatgpt' ? '在 Railway 环境变量加 OPENAI_API_KEY（可选 OPENAI_CHECK_MODEL）' : e.id === 'muse' ? '在 Railway 环境变量加 MUSE_API_KEY 和 MUSE_API_URL（OpenAI 兼容的 chat/completions 地址），可选 MUSE_MODEL' : '在 Railway 环境变量加 ANTHROPIC_API_KEY'}</div>`;
+    else if (r.busy) body = '<div class="muted">⏳ 正在看截图…（最多 3 分钟）</div>';
+    else if (r.err) body = `<div style="color:#b91c1c">出错：${esc(r.err)}</div>`;
+    else if (r.result) {
+      const rows = r.result.rows || [], bad = rows.filter(x => x.verdict === 'bad').length, warn = rows.filter(x => x.verdict === 'warn').length;
+      body = `<div style="margin-bottom:.25rem">${bad ? `<span class="aiV bad">${bad} 个有问题</span> ` : ''}${warn ? `<span class="aiV warn">${warn} 个要看</span> ` : ''}${!bad && !warn ? '<span class="aiV ok">全部没问题</span>' : ''}</div>
+        <div>${esc(r.result.summary)}</div>
+        ${(r.result.skipped || []).length ? `<div class="muted" style="font-size:.72rem">没看的截图：${esc(r.result.skipped.join('、'))}</div>` : ''}
+        <div class="muted" style="font-size:.72rem;margin-top:.25rem">${esc(r.result.model || '')} · ${fmtTime(r.at)}${r.by ? ' · ' + esc(r.by) : ''}${r.stale ? ' · <b style="color:#b45309">付款资料改过了</b>' : ''}</div>`;
+    } else body = '<div class="muted">还没跑</div>';
+    return `<div><div style="display:flex;align-items:center;margin-bottom:.3rem"><b>${esc(e.label)}</b>
+      ${e.configured && !r.busy ? `<button class="btn btn-outline btn-sm" style="margin-left:auto" onclick="aiRun('${e.id}', true)">${r.result ? '重新跑' : '跑'}</button>` : ''}</div>${body}</div>`;
+  }).join('');
+  const on = E.filter(e => e.configured);
+  const byN = id => new Map(((AI.res[id] || {}).result ? AI.res[id].result.rows : []).map(x => [x.n, x]));
+  const maps = Object.fromEntries(on.map(e => [e.id, byN(e.id)]));
+  const tbl = `<table class="aiT"><thead><tr><th style="width:15%">员工</th><th style="width:11%">系统里记的</th>${on.map(e => `<th>${esc(e.label)}</th>`).join('')}</tr></thead><tbody>` +
+    I.people.map(p => {
+      const cells = on.map(e => {
+        const x = maps[e.id].get(p.n);
+        if (!x) return `<td class="muted">${(AI.res[e.id] || {}).busy ? '…' : '—'}</td>`;
+        const seen = (x.seen || []).map(s => [s.img, s.payee, s.amount != null && s.amount !== '' ? '$' + s.amount : '', s.date, s.method, s.ref].filter(Boolean).join(' · ')).filter(Boolean);
+        return `<td>${vIcon(x.verdict)}${x.issues.length ? `<ul>${x.issues.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : ''}${seen.length ? `<div class="muted" style="font-size:.72rem;margin-top:.15rem">截图上：${seen.map(esc).join('<br>')}</div>` : ''}</td>`;
+      }).join('');
+      // 几个 AI 说法不一样: 标出来
+      const vs = on.map(e => (maps[e.id].get(p.n) || {}).verdict).filter(Boolean);
+      const split = new Set(vs).size > 1;
+      return `<tr${split ? ' style="background:#fffbeb"' : ''}><td><b>${esc(p.name)}</b>${split ? '<div style="color:#b45309;font-size:.72rem">AI 说法不一样</div>' : ''}</td>
+        <td style="font-size:.75rem">${esc(p.status)}<br>应付 ${p.due != null ? money(p.due) : money(p.invoice_amount)}<br>${p.shots} 张截图</td>${cells}</tr>`;
+    }).join('') + '</tbody></table>';
+  document.getElementById('aiBody').innerHTML = `<div class="aiEng">${cards}</div>${on.length ? tbl : ''}
+    <div class="muted" style="font-size:.72rem;margin-top:.4rem">AI 只是帮忙找问题，看错是可能的；标出来的地方请对照截图自己确认。同一张发票资料没变的话，用上次的结果，不会重复收费。</div>`;
 }
 async function downloadPdf() {
   const scope = document.getElementById('pdfScope').value;
