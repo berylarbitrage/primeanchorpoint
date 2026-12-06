@@ -47605,7 +47605,46 @@ function _wobPhoneIndex() {
 
 // Zelle 账号列表 (兼容旧的单账号两列)
 // 每张发票: 常规 / 加班工时、工资算式 (时薪 × 工时) 和总工资 (同一张发票的几行合起来); 页面上只显示正在看的那张
-function _wobPayLines(lines) {
+// 工资调整: 某张发票上这个人的工资加 / 减一笔钱, 必须写原因 (付款清单的金额跟着变)
+db.exec(`CREATE TABLE IF NOT EXISTS worker_pay_adjust (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name_key TEXT NOT NULL, invoice_id INTEGER NOT NULL,
+  amount REAL NOT NULL, note TEXT NOT NULL, by TEXT DEFAULT '', at TEXT DEFAULT ''
+)`);
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_wpa_key ON worker_pay_adjust(name_key, invoice_id)'); } catch (e) {}
+const _payAdjOf = (key, invId) => db.prepare('SELECT id, amount, note, by, at FROM worker_pay_adjust WHERE name_key=? AND invoice_id=? ORDER BY id').all(key, invId);
+const _payAdjFmt = a => `${a.amount < 0 ? '-' : '+'}调整$${Math.abs(Math.round(a.amount * 100) / 100)}`;
+const _payAdjPaid = (key, invId) => db.prepare("SELECT 1 FROM worker_payouts WHERE name_key=? AND invoice_id=? AND status='paid'").get(key, invId);
+// 加一笔调整 {key, invoice_id, amount (负数 = 减), note}; 会计 / admin / staff (客服 / 会计的修改照样要 director 审核)
+app.post('/api/acct/onboarding-adjust', requireAdmin, requireRole('accounting', 'admin', 'staff'), (req, res) => {
+  try {
+    const b = req.body || {};
+    const key = String(b.key || '').trim(), invId = parseInt(b.invoice_id, 10);
+    const amount = Math.round((Number(b.amount) || 0) * 100) / 100, note = String(b.note || '').trim().slice(0, 300);
+    if (!key || !invId) return res.status(400).json({ error: '缺少员工或发票' });
+    if (!amount) return res.status(400).json({ error: '填调整多少钱（减钱写负数，例如 -20）' });
+    if (Math.abs(amount) > 100000) return res.status(400).json({ error: '金额不对' });
+    if (!note) return res.status(400).json({ error: '调整工资必须写原因' });
+    const inv = db.prepare('SELECT invoice_number FROM invoices WHERE id=?').get(invId);
+    if (!inv) return res.status(404).json({ error: '找不到这张发票' });
+    if (_payAdjPaid(key, invId)) return res.status(400).json({ error: '这张发票这个人已经付款了，不能再调整（要先让 admin 撤销已付款）' });
+    const by = req.userName || '', now = new Date().toISOString();
+    const r = db.prepare('INSERT INTO worker_pay_adjust (name_key, invoice_id, amount, note, by, at) VALUES (?,?,?,?,?,?)').run(key, invId, amount, note, by, now);
+    _wobLog(key, by, '调整工资', `${inv.invoice_number} · ${amount < 0 ? '减' : '加'} $${Math.abs(amount)} · 原因：${note}`);
+    res.json({ ok: true, id: r.lastInsertRowid });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/acct/onboarding-adjust/:id/delete', requireAdmin, requireRole('accounting', 'admin', 'staff'), (req, res) => {
+  try {
+    const a = db.prepare('SELECT * FROM worker_pay_adjust WHERE id=?').get(parseInt(req.params.id, 10));
+    if (!a) return res.status(404).json({ error: '找不到这笔调整' });
+    if (_payAdjPaid(a.name_key, a.invoice_id)) return res.status(400).json({ error: '已经付款了，不能删调整（要先让 admin 撤销已付款）' });
+    db.prepare('DELETE FROM worker_pay_adjust WHERE id=?').run(a.id);
+    const inv = db.prepare('SELECT invoice_number FROM invoices WHERE id=?').get(a.invoice_id) || {};
+    _wobLog(a.name_key, req.userName || '', '删掉工资调整', `${inv.invoice_number || '#' + a.invoice_id} · ${a.amount < 0 ? '减' : '加'} $${Math.abs(a.amount)} · 原因：${a.note}`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+function _wobPayLines(lines, key) {
   const by = new Map();
   for (const l of lines || []) {
     const x = by.get(l.invoice_id) || { invoice_id: l.invoice_id, invoice_number: l.invoice_number, company: l.company, period_start: l.period_start, period_end: l.period_end, reg: 0, ot: 0, hours: 0, formula: [], amount: 0 };
@@ -47615,7 +47654,11 @@ function _wobPayLines(lines) {
   }
   const r2 = n => Math.round(n * 100) / 100;
   return [...by.values()].sort((a, b) => b.period_end.localeCompare(a.period_end))
-    .map(x => ({ ...x, reg: r2(x.reg), ot: r2(x.ot), hours: r2(x.hours), amount: r2(x.amount), formula: x.formula.join('+') }));
+    .map(x => {
+      const adjusts = key ? _payAdjOf(key, x.invoice_id) : [];
+      const adj = r2(adjusts.reduce((t, a) => t + a.amount, 0));
+      return { ...x, reg: r2(x.reg), ot: r2(x.ot), hours: r2(x.hours), amount: r2(x.amount), formula: x.formula.join('+'), adjusts, adj_total: adj, final: r2(x.amount + adj) };
+    });
 }
 // Elogistek 发票的车补天数: (常规 + 加班) / 8 四舍五入, 最多 7 天 (同一张发票的几行合起来);
 // 付款清单 / 入职页手动改过的那一周 (worker_car_weeks) 用改过的天数
@@ -47795,7 +47838,7 @@ function _wobBuild() {
       car_allow: _wobJson(s.car_allow, null),
       // Elogistek 的发票车补按工时自动算: 最近 4 张的工时 → 天数, 页面上给人看
       car_hours: _wobCarHours(p.lines, p.key),
-      pay_lines: _wobPayLines(p.lines),
+      pay_lines: _wobPayLines(p.lines, p.key),
       zelle_accounts: _wobZelle(s).filter(z => !['cashapp', 'ach', 'check'].includes(z.type)), cashapp_accounts: _wobZelle(s).filter(z => z.type === 'cashapp'),
       ach_accounts: _wobZelle(s).filter(z => z.type === 'ach'), check_accounts: _wobZelle(s).filter(z => z.type === 'check'),
       pay_history: _wobJson(s.pay_history, []), pay_since: s.pay_since || '',
@@ -48290,7 +48333,7 @@ app.get('/api/acct/onboarding', requireAdmin, requireWobView, (req, res) => {
       for (const w of rows) w.employee_proposals = w.employee_proposals.filter(e => vis.has(e.id));
       for (const v of invoices) v.total = null;
       for (const w of rows) { w.invoices = w.invoices.map(l => ({ ...l, total: null, wage: null })); if (w.line) w.line = { ...w.line, total: null, wage: null };
-        w.pay_lines = (w.pay_lines || []).map(x => ({ ...x, formula: '', amount: null })); }
+        w.pay_lines = (w.pay_lines || []).map(x => ({ ...x, formula: '', amount: null, adjusts: [], adj_total: 0, final: null })); }
     }
     const st = _gustoApiCfg().cfg;
     res.json({ ok: true, view, week, weeks, rows, invoices, invoice: invSel,
@@ -49315,7 +49358,8 @@ function _payRows(invs) {
         for (const p of v.people) {
           const k = p.key + '|' + v.week;
           if (!weekly.has(k)) weekly.set(k, []);
-          weekly.get(k).push({ id: v.id, end: v.period_end, company: v.company, hours: _payHours(p.items), amount: wpay.itemsAmount(p.items).amount });
+          weekly.get(k).push({ id: v.id, end: v.period_end, company: v.company, hours: _payHours(p.items),
+            amount: wpay.itemsAmount(p.items).amount + _payAdjOf(p.key, v.id).reduce((t, a) => t + a.amount, 0) });
         }
       for (const arr of weekly.values()) arr.sort((a, b) => a.end.localeCompare(b.end) || a.id - b.id);
       // 车补加在这周的一张发票上: 每周固定额度也要把它算进去
@@ -49371,6 +49415,9 @@ function _payRows(invs) {
         amount = Math.round((amount + car.days * car.rate) * 100) / 100;
         formula = `${formula}+车补$${wpay.num(car.rate)}*${wpay.num(car.days)}`;
       }
+      // 工资调整 (入职页加 / 减的, 带原因)
+      const adjusts = _payAdjOf(p.key, v.id);
+      for (const a of adjusts) { amount = Math.round((amount + a.amount) * 100) / 100; formula += _payAdjFmt(a); }
       const main = w ? (w.pay_method || (w.gusto && w.gusto.link ? 'gusto' : '')) : '';
       const accsOf = m => !w ? [] : m === 'zelle' ? w.zelle_accounts : m === 'cashapp' ? w.cashapp_accounts : m === 'ach' ? w.ach_accounts : m === 'check' ? w.check_accounts : [];
       // 分两种方式付: 按固定金额 (每周) / 比例拆成两段, 每段自己的收款账号
@@ -49401,12 +49448,12 @@ function _payRows(invs) {
       const gEm = w ? [...(w.emails || [])].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))) : [];
       const gusto = gEm.length ? { name: gEm[0].name || '', shared_with: [...new Set(gEm.flatMap(e => e.shared_with || []))] } : null;
       const text = reason ? '' : wpay.buildText({ company: v.company, period_start: v.period_start, period_end: v.period_end,
-        invoice_number: v.invoice_number, name: p.name, formula, amount, method: parts[0] ? parts[0].method : main, accounts: parts[0] ? parts[0].accounts : [], parts, note: w.pay_note, gusto });
+        invoice_number: v.invoice_number, name: p.name, formula, amount, method: parts[0] ? parts[0].method : main, accounts: parts[0] ? parts[0].accounts : [], parts, note: w.pay_note, gusto, adjusts });
       const s = saved.get(v.id + '|' + p.key);
       const proofs = s ? _wobJson(s.proofs, []) : [];
       const noPay = method === 'skip' || (method === 'buyout' && !w.pay_confirm);
       return { key: p.key, name: p.name, method: method === 'skip' ? 'skip' : method, method_text: methodText, amount, formula, text, reason, car,
-        gusto: parts.some(pt => pt.method === 'gusto') ? gusto : null,
+        gusto: parts.some(pt => pt.method === 'gusto') ? gusto : null, adjusts,
         account: parts.map(pt => _payAccText(pt.method, pt.accounts.length ? pt.accounts : pt.all)).filter(Boolean).join('\n'),
         status: s ? s.status : noPay ? 'skip' : reason ? 'blocked' : 'ready',
         payout: s ? { id: s.id, status: s.status, pay_text: s.pay_text, amount: s.amount, pay_method: s.pay_method,

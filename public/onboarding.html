@@ -667,7 +667,7 @@ function card(w, k) {
         ${whSelect(w, k, dis)}
         <div class="lbl">账单</div>
         <div>${invs || '<span class="muted">—</span>'}</div>
-        ${payLinesHtml(w)}
+        ${payLinesHtml(w, k)}
       </div>
       <div>
         <div class="lbl">怎么付${w.pend && w.pend.pay ? ' <span class="tag" style="text-transform:none;background:#fef3c7;color:#92400e">⏳ 等审批，下面可以先接着做</span>' : ''}${w.suggest && !w.pay_method ? ` <span style="text-transform:none;color:#0369a1;font-weight:400">· 建议 ${PM_LABEL[w.suggest.method] || w.suggest.method}（${esc(w.suggest.why)}）</span>` : ''}</div>
@@ -1006,16 +1006,44 @@ function carDesc(c, w) {
 function carOther(w) { const cs = [...(w.invoices || []).map(l => l.company), ...(w.warehouses || [])].filter(Boolean); return !cs.length || cs.some(c => !/elogist/i.test(c)) || !(w.car_hours || []).length; }
 // 只要正在看的那张发票 (按发票看时); 不是按发票看就只给最近一张
 function curInv(w, xs) { xs = xs || []; return w.line ? xs.filter(x => x.invoice_number === w.line.invoice_number) : xs.slice(0, 1); }
-// 这张发票的工时 / 加班 / 时薪 / 总工资
-function payLinesHtml(w) {
+// 这张发票的工时 / 加班 / 时薪 / 总工资; 工资可以加 / 减一笔钱 (必须写原因), 付款清单的金额跟着变
+const ADJ = {};   // 正在填调整的: key|invoice_id → true
+const canAdj = () => ['admin', 'accounting', 'staff'].includes(D.role);
+function payLinesHtml(w, k) {
   const xs = curInv(w, w.pay_lines);
   if (!xs.length) return '';
   const md = d => d ? d.slice(5).replace('-', '/') : '';
-  return `<div class="paylines">${xs.map(x => `<div class="pl">
+  const sgn = n => (n < 0 ? '-' : '+') + '$' + Math.abs(n);
+  return `<div class="paylines">${xs.map(x => {
+    const id = w.key + '|' + x.invoice_id, adj = x.adjusts || [];
+    return `<div class="pl">
     <div class="pl-h">📄 ${esc(x.invoice_number)} <span class="muted">${esc(md(x.period_start))}-${esc(md(x.period_end))} · ${esc(x.company)}</span></div>
     <div>工时 <b>${x.reg}h</b>${x.ot ? ` · 加班 <b>${x.ot}h</b>` : ''} · 共 ${x.hours}h</div>
     ${x.amount != null ? `<div>时薪 ${esc(rateTxt(x.formula))} · 工资 <span class="muted">${esc(x.formula)}</span> = <b>$${x.amount}</b></div>` : ''}
-  </div>`).join('')}</div>`;
+    ${adj.map(a => `<div style="color:${a.amount < 0 ? '#b91c1c' : '#15803d'}">${a.amount < 0 ? '➖ 减' : '➕ 加'} <b>$${Math.abs(a.amount)}</b> · ${esc(a.note)} <span class="muted">${esc(a.by)} ${esc(fmtTime(a.at))}</span>${canAdj() && k != null ? ` <a href="#" style="color:#94a3b8" title="删掉这笔调整" onclick="adjDel(${k},${a.id});return false">✕</a>` : ''}</div>`).join('')}
+    ${adj.length && x.final != null ? `<div>调整后工资 <span class="muted">$${x.amount} ${adj.map(a => sgn(a.amount)).join(' ')}</span> = <b>$${x.final}</b></div>` : ''}
+    ${!canAdj() || k == null ? '' : ADJ[id] ? `<div class="row" style="margin:.25rem 0 0;gap:.3rem;flex-wrap:wrap">
+        <input id="adjA_${esc(x.invoice_id)}_${k}" type="number" step="0.01" placeholder="金额，减钱写负数 -20" style="width:150px;font-size:.8rem;padding:.1rem .3rem">
+        <input id="adjN_${esc(x.invoice_id)}_${k}" placeholder="原因（必填）" style="flex:1;min-width:140px;font-size:.8rem;padding:.1rem .3rem">
+        <button class="btn btn-blue btn-sm" onclick="adjSave(${k},${x.invoice_id})">保存</button><button class="btn btn-outline btn-sm" onclick="delete ADJ['${esc(id)}'];renderList()">取消</button></div>`
+      : `<div style="margin-top:.2rem"><button class="btn btn-outline btn-sm" style="padding:0 .45rem" onclick="ADJ['${esc(id)}']=1;renderList()">± 调整工资</button></div>`}
+  </div>`; }).join('')}</div>`;
+}
+async function adjSave(k, invId) {
+  const w = D.rows[k];
+  const a = Number(document.getElementById(`adjA_${invId}_${k}`).value), note = document.getElementById(`adjN_${invId}_${k}`).value.trim();
+  if (!a) return toast('填调整多少钱（减钱写负数，例如 -20）', true);
+  if (!note) return toast('调整工资必须写原因', true);
+  const j = await api('/api/acct/onboarding-adjust', { method: 'POST', body: { key: w.key, invoice_id: invId, amount: a, note } }).catch(e => ({ error: e.message }));
+  if (j.error) return toast(j.error, !j.pending);
+  delete ADJ[w.key + '|' + invId];
+  toast(`已${a < 0 ? '减' : '加'} $${Math.abs(a)}`); load();
+}
+async function adjDel(k, id) {
+  if (!confirm('删掉这笔工资调整？')) return;
+  const j = await api(`/api/acct/onboarding-adjust/${id}/delete`, { method: 'POST', body: {} }).catch(e => ({ error: e.message }));
+  if (j.error) return toast(j.error, !j.pending);
+  toast('已删掉'); load();
 }
 // 「$18.5*40+$27.75*0.07」→「$18.5 / 加班 $27.75」
 function rateTxt(f) { const rs = [...new Set((String(f || '').match(/\$[\d.]+(?=\*)/g) || []))]; return rs.length ? rs[0] + (rs[1] ? ' / 加班 ' + rs.slice(1).join(' / ') : '') : '—'; }
