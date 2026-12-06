@@ -47534,7 +47534,8 @@ function _wobInvoicePeople() {
       if (end < p.first_end) p.first_end = end;
       if (end > p.last_end) p.last_end = end;
       p.lines.push({ invoice_id: r.id, invoice_number: r.invoice_number || '', company: r.company_name || '', state: _wobInvState(r),
-        period_start: String(r.period_start || '').slice(0, 10), period_end: end, hours: Math.round(hours * 100) / 100, total: Math.round(total * 100) / 100 });
+        period_start: String(r.period_start || '').slice(0, 10), period_end: end, hours: Math.round(hours * 100) / 100, total: Math.round(total * 100) / 100,
+        reg_hours: Number(it && it.regHours) || 0, ot_hours: Number(it && it.otHours) || 0 });
     }
   }
   return people;
@@ -47562,6 +47563,19 @@ function _wobPhoneIndex() {
 }
 
 // Zelle 账号列表 (兼容旧的单账号两列)
+// Elogistek 发票的车补天数: (常规 + 加班) / 8 取整, 最多 7 天 (同一张发票的几行合起来)
+function _wobCarHours(lines) {
+  const by = new Map();
+  for (const l of lines || []) {
+    if (!/elogist/i.test(String(l.company || ''))) continue;
+    const x = by.get(l.invoice_id) || { invoice_number: l.invoice_number, period_start: l.period_start, period_end: l.period_end, reg: 0, ot: 0, hours: 0 };
+    if (l.reg_hours || l.ot_hours) { x.reg += l.reg_hours; x.ot += l.ot_hours; x.hours += l.reg_hours + l.ot_hours; } else { x.reg += l.hours; x.hours += l.hours; }
+    by.set(l.invoice_id, x);
+  }
+  const r2 = n => Math.round(n * 100) / 100;
+  return [...by.values()].sort((a, b) => b.period_end.localeCompare(a.period_end)).slice(0, 4)
+    .map(x => ({ ...x, reg: r2(x.reg), ot: r2(x.ot), hours: r2(x.hours), days: Math.min(7, Math.floor(x.hours / 8)) }));
+}
 function _wobZelle(row) {
   const list = _wobJson(row && row.zelle_accounts, []);
   if (Array.isArray(list) && list.length) return list;
@@ -47717,6 +47731,8 @@ function _wobBuild() {
       pay_method: s.pay_method || '', pay_note: s.pay_note || '', suggest,
       pay_method2: s.pay_method && s.pay_method2 ? s.pay_method2 : '', pay_split: s.pay_method && s.pay_method2 ? _wobJson(s.pay_split, null) : null,
       car_allow: _wobJson(s.car_allow, null),
+      // Elogistek 的发票车补按工时自动算: 最近 4 张的工时 → 天数, 页面上给人看
+      car_hours: _wobCarHours(p.lines),
       zelle_accounts: _wobZelle(s).filter(z => !['cashapp', 'ach', 'check'].includes(z.type)), cashapp_accounts: _wobZelle(s).filter(z => z.type === 'cashapp'),
       ach_accounts: _wobZelle(s).filter(z => z.type === 'ach'), check_accounts: _wobZelle(s).filter(z => z.type === 'check'),
       pay_history: _wobJson(s.pay_history, []), pay_since: s.pay_since || '',
