@@ -49537,6 +49537,14 @@ function _payRows(invs) {
       const rule = ruled.length ? { note: ruled[0].wage_rule,
         amount: Math.round((amount - wpay.itemsAmount(p.items.map(it => it.wage_rule ? { ...it, wage_rate: 0 } : it)).amount) * 100) / 100 } : null;
       const wage_formula = formula, wage_amount = amount;
+      // 实付时薪 (跟发票上不一样才有): 改了时薪 / 内部工资规则 / 会计页填的实付时薪
+      let pay_rates = null;
+      if (byRate) pay_rates = { reg: rateNew.reg, ot: rateNew.ot || rateNew.reg };
+      else {
+        const wi = p.items.find(it => !it.container && Number(it.wage_rate) > 0 && Number(it.hours) > 0);
+        if (wi) { const rt = Number(wi.rate) || 0, ort = Number(wi.otRate) || 0, wr = Number(wi.wage_rate);
+          if (Math.abs(wr - rt) > 0.004) pay_rates = { reg: wr, ot: Math.round(wr * (rt > 0 && ort > 0 ? ort / rt : 1) * 100) / 100 }; }
+      }
       // 车补每周一次 (见上面 carFor)
       let car = carFor(p.key, v.week, w);
       if (car && car.inv_id !== v.id) car = null;
@@ -49583,7 +49591,7 @@ function _payRows(invs) {
       const s = saved.get(v.id + '|' + p.key);
       const proofs = s ? _wobJson(s.proofs, []) : [];
       const noPay = method === 'skip' || (method === 'buyout' && !w.pay_confirm);
-      return { key: p.key, name: p.name, method: method === 'skip' ? 'skip' : method, method_text: methodText, amount, formula, wage_formula, wage_amount, text, reason, car, rule,
+      return { key: p.key, name: p.name, method: method === 'skip' ? 'skip' : method, method_text: methodText, amount, formula, wage_formula, wage_amount, pay_rates, text, reason, car, rule,
         gusto: parts.some(pt => pt.method === 'gusto') ? gusto : null, adjusts,
         account: parts.map(pt => _payAccText(pt.method, pt.accounts.length ? pt.accounts : pt.all)).filter(Boolean).join('\n'),
         status: s ? s.status : noPay ? 'skip' : reason ? 'blocked' : 'ready',
@@ -49911,7 +49919,7 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, a
           paid_sum: Number(p.paid_sum) || 0, pay_cnt: pays.length, partial: r.status !== 'paid' && pays.length > 0,
           due: p.amount != null ? Number(p.amount) : null,   // 生成时的应付 (付款清单上看到的那个)
           car: r.car && r.car.days > 0 ? { days: r.car.days, rate: r.car.rate } : null,
-          rule: r.rule, wage_formula: r.wage_formula, wage_amount: r.wage_amount,
+          rule: r.rule, wage_formula: r.wage_formula, wage_amount: r.wage_amount, pay_rates: r.pay_rates,
           adjusts: (r.adjusts || []).map(a => ({ amount: a.amount, note: a.note, kind: a.kind || '', in_formula: !!a.in_formula })) };
       }) };
     // PDF 证据: 先数一下几页 (每页一块)
