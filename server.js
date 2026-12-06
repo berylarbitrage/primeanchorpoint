@@ -49709,9 +49709,10 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, (
     const id = parseInt(req.params.id, 10);
     const v = _payRows(_payInvoices('AND id=?', [id]))[0];
     if (!v) return res.status(404).json({ error: '找不到这张发票（或者这张发票没有按人的工资行）' });
-    const chiDate = iso => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? '' : _chiDate(d); };
+    // '2026-12-05 9:26 PM' (芝加哥时间)
+    const chiDT = iso => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? '' : `${_chiDate(d)} ${d.toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' })}`; };
     const data = { company: v.company, invoice_number: v.invoice_number, period_start: v.period_start, period_end: v.period_end,
-      subtitle: `生成时间 ${_chiTime(new Date().toISOString())}（芝加哥时间） · ${req.userName || ''}`,
+      generated: `生成 ${chiDT(new Date().toISOString())} · ${req.userName || ''}`,
       rows: v.rows.map(r => {
         const p = r.payout || {};
         const proofs = r.status === 'paid' ? (p.proofs || []).filter(x => _payProofOk(x.file)).map(x => {
@@ -49723,12 +49724,12 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, (
           reason: r.reason, paid_at: p.paid_at, paid_by: p.paid_by, check_no: p.check_no || '', note: p.note || '', proofs };
       }) };
     const cjkPath = [path.join(__dirname, 'fonts', 'NotoSansSC-Regular.ttf'), '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc'].find(p => fs.existsSync(p));
-    const doc = new PDFDocument({ size: 'LETTER', margins: { top: 36, bottom: 36, left: 36, right: 36 } });
+    const doc = new PDFDocument({ size: 'LETTER', margins: { top: 36, bottom: 36, left: 36, right: 36 }, bufferPages: true });
     if (cjkPath) { if (cjkPath.endsWith('.ttc')) doc.registerFont('F', cjkPath, 'WenQuanYiZenHei'); else doc.registerFont('F', cjkPath); }
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${String(v.invoice_number || 'invoice').replace(/[^\w.-]+/g, '_')}-paid.pdf"`);
     doc.pipe(res);
-    wpay.drawInvoicePaid(doc, cjkPath ? 'F' : 'Helvetica', data, _chiTime, chiDate);
+    wpay.drawInvoicePaid(doc, cjkPath ? 'F' : 'Helvetica', data, chiDT);
     doc.end();
   } catch (e) { if (!res.headersSent) res.status(500).json({ error: e.message }); }
 });
