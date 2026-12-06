@@ -1006,17 +1006,18 @@ function carBox(w, k, pdis) {
         <input type="number" min="1" max="7" step="1" style="width:64px" value="${esc(ed.days)}" oninput="${C}.days=this.value" onchange="renderList()"> 天 ×
         $<input type="number" min="0" step="0.01" style="width:80px" value="${esc(ed.rate)}" oninput="${C}.rate=this.value" onchange="renderList()"> /天
         <b style="color:#92400e">${tot ? '= $' + tot + ' / 周' : ''}</b></div>
-      <div class="muted" style="margin-bottom:.35rem">付款清单每周自动加上车补（一周几张发票的只加在第一张）。每周都要在付款清单确认这周几天，默认是这里填的天数，可以改。</div>
+      <div class="muted" style="margin-bottom:.35rem">勾了车补的人才有。<b>Elogistek</b> 的发票自动按工时算：（常规 + 加班工时）÷ 8 取整，最多 7 天，$15/天，不用填。其他公司：付款清单每周加在第一张发票上，每周要确认这周几天，默认是这里填的天数。</div>
       <div class="row" style="margin:0;justify-content:flex-end;gap:.3rem">
         <button class="btn btn-outline btn-sm" onclick="delete ${C};renderList()">取消</button>
         <button class="btn btn-blue btn-sm" onclick="carSave(${k})">保存</button></div></div>`;
   }
-  if (!w.pay_method || w.pay_method === 'skip') return '';
+  // 还没选付款方式也能先加车补; 标了「不用处理」的不用
+  if (w.pay_method === 'skip' && !w.car_allow) return '';
   if (w.car_allow) return `<div class="row" style="margin:0 0 .4rem;gap:.3rem;align-items:center"><span class="tag" style="background:#fef3c7;color:#92400e">🚗 ${esc(carDesc(w.car_allow))}</span>
     ${pdis ? '' : `<button class="btn btn-outline btn-sm" onclick="carEdit(${k})">修改</button><button class="btn btn-outline btn-sm" onclick="carOff(${k})">不要车补</button>`}</div>`;
   return pdis ? '' : `<button class="btn btn-outline btn-sm" style="margin:0 0 .4rem" onclick="carEdit(${k})">＋ 车补</button>`;
 }
-function carEdit(k) { const w = D.rows[k], c = w.car_allow || {}; CAR[w.key] = { days: c.days || 5, rate: c.rate || '' }; EXP.add(w.key); renderList(); }
+function carEdit(k) { const w = D.rows[k], c = w.car_allow || {}; CAR[w.key] = { days: c.days || 5, rate: c.rate || 15 }; EXP.add(w.key); renderList(); }
 function carOff(k) {
   const w = D.rows[k];
   confirmBox('不要车补了？', `<div style="font-size:.88rem"><b>${esc(w.name)}</b> 以后不加车补（原来：${esc(carDesc(w.car_allow))}）。已经确认过的周不变。</div>`, () => save(k, { car_allow: null }));
