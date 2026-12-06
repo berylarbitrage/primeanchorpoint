@@ -49271,6 +49271,8 @@ function _payAccText(method, accs) {
   if (method === 'check') return accs.map(z => `支票抬头 ${z.name}`).join('\n');
   return accs.map(z => method === 'ach' ? `路由 ${z.routing || '—'} 账号 ${z.account}${z.name ? '（' + z.name + '）' : ''}` : `${z.account}${z.name ? '（' + z.name + '）' : ''}`).join('\n');
 }
+// 比较付款信息有没有改: 去掉 Gusto 收款人 / 共用那几行 (这几行是后来加的, 不影响付多少、付到哪)
+const _payTextCore = t => String(t || '').split('\n').filter(l => !/^收款人: |^和 .+ 共用 \(都发给 /.test(l)).join('\n');
 // 每张发票上每个人: 能不能付 (付款方式定了没)、金额、复制用的文字、生成 / 付款记录
 function _payRows(invs) {
   const byKey = new Map(_wobBuild().list.map(w => [w.key, w]));
@@ -49385,7 +49387,8 @@ function _payRows(invs) {
         payout: s ? { id: s.id, status: s.status, pay_text: s.pay_text, amount: s.amount, pay_method: s.pay_method,
           generated_at: s.generated_at, generated_by: s.generated_by, paid_at: s.paid_at, paid_by: s.paid_by, proofs, note: s.note || '', check_no: s.check_no || '' } : null,
         // 生成之后付款信息又改了 (换了账号 / 改了工时), 还没付的提示重新生成
-        stale: !!(s && s.status !== 'paid' && text && s.pay_text !== text) };
+        // (只是多了 / 少了 Gusto 收款人那几行不算改了: 已经生成的直接上传付款截图就行)
+        stale: !!(s && s.status !== 'paid' && text && _payTextCore(s.pay_text) !== _payTextCore(text)) };
     });
     v.counts = { ready: 0, generated: 0, paid: 0, blocked: 0, skip: 0, stale: 0 };
     for (const r of v.rows) { v.counts[r.status] = (v.counts[r.status] || 0) + 1; if (r.stale) v.counts.stale++; }
