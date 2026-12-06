@@ -82,6 +82,12 @@ pre.txt.dim{color:var(--g400)}
 .aiEng>div{border:1px solid #e2e8f0;border-radius:8px;padding:.5rem .6rem;font-size:.82rem}
 .aiT{width:100%;border-collapse:collapse;font-size:.8rem}.aiT th,.aiT td{border-bottom:1px solid #e5e7eb;padding:.35rem .4rem;text-align:left;vertical-align:top}
 .aiL{margin-top:.15rem;line-height:1.35}
+.shots{display:flex;flex-direction:column;gap:.35rem;margin-top:.3rem}.shot{display:flex;gap:.5rem;align-items:flex-start}
+.si{font-size:.76rem;line-height:1.4;min-width:0;flex:1}.aiL2{margin-top:.15rem;color:#334155}
+.aiG,.aiB,.aiW{display:inline-block;border-radius:5px;padding:0 .3rem;font-size:.7rem;font-weight:700;margin-right:.15rem}
+.aiG{background:#dcfce7;color:#166534}.aiB{background:#fee2e2;color:#991b1b}.aiW{background:#fef3c7;color:#92400e}.aiBt{color:#b91c1c}
+.aiBad{margin-top:.3rem;font-size:.8rem;font-weight:800;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;padding:.2rem .4rem}
+.aiOk{margin-top:.3rem;font-size:.78rem;font-weight:700;color:#166534}
 .aiC{display:inline-flex;align-items:center;gap:.2rem;border-radius:6px;padding:.05rem .4rem;margin:.1rem .2rem .1rem 0;font-size:.74rem;font-weight:600;border:1px solid transparent}
 .aiR{display:flex;align-items:center;gap:.45rem;margin:.12rem 0}
 .aiR .aiC{margin:0;min-width:5.2rem;justify-content:flex-start;flex-shrink:0}
@@ -218,6 +224,11 @@ async function load() {
   for (const id of [...SEL]) if (!D.invoices.some(v => v.id === id)) SEL.delete(id);
   document.getElementById('main').style.display = '';
   render();
+  // 有截图 AI 还在读: 过几秒再刷新一次 (最多等 2 分钟)
+  const pending = D.invoices.some(v => v.rows.some(r => r.payout && (r.payout.payments || []).some(y => y.files.some(f => f.ai && f.ai.status === 'pending'))));
+  clearTimeout(load._t);
+  if (pending && (load._n = (load._n || 0) + 1) <= 24) load._t = setTimeout(load, 5000);
+  else if (!pending) load._n = 0;
 }
 function render() { renderStats(); renderWeeks(); renderBar(); renderList(); }
 
@@ -317,7 +328,10 @@ function rowHtml(v, r) {
           <div class="muted" style="font-size:.74rem">${esc(y.by || '')} ${esc(fmtTime(y.at))}
             · <a href="#" onclick="editPay(${p.id},'${esc(y.pid)}');return false">改金额</a>
             ${!y.full ? ` · <a href="#" onclick="markFull(${p.id},'${esc(y.pid)}');return false">这笔算付清</a>` : pays.length > 1 || r.status === 'paid' ? ` · <a href="#" onclick="markFull(${p.id},'${esc(y.pid)}',false);return false">改成部分</a>` : ''}</div></div>
-        <div class="thumbs">${y.files.map(thumb).join('')}</div></div>`).join('')}
+        <div class="shots">${y.files.map(f => `<div class="shot">${thumb(f)}<div class="si">${shotInfo(p, y, f)}</div></div>`).join('')}</div>
+        ${y.ai_ok === false ? `<div class="aiBad">✗ ${y.files.length > 1 ? `${y.files.length} 张截图加起来` : '截图上'} ${money(y.ai_sum)}，跟这笔记的 ${money(y.amount)} 差 ${money(Math.abs(y.ai_sum - y.amount))}</div>`
+          : y.ai_ok && y.files.length > 1 ? `<div class="aiOk">✓ ${y.files.length} 张截图加起来 ${money(y.ai_sum)}，跟这笔对得上</div>` : ''}</div>`).join('')}
+      ${p.note ? `<div class="muted" style="font-size:.78rem">备注：${esc(p.note)}</div>` : ''}
       ${partial ? `<div style="font-size:.82rem;color:#9a3412;font-weight:700">已付 ${money(paidSum)} / 应付 ${money(amt)} · ${left > 0 ? `还差 ${money(left)}` : '已经够了，最后一笔标「全部付清」才算完结'}</div>` : ''}</div>`;
     // 付支票的: 先填这次的支票号, 再上传支票照片才算已付
     const chk = hasCheck(p.pay_method);
@@ -472,6 +486,32 @@ function payTypeAuto(id) {
   const r = findPayout(id), v = Number(document.getElementById('pa' + id).value.replace(/[$,\s]/g, ''));
   if (!r || !(v > 0)) return;
   document.getElementById('pf' + id).value = (r.payout.paid_sum || 0) + v >= r.payout.amount - 0.005 ? 'full' : 'part';
+}
+// 每张截图: 全部 / 部分、这笔多少、AI 读到的收款人 / 金额 / 日期, 对不上标红
+function shotInfo(p, y, f) {
+  const a = f.ai, one = y.files.length === 1;
+  const head = `<span class="tag ${y.full ? 'full' : 'part'}">${y.full ? '全部付清' : '部分付款'}</span> 这笔 <b>${money(y.amount)}</b>${one ? '' : `（${y.files.length} 张）`}`;
+  let ai;
+  if (!a) ai = `<a href="#" onclick="proofAi(${p.id},'${esc(f.file)}');return false">🤖 让 AI 读这张</a>`;
+  else if (a.status === 'pending') ai = '<span class="muted">🤖 AI 识别中…</span>';
+  else if (a.status === 'error') ai = `<span style="color:#b91c1c">🤖 识别失败：${esc(a.error)}</span> <a href="#" onclick="proofAi(${p.id},'${esc(f.file)}');return false">重试</a>`;
+  else {
+    const amtBad = one && a.amount != null && Math.abs(a.amount - y.amount) >= 0.015;
+    const flags = [
+      a.amount == null ? '<span class="aiW">没读到金额</span>' : amtBad ? `<span class="aiB">金额对不上（这笔记的 ${money(y.amount)}）</span>` : one ? '<span class="aiG">金额 ✓</span>' : '',
+      a.name_match === 'no' ? '<span class="aiB">收款人对不上</span>' : a.name_match === 'yes' ? '<span class="aiG">名字 ✓</span>' : '<span class="aiW">名字看不出</span>',
+      a.success === 'no' ? '<span class="aiB">不像付款成功</span>' : a.success === 'unclear' ? '<span class="aiW">不确定付款成功没</span>' : '',
+      a.note ? `<span class="aiW">${esc(a.note)}</span>` : ''].filter(Boolean).join(' ');
+    ai = `🤖 截图上：<b>${esc(a.payee || '没读到名字')}</b> · <b class="${amtBad ? 'aiBt' : ''}">${a.amount != null ? money(a.amount) : '—'}</b>${a.date ? ' · ' + esc(a.date) : ''}${a.method ? ' · ' + esc(a.method) : ''}
+      <div style="margin-top:.1rem">${flags} <a href="#" class="muted" style="font-size:.7rem" onclick="proofAi(${p.id},'${esc(f.file)}');return false">重新读</a></div>`;
+  }
+  return `<div>${head}</div><div class="aiL2">${ai}</div>`;
+}
+async function proofAi(id, file) {
+  toast('🤖 AI 正在读这张截图…');
+  const j = await api(`/api/acct/payouts/${id}/proof-ai`, { method: 'POST', body: { file } });
+  if (j.error) return toast(j.error, true);
+  load();
 }
 async function editPay(id, pid) {
   const r = findPayout(id), y = r && (r.payout.payments || []).find(x => x.pid === pid);

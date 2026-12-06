@@ -365,7 +365,7 @@ function _drawEvidence(doc, F, rows, data, fmtDT) {
   const L = doc.page.margins.left, R = doc.page.width - doc.page.margins.right, W = R - L;
   const bottom = () => doc.page.height - doc.page.margins.bottom - 14;   // 留出页脚
   const money = v => '$' + (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const C = { ink: '#0f172a', sub: '#475569', line: '#e2e8f0', green: '#15803d', greenBg: '#ecfdf5', gray: '#94a3b8', grayBg: '#f8fafc', orange: '#c2410c' };
+  const C = { ink: '#0f172a', sub: '#475569', line: '#e2e8f0', green: '#15803d', greenBg: '#ecfdf5', gray: '#94a3b8', grayBg: '#f8fafc', orange: '#c2410c', red: '#dc2626' };
   const kind = r => r.status === 'paid' ? 'paid' : r.status === 'skip' ? 'skip' : 'unpaid';
   const bold = (txt, x, y, opt = {}) => { doc.save().lineWidth(0.35).strokeColor(doc._fillColor ? doc._fillColor[0] : C.ink); doc.text(txt, x, y, { ...opt, fill: true, stroke: true }); doc.restore(); };
   const pill = (txt, x, y, color, size = 8) => {
@@ -412,6 +412,11 @@ function _drawEvidence(doc, F, rows, data, fmtDT) {
         const sum = r.paid_sum || r.paid_amount || 0;
         const kv = [
           ...(pf.pay_amount != null ? [['这笔付款', `${pf.pay_cnt > 1 ? `第 ${pf.pay_no} / ${pf.pay_cnt} 笔 · ` : ''}${money(pf.pay_amount)}${pf.pay_full ? '（付清）' : '（部分）'}`]] : []),
+          // AI 读的这张截图: 收款人 / 金额 / 日期; 几张加起来跟这笔对不对
+          ...(pf.ai && pf.ai.status === 'done' ? [['这张截图上（AI 读的）', [pf.ai.payee, pf.ai.amount != null ? money(pf.ai.amount) : '', pf.ai.date].filter(Boolean).join(' · ') || '没读到',
+              pf.ai.name_match === 'no' || pf.ai.success === 'no' ? C.red : null]] : []),
+          ...(pf.ai && pf.ai.status === 'done' && (pf.ai.name_match === 'no' || pf.ai.success === 'no' || pf.ai.note) ? [['AI 提醒', [pf.ai.name_match === 'no' ? '收款人跟员工对不上' : '', pf.ai.success === 'no' ? '不像付款成功的凭证' : '', pf.ai.note].filter(Boolean).join('；'), C.red]] : []),
+          ...(pf.ai_ok != null ? [[pf.shot_cnt > 1 ? `这笔 ${pf.shot_cnt} 张截图加起来` : '截图金额 vs 这笔', pf.ai_ok ? `${money(pf.ai_sum)}，跟这笔对得上 ✓` : `${money(pf.ai_sum)}，跟这笔 ${money(pf.pay_amount)} 差 ${money(Math.abs(pf.ai_sum - pf.pay_amount))}`, pf.ai_ok ? C.green : C.red]] : []),
           [kind(r) === 'paid' ? '实发合计' : '已付 / 应付', kind(r) === 'paid' ? money(r.paid_amount != null ? r.paid_amount : r.amount) : `${money(sum)} / ${money(r.due != null ? r.due : r.amount)}（还差 ${money(Math.max(0, (r.due != null ? r.due : r.amount) - sum))}）`],
           ['付款方式', r.method_text || '—'],
           ['付款日期', kind(r) === 'paid' ? fmtDT(r.paid_at) : `${fmtDT(pf.at)}（还没付清）`],
@@ -420,9 +425,9 @@ function _drawEvidence(doc, F, rows, data, fmtDT) {
           ['上传', [pf.by, pf.at ? fmtDT(pf.at) : ''].filter(Boolean).join(' · ')],
           ...(r.note ? [['备注', r.note]] : []),
         ];
-        for (const [kk, vv] of kv) {
+        for (const [kk, vv, kc] of kv) {
           doc.fillColor(C.sub).fontSize(7.5).text(kk, NX, ny);
-          doc.fillColor(C.ink).fontSize(kk === '这笔付款' || kk === '实发合计' ? 11 : 9).text(String(vv || '—'), NX, doc.y + 1, { width: NW });
+          doc.fillColor(kc || C.ink).fontSize(kk === '这笔付款' || kk === '实发合计' ? 11 : 9).text(String(vv || '—'), NX, doc.y + 1, { width: NW });
           ny = doc.y + 6;
         }
         doc.y = Math.max(y + BOX, ny) + 14;
