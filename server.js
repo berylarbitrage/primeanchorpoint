@@ -49924,7 +49924,7 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, a
 });
 
 // ---- AI 核对付款截图: 同一份资料 (每个人应付 / 记下的付款 / 上传的截图) 给 Claude、ChatGPT、Muse 各看一遍, 找不对的地方 ----
-// ChatGPT: OPENAI_API_KEY (+ OPENAI_CHECK_MODEL); Muse: MUSE_API_KEY (+ MUSE_MODEL, 默认 muse-spark-1.2; MUSE_API_URL 默认 Meta 官方地址)
+// ChatGPT: OPENAI_API_KEY (+ OPENAI_CHECK_MODEL); Muse: MUSE_API_KEY (+ MUSE_MODEL, 默认 muse-spark-1.3; MUSE_API_URL 默认 Meta 官方地址)
 db.exec(`CREATE TABLE IF NOT EXISTS payout_ai_check (
   invoice_id INTEGER NOT NULL, engine TEXT NOT NULL, hash TEXT NOT NULL, result TEXT, at TEXT, by TEXT DEFAULT '',
   PRIMARY KEY (invoice_id, engine)
@@ -49934,7 +49934,7 @@ const _AIC_ENGINES = [
   { id: 'chatgpt', label: 'ChatGPT', ok: () => !!process.env.OPENAI_API_KEY, model: () => process.env.OPENAI_CHECK_MODEL || 'gpt-5',
     url: () => process.env.OPENAI_API_URL || 'https://api.openai.com/v1/chat/completions', key: () => process.env.OPENAI_API_KEY },
   // Muse = Meta 的 Muse Spark (Meta Model API, dev.meta.ai 申请 key; OpenAI 兼容)
-  { id: 'muse', label: 'Muse', ok: () => !!process.env.MUSE_API_KEY, model: () => process.env.MUSE_MODEL || 'muse-spark-1.2',
+  { id: 'muse', label: 'Muse', ok: () => !!process.env.MUSE_API_KEY, model: () => process.env.MUSE_MODEL || 'muse-spark-1.3',
     url: () => process.env.MUSE_API_URL || 'https://api.meta.ai/v1/chat/completions', key: () => process.env.MUSE_API_KEY },
 ];
 function _aicFacts(id) {
@@ -49960,19 +49960,26 @@ function _aicFacts(id) {
     people.push(person);
   });
   const facts = { invoice_number: v.invoice_number, company: v.company, period: `${v.period_start} ~ ${v.period_end}`, people };
-  const hash = require('crypto').createHash('sha256').update('v2' + JSON.stringify(facts) + imgs.map(i => i.file).join(',')).digest('hex').slice(0, 24);
+  const hash = require('crypto').createHash('sha256').update('v3' + JSON.stringify(facts) + imgs.map(i => i.file).join(',')).digest('hex').slice(0, 24);
   return { v, facts, imgs, hash };
 }
 function _aicPrompt(facts, imgs) {
   return `你是工资付款的核对员。下面是一张客户发票上每个员工的工资付款记录（系统里记的），后面附了付款时上传的截图（图1、图2…，每张都写了是谁的第几笔付款）。
 请逐个人核对，只输出 JSON，不要别的内容：
-{"summary":"一句话，30 字以内","rows":[{"n":员工序号,"name":"名字","verdict":"ok|warn|bad","amount_ok":true或false或null,"amount":"金额对不对，一句话 25 字以内，例如：截图 $1,468.10，记的 $1,247.89，多付 $220.21；对得上就写：$1,235.39 对得上；没截图写 null","issues":["除了金额以外的问题，每条一句话，20 字以内"],"seen":[{"img":"图几","payee":"截图上的收款人","amount":截图上的金额数字,"date":"截图上的日期","method":"Zelle/支票/Cash App/银行转账/其他","ref":"支票号或交易号"}]}]}
+{"summary":"一句话，30 字以内","rows":[{"n":员工序号,"name":"名字","verdict":"ok|warn|bad","checks":{"amount":{"s":"ok|warn|bad|na","t":"10 字以内"},"payee":{"s":"..","t":".."},"account":{"s":"..","t":".."},"proof":{"s":"..","t":".."},"date":{"s":"..","t":".."},"dup":{"s":"..","t":".."}},"amount_ok":true或false或null,"amount":"金额对不对，一句话 25 字以内，例如：截图 $1,468.10，记的 $1,247.89，多付 $220.21；对得上就写：$1,235.39 对得上；没截图写 null","issues":["除了金额以外的问题，每条一句话，20 字以内"],"seen":[{"img":"图几","payee":"截图上的收款人","amount":截图上的金额数字,"date":"截图上的日期","method":"Zelle/支票/Cash App/银行转账/其他","ref":"支票号或交易号"}]}]}
 要核对的：
 1. 截图上的收款人是不是这个员工（名字拼写差一点可以，完全不是同一个人就是 bad）；账号 / 电话 / 支票号跟 account_on_file、check_no 对不对得上。
 2. 截图上的金额跟这一笔记下的 amount 一样不一样；全部付款加起来跟 due（应付）/ actual_recorded 差多少；标了「全部付清」但钱不够、或者多付了，要写出来。
 3. 截图是不是付款成功的凭证（不是待处理、取消、失败、只是收款信息页面）；日期在不在这个账期之后的合理时间。
 4. 同一张截图被放到两个人或者两笔付款上、截图看不清、或者付了款却没截图，都写出来。
 5. 发票金额和应付不一样时，看 car（车补）、rule（内部工资规则）、adjusts（调整）能不能解释；解释不了就写出来。
+checks 是固定的 6 项，每项 s 是颜色：ok=没问题，warn=要人看一下，bad=有问题，na=没法查（比如没截图、系统没记账号）；t 是 10 字以内的说明，ok 的可以留空：
+- amount 金额：截图金额 vs 记的这笔 / 应付
+- payee 收款人：截图收款人是不是这个员工
+- account 账号：截图账号尾号 / 电话 / 支票号 vs account_on_file、check_no
+- proof 凭证：是不是付款成功的凭证（不是待处理 / 失败 / 收款页面），该有截图的有没有
+- date 日期：付款日期合不合理
+- dup 重复：同一张截图或同一个收款账号是不是也用在别人身上
 写法要求：
 - 金额只写在 amount 里，issues 里不要再写金额。
 - issues 只写真的有问题、需要人去看的；「合理」「无误」「对得上」这种不要写；不要解释推算过程；同一个问题只写一条。
@@ -50018,6 +50025,7 @@ async function _aicRun(eng, facts, imgs) {
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + eng.key() },
         body: JSON.stringify({ model, messages: [{ role: 'user', content }] }) });
       let model = _aicModel[eng.id] || eng.model();
+      if (_aicTrains(model)) throw new Error(`${model} 会把数据拿去训练，工资截图不能发给它；Railway 里的模型名换成不带 Contributor 的`);
       let r = await call(model), b = await r.json().catch(() => ({}));
       // 模型名不对 (比如 Muse 换了版本号): 问一下这个 key 能用哪些模型, 挑一个再试
       const emsg = x => String((x.error && (x.error.message || x.error)) || '');
@@ -50034,16 +50042,22 @@ async function _aicRun(eng, facts, imgs) {
   let j = null; try { j = JSON.parse((String(text).match(/\{[\s\S]*\}/) || ['null'])[0]); } catch (e) {}
   if (!j || !Array.isArray(j.rows)) return { error: '没按格式回答', raw: String(text).slice(0, 1500), skipped, model: usedModel };
   return { summary: String(j.summary || ''), model: usedModel, rows: j.rows.map(x => ({ n: Number(x.n) || 0, name: String(x.name || ''), verdict: ['ok', 'warn', 'bad'].includes(x.verdict) ? x.verdict : 'warn',
+    checks: (() => { const c = x.checks && typeof x.checks === 'object' ? x.checks : {}, o = {};
+      for (const k of ['amount', 'payee', 'account', 'proof', 'date', 'dup']) { const v = c[k] || {}; const st = typeof v === 'string' ? v : v.s;
+        if (['ok', 'warn', 'bad', 'na'].includes(st)) o[k] = { s: st, t: String((v && v.t) || '').slice(0, 60) }; }
+      return o; })(),
     amount_ok: x.amount_ok === true ? true : x.amount_ok === false ? false : null, amount: x.amount == null || x.amount === 'null' ? '' : String(x.amount),
     issues: (Array.isArray(x.issues) ? x.issues : []).map(String).filter(Boolean), seen: Array.isArray(x.seen) ? x.seen.slice(0, 10) : [] })), skipped };
 }
+// 会把传进去的数据拿去训练的版本 (Meta 的 Muse Spark Contributor 之类): 工资和账号截图不能给
+const _aicTrains = m => /contributor|train/i.test(String(m || ''));
 // 自动换的模型名 (这次开机记住, 不用每次都试错)
 const _aicModel = {};
 async function _aicPickModel(eng, bad) {
   const u = eng.url().replace(/\/chat\/completions\/?$/, '/models');
   const r = await fetch(u, { headers: { authorization: 'Bearer ' + eng.key() } });
   const b = await r.json().catch(() => ({}));
-  const ids = (b.data || b.models || []).map(m => typeof m === 'string' ? m : m.id).filter(x => x && x !== bad);
+  const ids = (b.data || b.models || []).map(m => typeof m === 'string' ? m : m.id).filter(x => x && x !== bad && !_aicTrains(x));
   const want = eng.id === 'muse' ? [/muse.*spark/i, /muse/i] : [/^gpt-\d/i];
   for (const re of want) { const hit = ids.filter(x => re.test(x)).sort().reverse()[0]; if (hit) return hit; }
   return '';

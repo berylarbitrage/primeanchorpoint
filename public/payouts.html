@@ -82,6 +82,11 @@ pre.txt.dim{color:var(--g400)}
 .aiEng>div{border:1px solid #e2e8f0;border-radius:8px;padding:.5rem .6rem;font-size:.82rem}
 .aiT{width:100%;border-collapse:collapse;font-size:.8rem}.aiT th,.aiT td{border-bottom:1px solid #e5e7eb;padding:.35rem .4rem;text-align:left;vertical-align:top}
 .aiL{margin-top:.15rem;line-height:1.35}
+.aiC{display:inline-flex;align-items:center;gap:.2rem;border-radius:6px;padding:.05rem .4rem;margin:.1rem .2rem .1rem 0;font-size:.74rem;font-weight:600;border:1px solid transparent}
+.aiC i{font-style:normal;font-weight:400}
+.aiC.ok{background:#dcfce7;color:#166534}.aiC.warn{background:#fef3c7;color:#92400e;border-color:#fcd34d}
+.aiC.bad{background:#fee2e2;color:#991b1b;border-color:#fca5a5}.aiC.na{background:#f1f5f9;color:#94a3b8}
+.aiD{margin-top:.3rem;padding:.3rem .4rem;background:#f8fafc;border-radius:6px;font-size:.75rem;line-height:1.4}
 .aiT th{background:#f8fafc;color:#475569;font-size:.75rem}.aiT ul{margin:.1rem 0 0 1rem;padding:0}
 .aiV{display:inline-block;border-radius:999px;padding:0 .45rem;font-weight:700;font-size:.72rem}
 .aiV.ok{background:#dcfce7;color:#166534}.aiV.warn{background:#fef3c7;color:#92400e}.aiV.bad{background:#fee2e2;color:#991b1b}
@@ -150,7 +155,8 @@ pre.txt.dim{color:var(--g400)}
 <div class="modal" id="aiModal" onclick="if(event.target===this)this.style.display='none'">
   <div class="card" style="max-width:1100px;width:100%">
     <div style="display:flex;align-items:center;gap:.5rem;margin-bottom:.4rem"><b style="font-size:1.05rem">🤖 AI 核对付款截图</b><span class="muted" id="aiSub"></span>
-      <button class="btn btn-outline btn-sm" style="margin-left:auto" onclick="document.getElementById('aiModal').style.display='none'">关闭</button></div>
+      <button class="btn btn-blue btn-sm" style="margin-left:auto" onclick="invPdf(AI.id, this)">📄 下载 PDF</button>
+      <button class="btn btn-outline btn-sm" onclick="document.getElementById('aiModal').style.display='none'">关闭</button></div>
     <div id="aiBody"></div>
   </div>
 </div>
@@ -275,7 +281,7 @@ function renderList() {
         ${c.ready ? `<span class="pill p-ready">可生成 ${c.ready}</span>` : ''}${c.generated ? `<span class="pill p-gen">待付 ${c.generated}</span>` : ''}${c.paid ? `<span class="pill p-paid">已付 ${c.paid}</span>` : ''}${c.blocked ? `<span class="pill p-block">还不能付 ${c.blocked}</span>` : ''}${c.stale ? `<span class="pill" style="background:#9a3412;color:#fff">⚠ 信息有变 ${c.stale}</span>` : ''}
         <span style="margin-left:auto;display:flex;gap:.3rem">
           ${c.ready || c.stale ? `<button class="btn btn-blue btn-sm" onclick="generate([${v.id}])">⚡ 生成这张（${c.ready + c.stale}）</button>` : ''}
-          <button class="btn btn-outline btn-sm" title="这张发票每个人付没付、付款日期、付款证据" onclick="invPdf(${v.id},this)">📄 付款情况 PDF</button>
+          <button class="btn btn-outline btn-sm" title="先看 AI 核对付款截图的结果，再下载付款情况 PDF" onclick="aiOpen(${v.id})">📄 付款情况 PDF</button>
           <a class="btn btn-outline btn-sm" href="/accounting?invoice=${v.id}" target="_blank">打开发票 ↗</a>
         </span>
       </div>
@@ -558,7 +564,6 @@ async function invPdf(id, btn) {
     a.href = URL.createObjectURL(blob); a.download = m ? m[1] : 'invoice-paid.pdf';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    aiOpen(id);
   } finally { btn.disabled = false; btn.textContent = t; }
 }
 // ---- 🤖 AI 核对: 同一份资料给 Claude / ChatGPT / Muse 各看一遍 ----
@@ -595,6 +600,22 @@ function aiErr(m) {
   if (/api key|unauthori|invalid.*key|401/i.test(m)) return 'API key 不对或者失效了，到 Railway 换一个（' + m.slice(0, 60) + '）';
   return m;
 }
+// 每人固定 6 个关键词, 按情况变色
+const AI_CK = [['amount', '💵 金额'], ['payee', '👤 收款人'], ['account', '🏦 账号'], ['proof', '🧾 凭证'], ['date', '📅 日期'], ['dup', '🔁 重复']];
+function aiChecks(x) {
+  if (x.checks && Object.keys(x.checks).length) return x.checks;
+  // 旧结果没有 checks: 按问题里的字猜一下归到哪一项
+  const o = {}, put = (k, s, t) => { const r = { bad: 3, warn: 2, ok: 1, na: 0 }; if (!o[k] || r[s] > r[o[k].s]) o[k] = { s, t }; };
+  put('amount', x.amount_ok === false ? 'bad' : x.amount_ok ? 'ok' : 'na', '');
+  const lv = x.verdict === 'bad' ? 'bad' : 'warn';
+  for (const i of x.issues || []) {
+    const k = /金额|多付|少付|\$/.test(i) ? 'amount' : /收款人|名字/.test(i) ? 'payee' : /共用|同一|重复/.test(i) ? 'dup' : /账号|支票号|account/i.test(i) ? 'account' : /日期/.test(i) ? 'date' : 'proof';
+    put(k, lv, '');
+  }
+  for (const [k] of AI_CK) if (!o[k]) o[k] = { s: x.verdict === 'ok' ? 'ok' : 'na', t: '' };
+  return o;
+}
+function aiToggle(k) { AI.open = AI.open || new Set(); AI.open.has(k) ? AI.open.delete(k) : AI.open.add(k); aiDraw(); }
 function aiDraw() {
   if (!AI || !AI.info) return;
   const I = AI.info, E = I.engines;
@@ -624,10 +645,12 @@ function aiDraw() {
       const cells = on.map(e => {
         const x = maps[e.id].get(p.n);
         if (!x) return `<td class="muted">${(AI.res[e.id] || {}).busy ? '…' : '—'}</td>`;
-        // 截图上看到的: 收起来, 鼠标放上去才显示
         const seen = (x.seen || []).map(s => [s.img, s.payee, s.amount != null && s.amount !== '' ? '$' + s.amount : '', s.date, s.method, s.ref].filter(Boolean).join(' · ')).filter(Boolean);
-        const amt = x.amount ? `<div class="aiL"><span style="color:${x.amount_ok === false ? '#b91c1c' : x.amount_ok ? '#15803d' : '#64748b'}">${x.amount_ok === false ? '✗' : x.amount_ok ? '✓' : '·'}</span> 💵 ${esc(x.amount)}</div>` : '';
-        return `<td title="${esc(seen.length ? '截图上：\n' + seen.join('\n') : '')}">${vIcon(x.verdict)}${amt}${x.issues.map(i => `<div class="aiL"><span style="color:#b45309">•</span> ${esc(i)}</div>`).join('')}</td>`;
+        const ck = aiChecks(x), k = e.id + ':' + p.n, open = AI.open && AI.open.has(k);
+        const chips = AI_CK.map(([id, label]) => { const c = ck[id] || { s: 'na', t: '' };
+          return `<span class="aiC ${c.s}" title="${esc(label + '：' + (c.t || { ok: '没问题', warn: '要看一下', bad: '有问题', na: '没法查' }[c.s]))}">${label}${c.t && c.s !== 'ok' ? '<i>' + esc(c.t) + '</i>' : ''}</span>`; }).join('');
+        const detail = open ? `<div class="aiD">${x.amount ? `<div>💵 ${esc(x.amount)}</div>` : ''}${x.issues.map(i => `<div>• ${esc(i)}</div>`).join('')}${seen.length ? `<div class="muted">截图上：${seen.map(esc).join('<br>')}</div>` : ''}</div>` : '';
+        return `<td style="cursor:pointer" onclick="aiToggle('${k}')" title="点一下看详细">${chips}${detail}</td>`;
       }).join('');
       // 几个 AI 说法不一样: 标出来
       const vs = on.map(e => (maps[e.id].get(p.n) || {}).verdict).filter(Boolean);
