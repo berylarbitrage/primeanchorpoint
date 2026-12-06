@@ -49304,6 +49304,10 @@ try { fs.mkdirSync(_payProofDir, { recursive: true }); } catch (e) {}
 const requirePayout = requireRole('accounting', 'admin', 'staff');
 // 撤销「已付款」(删付款截图): 只有 admin
 const _payCanUndo = req => req.userRole === 'admin' && !req.needsApproval;
+// 删一张付款证据 (传错了): admin / 总监随时能删; 会计 / staff 能删自己 24 小时内传的
+const _PAY_OWN_DEL_MS = 24 * 3600 * 1000;
+const _payCanDelProof = (req, f) => req.userRole === 'admin'
+  || (!!f && f.by === (req.userName || '') && Date.now() - new Date(f.at).getTime() < _PAY_OWN_DEL_MS);
 const _chiDate = d => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(d || new Date());
 const _chiTime = iso => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? String(iso) : d.toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
 // 付款证明: 截图 / 照片 (jpg、png) 或者 PDF (银行回单之类)
@@ -49499,7 +49503,7 @@ app.get('/api/acct/payouts', requireAdmin, requirePayout, (req, res) => {
     if (!week) week = (weeks.slice(1).find(w => w.invoices) || weeks[0]).week;   // 默认上周 (这周的发票一般还没出)
     const list = view === 'todo' ? invs.filter(v => v.counts.ready || v.counts.generated) : invs.filter(v => v.week === week);
     res.json({ ok: true, view, week, weeks, invoices: list, today: _payTodayPaid(),
-      method_label: wpay.METHOD_LABEL, can_undo: _payCanUndo(req), user: req.userName || '' });
+      method_label: wpay.METHOD_LABEL, can_undo: _payCanUndo(req), can_del_any: req.userRole === 'admin', own_del_ms: _PAY_OWN_DEL_MS, user: req.userName || '' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -49563,15 +49567,17 @@ app.post('/api/acct/payouts/:id/proof', requireAdmin, requirePayout, (req, res) 
 // 删一张付款截图 (admin); 删光了就回到「已生成 · 待付款」
 app.post('/api/acct/payouts/:id/proof-delete', requireAdmin, requirePayout, (req, res) => {
   try {
-    if (!_payCanUndo(req)) return res.status(403).json({ error: '只有 admin 能撤销已付款' });
     const s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(parseInt(req.params.id, 10));
     if (!s) return res.status(404).json({ error: '找不到这条付款' });
     const file = String((req.body || {}).file || '');
-    const proofs = _wobJson(s.proofs, []).filter(p => p.file !== file);
+    const all = _wobJson(s.proofs, []), f = all.find(p => p.file === file);
+    if (!f) return res.status(404).json({ error: '找不到这张（可能已经删了）' });
+    if (!_payCanDelProof(req, f)) return res.status(403).json({ error: '只能删自己 24 小时内传的；别人传的或者更早的要 admin 删' });
+    const proofs = all.filter(p => p.file !== file);
     if (_payProofOk(file)) { try { fs.unlinkSync(path.join(_payProofDir, file)); } catch (e) {} }
     if (proofs.length) db.prepare('UPDATE worker_payouts SET proofs=? WHERE id=?').run(JSON.stringify(proofs), s.id);
     else db.prepare(`UPDATE worker_payouts SET proofs='[]', status='generated', paid_at='', paid_by='' WHERE id=?`).run(s.id);
-    _wobLog(s.name_key, req.userName, proofs.length ? '删了一张付款截图' : '撤销已付款', `${s.invoice_number} · $${wpay.num(s.amount)}`);
+    _wobLog(s.name_key, req.userName, proofs.length ? '删了一张付款证据（传错了）' : '删了付款证据，撤销已付款', `${s.invoice_number} · $${wpay.num(s.amount)} · ${/\.pdf$/.test(file) ? 'PDF' : '图片'}（${f.by || ''} 传的）`);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
