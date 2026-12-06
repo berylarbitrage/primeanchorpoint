@@ -50444,14 +50444,25 @@ const _AIC_ENGINES = [
     url: () => process.env.MUSE_API_URL || 'https://api.meta.ai/v1/chat/completions', key: () => process.env.MUSE_API_KEY },
 ];
 // 新员工入职页面登记的: 名字 (员工档案 / Gusto / 收款人)、Gusto 入职邮件走到哪一步、银行信息邮件里的账号尾号
-function _aicOnboard(r, p) {
-  const o = { names: _proofNames({ worker_name: r.name, pay_text: p.pay_text || '', name_key: r.key }).map(n => `${n.src}：${n.name}`), gusto: [], bank: [] };
+// 用新员工入职页面同一份数据 (_wobBuild): 合并过的发票名字、共用邮件、清单三步都算上, 跟页面上看到的一样
+function _aicOnboard(r, p, wl) {
+  const names = _proofNames({ worker_name: r.name, pay_text: p.pay_text || '', name_key: r.key }).map(n => `${n.src}：${n.name}`);
+  const o = { names, gusto_done: false, gusto: [], bank: [] };
   try {
-    for (const ev of db.prepare("SELECT kind, name, date, detail FROM gusto_email_events WHERE worker_key=? ORDER BY date").all(r.key)) {
-      const lab = (wob.EMAIL_KIND_LABEL || {})[ev.kind] || ev.kind, d = _wobJson(ev.detail, {}) || {};
-      if (/^bank/.test(ev.kind)) o.bank.push(`${ev.date} ${lab}${d.acct ? ' 账号尾号 ' + d.acct : ''}${d.error ? '（' + d.error + '）' : ''}`);
-      else o.gusto.push(`${ev.date} ${lab}`);
-    }
+    const low = s => String(s || '').trim().toLowerCase();
+    const w = (wl || []).find(x => x.key === r.key) || (wl || []).find(x => (x.invoice_names || []).some(n => low(n) === low(r.name)) || low(x.name) === low(r.name));
+    if (!w) return o;
+    const add = (src, n) => { const t = `${src}：${n}`; if (n && !names.some(x => low(x) === low(t))) names.push(t); };
+    add('新员工入职', w.name);
+    (w.invoice_names || []).forEach(n => add('发票上写作', n));
+    if (w.employee) add('员工档案', w.employee.name);
+    if (w.gusto && w.gusto.name) add('Gusto 联系人', w.gusto.name);
+    for (const e of w.emails || []) { add('Gusto 邮件', e.name); o.gusto.push(`${e.date} ${e.label}${e.shared_with && e.shared_with.length ? '（和 ' + e.shared_with.join('、') + ' 共用这封邮件）' : ''}`); }
+    const st = (w.checklist && w.checklist.steps) || [];
+    o.gusto_steps = st.map(s => `${s.done ? '✓' : '✗'} ${s.label}${s.auto ? '（' + s.auto + '）' : ''}`);
+    o.gusto_done = !!(w.checklist && w.checklist.done) || (st.length > 0 && st.every(s => s.done));
+    o.pay_method = w.pay_method || '';
+    for (const b of w.bank_alerts || []) o.bank.push(`${b.date} ${b.label}${b.detail && b.detail.acct ? ' 账号尾号 ' + b.detail.acct : ''}${b.detail && b.detail.error ? '（' + b.detail.error + '）' : ''}${b.ack_at ? ' · 已处理' : ''}`);
   } catch (e) {}
   return o;
 }
@@ -50459,12 +50470,13 @@ function _aicFacts(id) {
   const v = _payRows(_payInvoices('AND id=?', [id]))[0];
   if (!v) return null;
   const imgs = [], people = [];
+  let wl = []; try { wl = _wobBuild().list || []; } catch (e) {}
   v.rows.forEach((r, ri) => {
     const p = r.payout || {}, pays = p.payments || [];
     const person = { n: ri + 1, name: r.name, status: r.status === 'paid' ? '已付清' : pays.length ? '部分付款' : r.status === 'generated' ? '已生成没付' : '还没生成',
       invoice_amount: r.amount, formula: r.formula || '', due: p.amount != null ? Number(p.amount) : null, actual_recorded: p.actual_amount != null ? Number(p.actual_amount) : null,
       method: r.method_text || '', account_on_file: r.account || '', check_no: p.check_no || '', paid_at: p.paid_at || '', note: p.note || '',
-      onboarding: _aicOnboard(r, p),
+      onboarding: _aicOnboard(r, p, wl),
       car: r.car && r.car.days > 0 ? `${r.car.days} 天 × $${r.car.rate}` : '', rule: r.rule ? r.rule.note : '',
       adjusts: (r.adjusts || []).map(a => `${a.amount > 0 ? '+' : ''}${a.amount} ${a.note || ''}`.trim()),
       payments: pays.map((pay, i) => ({ no: i + 1, amount: pay.amount, full: !!pay.full, by: pay.by, at: String(pay.at || '').slice(0, 16), screenshots: [] })) };
@@ -50496,7 +50508,7 @@ checks 是固定的 6 项，每项 s 是颜色：ok=没问题，warn=要人看�
 - amount 金额：截图金额 vs 记的这笔 / 应付
 - payee 收款人：截图收款人是不是这个员工
 - account 账号：截图账号尾号 / 电话 / 支票号 vs account_on_file、check_no、onboarding（新员工入职页面登记的）。
-  付 Gusto 的人系统里不记银行账号，钱是 Gusto 按员工自己在 Gusto 填的银行信息付的：onboarding.gusto 里有「可以付款 / 入职完成」就算 ok，t 写「Gusto 已入职」；没有才是 warn。onboarding.bank 里有银行信息有误的邮件要写出来。
+  付 Gusto 的人系统里不记银行账号，钱是 Gusto 按员工自己在 Gusto 填的银行信息付的：onboarding.gusto_done=true（新员工入职清单三步都完成）就算 ok，t 写「Gusto 已入职」；gusto_done=false 才是 warn，t 写还差哪一步（看 gusto_steps）。共用邮件（几个人共用一个 Gusto 收款人）也算入职完成。onboarding.bank 里有银行信息有误的邮件要写出来。
   Gusto 截图上的银行尾号一般是我们公司付款用的账户，每个人都一样，不算重复、也不算对不上。
 - proof 凭证：是不是付款成功的凭证（不是待处理 / 失败 / 收款页面），该有截图的有没有
 - date 日期：付款日期合不合理
