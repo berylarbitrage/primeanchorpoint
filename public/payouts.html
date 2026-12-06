@@ -270,7 +270,7 @@ function rowHtml(v, r) {
   return `<div class="row ${r.status}"${drop}>
     ${drop ? '<div class="drophint">📷 松手上传付款截图</div>' : ''}
     <div class="top"><span class="pill ${ST_CLS[r.status]}">${ST_LABEL[r.status]}</span><span class="nm">${esc(r.name)}</span>
-      <span class="muted">${esc(D.method_label[p ? p.pay_method : r.method] || (r.method ? r.method : ''))}</span><span class="amt">${money(amt)}</span></div>
+      <span class="muted">${esc(r.method_text || D.method_label[r.method] || r.method || '')}</span><span class="amt">${money(amt)}</span></div>
     ${body}
     ${acts ? `<div class="acts">${acts}</div>` : ''}
   </div>`;

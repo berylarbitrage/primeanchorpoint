@@ -77,15 +77,30 @@ function methodLines(method, accounts, note) {
   return out;
 }
 
+// 分两种方式付: 第二种按 {type:'fixed', value: $X} 或 {type:'pct', value: X%} 先分出来, 剩下的走主要方式
+// → [{ method, amount }] (主要方式在前; 金额是 0 的不要)
+function splitAmount(amount, method, method2, split) {
+  if (!method2 || !split || !(Number(split.value) > 0)) return [{ method, amount }];
+  const r2 = n => Math.round(n * 100) / 100;
+  const a2 = r2(split.type === 'pct' ? amount * Number(split.value) / 100 : Math.min(Number(split.value), amount));
+  const a1 = r2(amount - a2);
+  return [{ method, amount: a1 }, { method: method2, amount: a2 }].filter(p => p.amount > 0);
+}
+
 // 复制出去的整段文字 (跟平时手打的格式一样)
+// 分两种方式付的 (x.parts 有两段): 金额下面每段写「① $300」再写那种方式的收款信息
 function buildText(x) {
+  const parts = x.parts && x.parts.length > 1 ? x.parts : null;
+  const pay = parts
+    ? parts.flatMap((p, i) => [`${'①②③'[i] || i + 1} $${num(p.amount)}`, ...methodLines(p.method, p.accounts || [], x.note)])
+    : methodLines(x.method, x.accounts || [], x.note);
   return [
     x.company,
     `${mmdd(x.period_start)}-${mmdd(x.period_end)}`,
     x.invoice_number,
     x.name,
     `${x.formula}=${num(x.amount)}`,
-    ...methodLines(x.method, x.accounts || [], x.note),
+    ...pay,
   ].filter(s => s != null && String(s).trim() !== '').join('\n');
 }
 
@@ -140,7 +155,7 @@ function drawReport(doc, F, data, fmtTime) {
   const cell = r => ({
     name: r.name,
     amt: `${money(r.amount)}\n${r.formula || ''}`,
-    pay: [METHOD_LABEL[r.method] || r.method || '—', r.account].filter(Boolean).join('\n'),
+    pay: [r.method_text || METHOD_LABEL[r.method] || r.method || '—', r.account].filter(Boolean).join('\n'),
     st: STATUS_LABEL[r.status] || r.status,
     note: [r.status === 'paid' ? `${fmtTime(r.paid_at)} ${r.paid_by || ''} 付${r.proofs ? ` · 截图 ${r.proofs} 张` : ''}`
       : r.status === 'generated' ? `生成 ${fmtTime(r.generated_at)} ${r.generated_by || ''}`
@@ -182,4 +197,4 @@ function drawReport(doc, F, data, fmtTime) {
   if (!data.invoices.length) doc.fillColor('#6b7280').fontSize(10).text('这段时间没有发票', L, doc.y + 10);
 }
 
-module.exports = { num, mmdd, itemsAmount, buildText, methodLines, METHOD_LABEL, STATUS_LABEL, drawReport };
+module.exports = { num, mmdd, itemsAmount, splitAmount, buildText, methodLines, METHOD_LABEL, STATUS_LABEL, drawReport };

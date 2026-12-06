@@ -47418,7 +47418,9 @@ for (const col of ["gusto_ok INTEGER DEFAULT 0", "gusto_ok_by TEXT DEFAULT ''", 
   // 谁选的这个付款方式; director / manager 选的要 admin 确认 (pay_ok_by)。pay_by 是 NULL 的是加这两列之前选的, 看修改历史
   "pay_by TEXT DEFAULT NULL", "pay_ok_by TEXT DEFAULT ''", "pay_ok_at TEXT DEFAULT ''",
   // 系统里实在没有这个人的员工档案: 备注特例 (为什么没有) 就可以不关联档案直接选付款方式
-  "no_emp_note TEXT DEFAULT ''", "no_emp_by TEXT DEFAULT ''", "no_emp_at TEXT DEFAULT ''"]) {
+  "no_emp_note TEXT DEFAULT ''", "no_emp_by TEXT DEFAULT ''", "no_emp_at TEXT DEFAULT ''",
+  // 分两种方式付: 第二种方式 + 怎么分 {type: 'fixed' 每张发票固定 $X | 'pct' 百分之 X, value}; 剩下的走 pay_method
+  "pay_method2 TEXT DEFAULT ''", "pay_split TEXT DEFAULT ''"]) {
   try { db.exec(`ALTER TABLE new_hire_onboarding ADD COLUMN ${col}`); } catch (e) {}
 }
 // 每个人的修改历史: 谁、什么时候、改了什么 (查看历史时再和发票 / 邮件这些系统事件按时间合在一起)
@@ -47705,6 +47707,7 @@ function _wobBuild() {
       employee, employee_proposals: empProposals, phone: employee ? employee.phone : '', phone_old: s.phone || '',
       inv_states: invStates, state_bad: !!(employee && employee.state_bad),
       pay_method: s.pay_method || '', pay_note: s.pay_note || '', suggest,
+      pay_method2: s.pay_method && s.pay_method2 ? s.pay_method2 : '', pay_split: s.pay_method && s.pay_method2 ? _wobJson(s.pay_split, null) : null,
       zelle_accounts: _wobZelle(s).filter(z => !['cashapp', 'ach'].includes(z.type)), cashapp_accounts: _wobZelle(s).filter(z => z.type === 'cashapp'),
       ach_accounts: _wobZelle(s).filter(z => z.type === 'ach'),
       pay_history: _wobJson(s.pay_history, []), pay_since: s.pay_since || '',
@@ -47802,13 +47805,17 @@ function _wobBuild() {
         z.read_name_ok = !z.read.name || _wobHolderMatch(z.read.name, [z.name]) === 'ok';
       }
     }
-    const curAccs = w.pay_method === 'zelle' ? w.zelle_accounts : w.pay_method === 'cashapp' ? w.cashapp_accounts : w.pay_method === 'ach' ? w.ach_accounts : [];
-    w.pay_review = curAccs.filter(z => !z.ok && !z.rejected).length;
-    w.pay_rejected = curAccs.filter(z => z.rejected).length;
+    const accsFor = m => m === 'zelle' ? w.zelle_accounts : m === 'cashapp' ? w.cashapp_accounts : m === 'ach' ? w.ach_accounts : [];
+    const curAccs = accsFor(w.pay_method);
+    // 分两种方式付的: 第二种方式的账号也要审核
+    const accs2 = w.pay_method2 && w.pay_method2 !== w.pay_method ? accsFor(w.pay_method2) : [];
+    w.pay_review = [...curAccs, ...accs2].filter(z => !z.ok && !z.rejected).length;
+    w.pay_rejected = [...curAccs, ...accs2].filter(z => z.rejected).length;
     // 入职进度邮件按步骤来: 还没选 Gusto / 前一步没做完的, 现在审不了, 不算进「待审核」
     const stepsDone = Object.fromEntries((w.checklist.steps || []).map((st, i, arr) => [st.id, i === 0 || arr[i - 1].done]));
-    const linked = !(w.pay_method === 'gusto' && !(w.gusto && w.gusto.link) && gustoRosterN > 0);
-    const emailActionable = w.email_proposals.filter(e => !['accepted', 'ready'].includes(e.kind) || (w.pay_method === 'gusto' && linked && stepsDone[e.kind])).length;
+    const viaGusto = w.pay_method === 'gusto' || w.pay_method2 === 'gusto';   // 分两种方式付, 其中一种是 Gusto 也要走入职
+    const linked = !(viaGusto && !(w.gusto && w.gusto.link) && gustoRosterN > 0);
+    const emailActionable = w.email_proposals.filter(e => !['accepted', 'ready'].includes(e.kind) || (viaGusto && linked && stepsDone[e.kind])).length;
     w.pending_review = (w.gusto_proposal ? 1 : 0) + (w.employee_proposals.length ? 1 : 0) + emailActionable + w.pay_review;
     // 待审核分两种: 👤 别人 (director / 入职专员) 选的、填的, 等你确认; 🤖 系统按名字匹配的, 等你认
     const byHand = x => /手动选的/.test((x && x.why) || '');
@@ -47819,9 +47826,13 @@ function _wobBuild() {
     // 第一步一律是关联员工档案; 关联了才看付款方式。
     // 已通过关联的 Gusto 收款人走完入职还付过钱的, 没手动选付款方式也算处理完
     // 全部做完才算: Gusto 三步都完成; Zelle / Cash App / ACH 的账号都审核通过了; 也没有还在等审核的
-    const accOk = curAccs.length > 0 && curAccs.every(z => z.ok);
+    const accOk = curAccs.length > 0 && curAccs.every(z => z.ok)
+      && (!['zelle', 'cashapp', 'ach'].includes(w.pay_method2) || (accs2.length > 0 && accs2.every(z => z.ok)));
     w.done = !!(w.employee || w.no_emp) && !w.pending_review && !w.pay_confirm && (w.pay_method === 'skip'
-      || (!!w.pay_method && (w.pay_method === 'gusto' ? w.checklist.done : ['zelle', 'cashapp', 'ach'].includes(w.pay_method) ? accOk : true))
+      || (!!w.pay_method && (w.pay_method === 'gusto' ? w.checklist.done : ['zelle', 'cashapp', 'ach'].includes(w.pay_method) ? accOk : true)
+        // 第二种方式: 账号要审核通过; Gusto 要入职走完
+        && (!['zelle', 'cashapp', 'ach'].includes(w.pay_method2) || (accs2.length > 0 && accs2.every(z => z.ok)))
+        && (w.pay_method2 !== 'gusto' || w.checklist.done))
       || (!w.pay_method && !!(w.gusto && w.gusto.link) && w.checklist.done));
     // 发票上的三种: 已定 = 全部做完; 进行中 = 选了付款方式但步骤 / 审核还没做完; 待定 = 还没选
     w.settled = w.done;
@@ -47965,7 +47976,7 @@ function _wobScoped(req) {
 // Gusto 入职: 先关联 Gusto 名册里的这个人 (通过了的), 才能做后面的步骤。
 // Gusto 名册是空的 (还没同步过) 就没法关联, 那就不卡, 不然谁都做不下去
 function _wobNeedGustoLink(row) {
-  if (row.pay_method !== 'gusto' || (row.gusto_uuid && row.gusto_ok)) return false;
+  if ((row.pay_method !== 'gusto' && row.pay_method2 !== 'gusto') || (row.gusto_uuid && row.gusto_ok)) return false;
   try { return db.prepare('SELECT COUNT(*) AS n FROM gusto_contractors').get().n > 0; } catch (e) { return false; }
 }
 // 「所有修改需要审批」的账号在入职页提交的修改: 翻成中文, 标出是哪个工人 / 哪封邮件, 入职页上直接显示、直接审批
@@ -48237,7 +48248,8 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       emp_rejected: cur.emp_rejected || '[]', zelle_account: cur.zelle_account || '', zelle_name: cur.zelle_name || '',
       zelle_accounts: JSON.stringify(_wobZelle(cur)), pay_history: cur.pay_history || '[]', pay_since: cur.pay_since || '',
       pay_by: cur.pay_by != null ? cur.pay_by : null, pay_ok_by: cur.pay_ok_by || '', pay_ok_at: cur.pay_ok_at || '',
-      no_emp_note: cur.no_emp_note || '', no_emp_by: cur.no_emp_by || '', no_emp_at: cur.no_emp_at || '' };
+      no_emp_note: cur.no_emp_note || '', no_emp_by: cur.no_emp_by || '', no_emp_at: cur.no_emp_at || '',
+      pay_method2: cur.pay_method2 || '', pay_split: cur.pay_split || '' };
     const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
     const now = new Date().toISOString();
     if (b.name !== undefined) next.name = str(b.name, 120);
@@ -48382,7 +48394,7 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       // 入职进度邮件 (接受邀请 / 可以付款) 要按步骤来: 先选 Gusto 入职, 前一步完成了才能通过这一步的邮件
       // 同意别人提交的 (重放) 也一样按步骤卡, 不然第二步没完成就能把第三步的邮件通过了
       if ((b.approve || b.reject) && ['accepted', 'ready'].includes(ev.kind)) {
-        if (next.pay_method !== 'gusto') return res.status(400).json({ error: '付款方式还不是「Gusto 入职」，先选 Gusto 入职再审核 Gusto 邮件' });
+        if (next.pay_method !== 'gusto' && next.pay_method2 !== 'gusto') return res.status(400).json({ error: '付款方式还不是「Gusto 入职」，先选 Gusto 入职再审核 Gusto 邮件' });
         if (_wobNeedGustoLink(next)) return res.status(400).json({ error: '先关联 Gusto 名册里的这个人（点「手动关联」），再审核 Gusto 邮件' });
         const w = _wobBuild().list.find(x => x.key === key);
         const steps = (w && w.checklist && w.checklist.steps) || [];
@@ -48435,6 +48447,34 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       }
       next.pay_method = m;
     }
+    // 分两种方式付: pay_method2 + pay_split ({type:'fixed', value: 每张发票固定 $X} 或 {type:'pct', value: X%}), 剩下的走主要方式
+    if (b.pay_method2 !== undefined || b.pay_split !== undefined || !next.pay_method || next.pay_method === next.pay_method2) {
+      let m2 = b.pay_method2 !== undefined ? str(b.pay_method2, 20) : next.pay_method2;
+      if (b.pay_method2 !== undefined && m2 && m2 === next.pay_method) return res.status(400).json({ error: '第二种方式要和主要方式不一样' });
+      // 主要方式清空 / 不用处理 / 换成了跟第二种一样的: 第二种跟着清掉
+      if (!next.pay_method || next.pay_method === 'skip' || m2 === next.pay_method) m2 = '';
+      if (m2 && (!wob.PAY_METHODS.includes(m2) || m2 === 'skip')) return res.status(400).json({ error: '第二种付款方式不对' });
+      let sp = null;
+      if (m2) {
+        const raw = b.pay_split !== undefined ? b.pay_split : _wobJson(next.pay_split, null);
+        const type = raw && raw.type === 'pct' ? 'pct' : 'fixed', value = Math.round((Number(raw && raw.value) || 0) * 100) / 100;
+        if (!(value > 0)) return res.status(400).json({ error: '第二种方式付多少：填每张发票固定金额，或者百分比' });
+        if (type === 'pct' && value >= 100) return res.status(400).json({ error: '百分比要小于 100（全部都走一种方式就不用分了）' });
+        sp = { type, value };
+      }
+      const spStr = sp ? JSON.stringify(sp) : '';
+      if (m2 !== next.pay_method2 || spStr !== next.pay_split) {
+        next.pay_method2 = m2; next.pay_split = spStr;
+        // 怎么分也算付款方式: 别人改的要 admin / director 确认
+        if (b.pay_method2 !== undefined || b.pay_split !== undefined) {
+          next.pay_by = req.userName || ''; next.pay_ok_by = _wobAdminOk(req); next.pay_ok_at = next.pay_ok_by ? now : '';
+        }
+      }
+    }
+    if (next.pay_method2 && ['zelle', 'cashapp', 'ach'].includes(next.pay_method2) && b.pay_method2 !== undefined
+      && !_wobJson(next.zelle_accounts, []).filter(z => (z.type || 'zelle') === next.pay_method2).length) {
+      return res.status(400).json({ error: `第二种方式付 ${{ zelle: 'Zelle', cashapp: 'Cash App', ach: 'ACH' }[next.pay_method2]}，先登记账号（带截图）` });
+    }
     if (next.pay_method === 'zelle' && (b.pay_method !== undefined || b.zelle_accounts !== undefined) && !_wobJson(next.zelle_accounts, []).filter(z => (z.type || 'zelle') === 'zelle').length) {
       return res.status(400).json({ error: '付 Zelle 至少登记一个 Zelle 账号（Zelle 号 + 户主姓名 + 截图）' });
     }
@@ -48472,6 +48512,9 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
     const chg = (field, label, fmt) => { const a = cur[field] == null ? '' : cur[field], z = next[field] == null ? '' : next[field];
       if (String(a) !== String(z)) logs.push([label, `${fmt ? fmt(a) : (a || '空')} → ${fmt ? fmt(z) : (z || '空')}`]); };
     chg('pay_method', '付款方式', v => PM[v] || v);
+    const splitTxt = (m2, sp) => { if (!m2) return '不分'; const s = _wobJson(sp, {}); return `${PM[m2] || m2} ${s.type === 'pct' ? s.value + '%' : '$' + s.value}，剩下的走主要方式`; };
+    if (splitTxt(cur.pay_method2, cur.pay_split) !== splitTxt(next.pay_method2, next.pay_split))
+      logs.push(['分两种方式付', `${splitTxt(cur.pay_method2, cur.pay_split)} → ${splitTxt(next.pay_method2, next.pay_split)}`]);
     const zl = v => { const a = _wobJson(v, []); return a.length ? a.map(z => `${z.type === 'cashapp' ? 'Cash App ' : z.type === 'ach' ? 'ACH 路由 ' + z.routing + ' 账号 ' : 'Zelle '}${z.account}（${z.name}）`).join('、') : '无'; };
     if (b.approve === 'zelle' || b.reject === 'zelle') logs.push([b.approve ? '审核通过收款账号' : '收款账号不对', `${{ cashapp: 'Cash App', ach: 'ACH' }[b.type] || 'Zelle'} ${b.account}${b.reject && b.note ? '：' + str(b.note, 300) : ''}`]);
     else if (zl(JSON.stringify(_wobZelle(cur))) !== zl(next.zelle_accounts)) logs.push(['Zelle / Cash App 账号', `${zl(JSON.stringify(_wobZelle(cur)))} → ${zl(next.zelle_accounts)}`]);
@@ -48498,14 +48541,14 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       logs.push([b.checked ? '清单打勾' : '清单取消打勾', st ? st.label : b.step]);
     }
     db.prepare(`INSERT INTO new_hire_onboarding (name_key, name, phone, warehouse, pay_method, pay_note, gusto_uuid, checklist,
-        gusto_ok, gusto_ok_by, gusto_ok_at, gusto_rejected, phone_rejected, employee_id, emp_ok, emp_ok_by, emp_ok_at, emp_rejected, zelle_account, zelle_name, zelle_accounts, pay_history, pay_since, pay_by, pay_ok_by, pay_ok_at, no_emp_note, no_emp_by, no_emp_at, updated_by, updated_at)
+        gusto_ok, gusto_ok_by, gusto_ok_at, gusto_rejected, phone_rejected, employee_id, emp_ok, emp_ok_by, emp_ok_at, emp_rejected, zelle_account, zelle_name, zelle_accounts, pay_history, pay_since, pay_by, pay_ok_by, pay_ok_at, no_emp_note, no_emp_by, no_emp_at, pay_method2, pay_split, updated_by, updated_at)
       VALUES (@key, @name, @phone, @warehouse, @pay_method, @pay_note, @gusto_uuid, @checklist,
-        @gusto_ok, @gusto_ok_by, @gusto_ok_at, @gusto_rejected, @phone_rejected, @employee_id, @emp_ok, @emp_ok_by, @emp_ok_at, @emp_rejected, @zelle_account, @zelle_name, @zelle_accounts, @pay_history, @pay_since, @pay_by, @pay_ok_by, @pay_ok_at, @no_emp_note, @no_emp_by, @no_emp_at, @by, datetime('now'))
+        @gusto_ok, @gusto_ok_by, @gusto_ok_at, @gusto_rejected, @phone_rejected, @employee_id, @emp_ok, @emp_ok_by, @emp_ok_at, @emp_rejected, @zelle_account, @zelle_name, @zelle_accounts, @pay_history, @pay_since, @pay_by, @pay_ok_by, @pay_ok_at, @no_emp_note, @no_emp_by, @no_emp_at, @pay_method2, @pay_split, @by, datetime('now'))
       ON CONFLICT(name_key) DO UPDATE SET name=@name, phone=@phone, warehouse=@warehouse, pay_method=@pay_method, pay_note=@pay_note,
         gusto_uuid=@gusto_uuid, checklist=@checklist, gusto_ok=@gusto_ok, gusto_ok_by=@gusto_ok_by, gusto_ok_at=@gusto_ok_at,
         gusto_rejected=@gusto_rejected, phone_rejected=@phone_rejected, employee_id=@employee_id, emp_ok=@emp_ok, emp_ok_by=@emp_ok_by,
         emp_ok_at=@emp_ok_at, emp_rejected=@emp_rejected, zelle_account=@zelle_account, zelle_name=@zelle_name, zelle_accounts=@zelle_accounts,
-        pay_history=@pay_history, pay_since=@pay_since, pay_by=@pay_by, pay_ok_by=@pay_ok_by, pay_ok_at=@pay_ok_at, no_emp_note=@no_emp_note, no_emp_by=@no_emp_by, no_emp_at=@no_emp_at, updated_by=@by, updated_at=datetime('now')`)
+        pay_history=@pay_history, pay_since=@pay_since, pay_by=@pay_by, pay_ok_by=@pay_ok_by, pay_ok_at=@pay_ok_at, no_emp_note=@no_emp_note, no_emp_by=@no_emp_by, no_emp_at=@no_emp_at, pay_method2=@pay_method2, pay_split=@pay_split, updated_by=@by, updated_at=datetime('now')`)
       .run({ key, ...next, by: req.userName || '' });
     for (const [action, detail] of logs) _wobLog(key, req.userName, action, detail);
     if (b.reject === 'step') _wobCascadeAfter(key, req.userName, ['accepted', 'ready'], '第一步没通过');
@@ -49085,23 +49128,29 @@ function _payRows(invs) {
     v.rows = v.people.map(p => {
       const w = byKey.get(p.key);
       const { amount, formula } = wpay.itemsAmount(p.items);
-      const method = w ? (w.pay_method || (w.gusto && w.gusto.link ? 'gusto' : '')) : '';
-      const accs = !w ? [] : method === 'zelle' ? w.zelle_accounts : method === 'cashapp' ? w.cashapp_accounts : method === 'ach' ? w.ach_accounts : [];
-      const okAccs = accs.filter(z => z.ok && !z.rejected);
+      const main = w ? (w.pay_method || (w.gusto && w.gusto.link ? 'gusto' : '')) : '';
+      const accsOf = m => !w ? [] : m === 'zelle' ? w.zelle_accounts : m === 'cashapp' ? w.cashapp_accounts : m === 'ach' ? w.ach_accounts : [];
+      // 分两种方式付: 按固定金额 / 比例拆成两段, 每段自己的收款账号
+      const parts = wpay.splitAmount(amount, main, w && main && main !== 'skip' ? w.pay_method2 : '', w && w.pay_split)
+        .map(pt => { const all = accsOf(pt.method); return { ...pt, all, accounts: all.filter(z => z.ok && !z.rejected) }; });
+      const method = parts.length > 1 ? parts.map(pt => pt.method).join('+') : (parts[0] ? parts[0].method : main);
+      const methodText = parts.map(pt => (wpay.METHOD_LABEL[pt.method] || pt.method || '') + (parts.length > 1 ? ' $' + wpay.num(pt.amount) : '')).join(' + ');
       // 「付款方式定了」: 选了方式、admin 确认过; Zelle / Cash App / ACH 账号审核通过; Gusto 入职走完 (能在 Gusto 付了)
       let reason = '';
+      const gustoDone = w && ((w.checklist && w.checklist.done) || w.first_payment);
       if (!w) reason = '入职页里找不到这个人';
-      else if (method === 'skip') reason = '标了不用处理';
-      else if (!method) reason = '付款方式待定';
+      else if (main === 'skip') reason = '标了不用处理';
+      else if (!main) reason = '付款方式待定';
       else if (w.pay_confirm) reason = '付款方式等 admin 确认';
-      else if (['zelle', 'cashapp', 'ach'].includes(method) && !okAccs.length) reason = '收款账号还没审核通过';
-      else if (method === 'gusto' && !(w.checklist && w.checklist.done) && !w.first_payment) reason = 'Gusto 入职还没走完';
+      else if (parts.some(pt => ['zelle', 'cashapp', 'ach'].includes(pt.method) && !pt.accounts.length))
+        reason = `${parts.filter(pt => ['zelle', 'cashapp', 'ach'].includes(pt.method) && !pt.accounts.length).map(pt => wpay.METHOD_LABEL[pt.method]).join(' / ')} 收款账号还没审核通过`;
+      else if (parts.some(pt => pt.method === 'gusto') && !gustoDone) reason = 'Gusto 入职还没走完';
       const text = reason ? '' : wpay.buildText({ company: v.company, period_start: v.period_start, period_end: v.period_end,
-        invoice_number: v.invoice_number, name: p.name, formula, amount, method, accounts: okAccs, note: w.pay_note });
+        invoice_number: v.invoice_number, name: p.name, formula, amount, method: main, accounts: parts[0] ? parts[0].accounts : [], parts, note: w.pay_note });
       const s = saved.get(v.id + '|' + p.key);
       const proofs = s ? _wobJson(s.proofs, []) : [];
-      return { key: p.key, name: p.name, method, amount, formula, text, reason,
-        account: _payAccText(method, okAccs.length ? okAccs : accs),
+      return { key: p.key, name: p.name, method: method === 'skip' ? 'skip' : method, method_text: methodText, amount, formula, text, reason,
+        account: parts.map(pt => _payAccText(pt.method, pt.accounts.length ? pt.accounts : pt.all)).filter(Boolean).join('\n'),
         status: s ? s.status : method === 'skip' ? 'skip' : reason ? 'blocked' : 'ready',
         payout: s ? { id: s.id, status: s.status, pay_text: s.pay_text, amount: s.amount, pay_method: s.pay_method,
           generated_at: s.generated_at, generated_by: s.generated_by, paid_at: s.paid_at, paid_by: s.paid_by, proofs, note: s.note || '' } : null,
@@ -49168,7 +49217,7 @@ app.post('/api/acct/payouts/generate', requireAdmin, requirePayout, (req, res) =
         if (r.status === 'ready' || r.stale) {
           up.run(v.id, r.key, r.name, v.invoice_number, v.company, v.period_start, v.period_end, r.method, r.amount, r.formula, r.text, now, by);
           if (r.stale) updated++; else created++;
-          _wobLog(r.key, by, r.stale ? '付款信息重新生成' : '生成付款信息', `${v.invoice_number} · ${wpay.METHOD_LABEL[r.method] || r.method} · ${r.formula}=${wpay.num(r.amount)}`);
+          _wobLog(r.key, by, r.stale ? '付款信息重新生成' : '生成付款信息', `${v.invoice_number} · ${r.method_text || r.method} · ${r.formula}=${wpay.num(r.amount)}`);
         } else if (r.status === 'blocked') skipped.push({ invoice_number: v.invoice_number, name: r.name, reason: r.reason });
       }
     })();
@@ -49274,7 +49323,7 @@ app.get('/api/acct/payouts/report.pdf', requireAdmin, requirePayout, (req, res) 
         let proof_buf = null;
         const f = photos && p.proofs && p.proofs[0] && p.proofs[0].file;
         if (f && _payProofOk(f)) { try { proof_buf = fs.readFileSync(path.join(_payProofDir, f)); } catch (e) {} }
-        return { name: r.name, amount: r.amount, formula: r.formula, method: r.method, account: r.account,
+        return { name: r.name, amount: r.amount, formula: r.formula, method: r.method, method_text: r.method_text, account: r.account,
           status: r.status, reason: r.status === 'blocked' ? r.reason : '', note: [r.stale ? '⚠ 生成后付款信息改了，要重新生成' : '', p.note].filter(Boolean).join('\n'),
           paid_at: p.paid_at, paid_by: p.paid_by, generated_at: p.generated_at, generated_by: p.generated_by,
           proofs: (p.proofs || []).length, proof_buf };
@@ -49414,7 +49463,7 @@ app.get('/api/acct/onboarding-mail-coverage', requireAdmin, requireWobView, (req
     const byKind = db.prepare(`SELECT kind, COUNT(*) AS n, SUM(CASE WHEN COALESCE(worker_key,'')!='' THEN 1 ELSE 0 END) AS matched,
       SUM(CASE WHEN COALESCE(ignored_at,'')!='' THEN 1 ELSE 0 END) AS ignored FROM gusto_email_events GROUP BY kind`).all();
     const seen = db.prepare(`SELECT COUNT(*) AS n, SUM(CASE WHEN kind!='' THEN 1 ELSE 0 END) AS onboarding FROM gusto_mail_seen`).get();
-    const gustoPeople = list.filter(w => w.pay_method === 'gusto' || (w.gusto && w.gusto.link));
+    const gustoPeople = list.filter(w => w.pay_method === 'gusto' || w.pay_method2 === 'gusto' || (w.gusto && w.gusto.link));
     const has = (w, k) => (w.emails || []).some(e => e.kind === k) || (w.email_proposals || []).some(e => e.kind === k);
     const people = gustoPeople.map(w => ({ key: w.key, name: w.name, accepted: has(w, 'accepted'), ready: has(w, 'ready'),
       api: !!(w.checklist && w.checklist.gusto && w.checklist.gusto.stage) }));
