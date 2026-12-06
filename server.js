@@ -47581,8 +47581,12 @@ function _wobAbaOk(v) {
 }
 // 要登记收款账号 (带截图、要审核) 的付款方式
 const ACC_TYPES = ['zelle', 'cashapp', 'ach'];
-// 一个收款账号的身份: ACH 是 路由号 + 账号, 其他是账号本身
-const _wobAccId = z => (z.type === 'ach' ? 'ach:' + String(z.routing || '').replace(/\D/g, '') + ':' + String(z.account || '').replace(/\D/g, '') : _wobAccKey(z.account));
+// 要登记 + 审核的付款方式: 收款账号 (Zelle / Cash App / ACH) 和支票 (支票号 + 抬头 + 支票照片), 都存在 zelle_accounts 里, type 区分
+const REG_TYPES = ['zelle', 'cashapp', 'ach', 'check'];
+const REG_LABEL = { zelle: 'Zelle', cashapp: 'Cash App', ach: 'ACH', check: '支票' };
+// 一个收款账号的身份: ACH 是 路由号 + 账号, 支票是支票号, 其他是账号本身
+const _wobAccId = z => (z.type === 'ach' ? 'ach:' + String(z.routing || '').replace(/\D/g, '') + ':' + String(z.account || '').replace(/\D/g, '')
+  : z.type === 'check' ? 'check:' + String(z.account || '').replace(/\D/g, '') : _wobAccKey(z.account));
 const _wobNameWords = v => String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z]+/).filter(Boolean);
 // 户主名字和这些名字 (工人 / 员工档案 / 发票上的) 比: ok = 词都对得上 (多个中间名不算错), partial = 只有部分词一样 (比如同姓), no = 完全不像
 function _wobHolderMatch(holder, names) {
@@ -47710,8 +47714,8 @@ function _wobBuild() {
       inv_states: invStates, state_bad: !!(employee && employee.state_bad),
       pay_method: s.pay_method || '', pay_note: s.pay_note || '', suggest,
       pay_method2: s.pay_method && s.pay_method2 ? s.pay_method2 : '', pay_split: s.pay_method && s.pay_method2 ? _wobJson(s.pay_split, null) : null,
-      zelle_accounts: _wobZelle(s).filter(z => !['cashapp', 'ach'].includes(z.type)), cashapp_accounts: _wobZelle(s).filter(z => z.type === 'cashapp'),
-      ach_accounts: _wobZelle(s).filter(z => z.type === 'ach'),
+      zelle_accounts: _wobZelle(s).filter(z => !['cashapp', 'ach', 'check'].includes(z.type)), cashapp_accounts: _wobZelle(s).filter(z => z.type === 'cashapp'),
+      ach_accounts: _wobZelle(s).filter(z => z.type === 'ach'), check_accounts: _wobZelle(s).filter(z => z.type === 'check'),
       pay_history: _wobJson(s.pay_history, []), pay_since: s.pay_since || '',
       pay_by: s.pay_by != null ? s.pay_by : (payLogBy[p.key] || ''),
       pay_confirm: !!s.pay_method && !s.pay_ok_by && (s.pay_by != null ? !payAdmins.has(s.pay_by) : !!payLogBy[p.key] && !payAdmins.has(payLogBy[p.key])),
@@ -47798,7 +47802,7 @@ function _wobBuild() {
     if (w.gusto) delete w.gusto.raw;
     // Zelle / Cash App 账号的审核信息: 户主名字对不对、同一个账号还有谁在用、截图读到的对不对
     const names = [w.name, ...(w.invoice_names || []), w.employee && w.employee.name].filter(Boolean);
-    for (const z of [...w.zelle_accounts, ...w.cashapp_accounts, ...w.ach_accounts]) {
+    for (const z of [...w.zelle_accounts, ...w.cashapp_accounts, ...w.ach_accounts, ...w.check_accounts]) {
       z.name_match = _wobHolderMatch(z.name, names);
       z.acc_id = _wobAccId(z);   // 分两种方式付到同一种的两个账号时, 页面上用它选第二部分的账号
       z.dup_with = (accUsers[_wobAccId(z)] || []).filter(u => u.key !== w.key).map(u => u.name);
@@ -47808,7 +47812,7 @@ function _wobBuild() {
         z.read_name_ok = !z.read.name || _wobHolderMatch(z.read.name, [z.name]) === 'ok';
       }
     }
-    const accsFor = m => m === 'zelle' ? w.zelle_accounts : m === 'cashapp' ? w.cashapp_accounts : m === 'ach' ? w.ach_accounts : [];
+    const accsFor = m => m === 'zelle' ? w.zelle_accounts : m === 'cashapp' ? w.cashapp_accounts : m === 'ach' ? w.ach_accounts : m === 'check' ? w.check_accounts : [];
     const curAccs = accsFor(w.pay_method);
     // 分两种方式付的: 第二种方式的账号也要审核
     // (第二种和主要方式一样 = 付到同一种的两个账号, 账号就是那一组)
@@ -47832,11 +47836,11 @@ function _wobBuild() {
     // 已通过关联的 Gusto 收款人走完入职还付过钱的, 没手动选付款方式也算处理完
     // 全部做完才算: Gusto 三步都完成; Zelle / Cash App / ACH 的账号都审核通过了; 也没有还在等审核的
     const accOk = curAccs.length > 0 && curAccs.every(z => z.ok)
-      && (!['zelle', 'cashapp', 'ach'].includes(w.pay_method2) || (accs2.length > 0 && accs2.every(z => z.ok)));
+      && (!REG_TYPES.includes(w.pay_method2) || (accs2.length > 0 && accs2.every(z => z.ok)));
     w.done = !!(w.employee || w.no_emp) && !w.pending_review && !w.pay_confirm && (w.pay_method === 'skip'
-      || (!!w.pay_method && (w.pay_method === 'gusto' ? w.checklist.done : ['zelle', 'cashapp', 'ach'].includes(w.pay_method) ? accOk : true)
-        // 第二种方式: 账号要审核通过; Gusto 要入职走完
-        && (!['zelle', 'cashapp', 'ach'].includes(w.pay_method2) || (accs2.length > 0 && accs2.every(z => z.ok)))
+      || (!!w.pay_method && (w.pay_method === 'gusto' ? w.checklist.done : REG_TYPES.includes(w.pay_method) ? accOk : true)
+        // 第二种方式: 账号 / 支票要审核通过; Gusto 要入职走完
+        && (!REG_TYPES.includes(w.pay_method2) || (accs2.length > 0 && accs2.every(z => z.ok)))
         && (w.pay_method2 !== 'gusto' || w.checklist.done))
       || (!w.pay_method && !!(w.gusto && w.gusto.link) && w.checklist.done));
     // 发票上的三种: 已定 = 全部做完; 进行中 = 选了付款方式但步骤 / 审核还没做完; 待定 = 还没选
@@ -47888,7 +47892,7 @@ app.get('/api/acct/onboarding-shot/:id', requireAdmin, requireWobView, (req, res
 // 从截图里读账号 + 户主名字. kind: zelle (电话 / 邮箱) | cashapp ($Cashtag) | ach (路由号 + 账号, 支票 / 银行 App / 直存表)
 app.post('/api/acct/onboarding-shot-read', requireAdmin, requireWobWrite, async (req, res) => {
   try {
-    const kind = ['cashapp', 'ach'].includes((req.body || {}).kind) ? req.body.kind : 'zelle';
+    const kind = ['cashapp', 'ach', 'check'].includes((req.body || {}).kind) ? req.body.kind : 'zelle';
     const id = String((req.body || {}).id || '');
     if (!/^[a-f0-9]{32}\.(jpg|png|webp)$/.test(id) || !fs.existsSync(path.join(_wobShotDir, id))) return res.status(400).json({ error: '先上传截图' });
     const buf = fs.readFileSync(path.join(_wobShotDir, id));
@@ -47896,6 +47900,7 @@ app.post('/api/acct/onboarding-shot-read', requireAdmin, requireWobWrite, async 
     const fromText = t => {
       t = String(t || '');
       if (kind === 'cashapp') { const c = t.match(/\$[A-Za-z][A-Za-z0-9_]{0,19}/); return { account: c ? c[0] : '', name: '' }; }
+      if (kind === 'check') { const c = t.match(/(?:no\.?|#)\s*(\d{3,10})/i); return { account: c ? c[1] : '', name: '' }; }
       if (kind === 'ach') {
         // 9 位且校验位对的当路由号; 剩下 4-17 位的数字当账号
         const nums = (t.match(/\d[\d -]{2,20}\d/g) || []).map(x => x.replace(/\D/g, ''));
@@ -47910,7 +47915,10 @@ app.post('/api/acct/onboarding-shot-read', requireAdmin, requireWobWrite, async 
     if (key) {
       const model = process.env.ANTHROPIC_VISION_MODEL || 'claude-sonnet-5';
       const what = kind === 'cashapp' ? 'Cash App 收款信息（$Cashtag 和账户名字）' : kind === 'ach' ? '银行账户信息（支票、银行 App 账户详情页或直存表，有路由号 routing number 和账号 account number）' : 'Zelle 收款信息（Zelle 绑定的电话或邮箱，和账户名字）';
-      const prompt = kind === 'ach' ? `这是一张${what}的照片或截图。只输出 JSON，不要别的内容：
+      const prompt = kind === 'check' ? `这是一张支票的照片。只输出 JSON，不要别的内容：
+{"account":"支票号（check number，一般在右上角，只要数字）","name":"抬头 / 收款人（Pay to the order of 后面的名字，英文原样）","confidence":"high|low","note":"看不清或不确定的地方"}
+不要把路由号、账号当支票号。读不到的填空字符串。数字逐位核对，不要猜。`
+        : kind === 'ach' ? `这是一张${what}的照片或截图。只输出 JSON，不要别的内容：
 {"routing":"9 位路由号 (routing / ABA)，只要数字","account":"银行账号 (account number)，只要数字","name":"账户户主名字（英文原样）","bank":"银行名字","confidence":"high|low","note":"看不清或不确定的地方"}
 支票底下一排数字一般是：路由号、账号、支票号，不要把支票号当账号。读不到的填空字符串。数字逐位核对，不要猜。`
         : `这是一张${what}的手机截图。只输出 JSON，不要别的内容：
@@ -47929,7 +47937,8 @@ app.post('/api/acct/onboarding-shot-read', requireAdmin, requireWobWrite, async 
       const out = { ok: true, engine: 'claude', account: String(j.account || '').trim(), name: String(j.name || '').trim(), confidence: j.confidence || '', note: j.note || '' };
       // 截图其实是别的付款方式的 (比如在 Cash App 里传了银行账户截图): 告诉页面, 让人改到对的那一栏
       const seen = { zelle: 'zelle', cashapp: 'cashapp', bank: 'ach' }[String(j.seen || '').toLowerCase()];
-      if (seen && seen !== kind) out.seen = seen;
+      if (seen && seen !== kind && kind !== 'check') out.seen = seen;
+      if (kind === 'check') out.account = out.account.replace(/\D/g, '');
       if (kind === 'ach') {
         out.account = out.account.replace(/\D/g, '');
         out.routing = String(j.routing || '').replace(/\D/g, '');
@@ -48058,13 +48067,14 @@ function _wobPendingChanges() {
       out.kind = 'worker';
       // 页面上先按「已经选了」显示 (付款方式 / 账号 / 勾的步骤 / 关联的档案), 后面的步骤不用等审批
       out.body = {};
-      for (const f of ['pay_method', 'zelle_accounts', 'cashapp_accounts', 'ach_accounts', 'event_id', 'step', 'checked', 'employee_id', 'approve', 'id', 'uuid', 'gusto_uuid']) if (b[f] !== undefined) out.body[f] = b[f];
+      for (const f of ['pay_method', 'zelle_accounts', 'cashapp_accounts', 'ach_accounts', 'check_accounts', 'event_id', 'step', 'checked', 'employee_id', 'approve', 'id', 'uuid', 'gusto_uuid']) if (b[f] !== undefined) out.body[f] = b[f];
       out.key = _payrollNameKey(decodeURIComponent(m[1]));
       const cur = db.prepare('SELECT * FROM new_hire_onboarding WHERE name_key=?').get(out.key) || {};
       if (b.pay_method !== undefined) out.items.push(`付款方式：${PM[cur.pay_method || ''] || cur.pay_method} → ${PM[b.pay_method] || b.pay_method}`);
       if (Array.isArray(b.zelle_accounts)) out.items.push(`Zelle 账号：${b.zelle_accounts.map(z => `${z.account}（户主 ${z.name}）`).join('、') || '清空'}`);
       if (Array.isArray(b.cashapp_accounts)) out.items.push(`Cash App 账号：${b.cashapp_accounts.map(z => `${z.account}（户主 ${z.name}）`).join('、') || '清空'}`);
       if (Array.isArray(b.ach_accounts)) out.items.push(`ACH 账户：${b.ach_accounts.map(z => `路由 ${z.routing} 账号 ${z.account}（户主 ${z.name}）`).join('、') || '清空'}`);
+      if (Array.isArray(b.check_accounts)) out.items.push(`支票：${b.check_accounts.map(z => `#${z.account}（抬头 ${z.name}）`).join('、') || '清空'}`);
       if (b.unapprove) out.items.push(`撤销通过：${{ employee: '员工档案', gusto: 'Gusto 收款人', email: 'Gusto 邮件' }[b.unapprove] || b.unapprove}`);
       if (b.warehouse !== undefined) out.items.push(`仓库：${cur.warehouse || '（发票上的）'} → ${b.warehouse || '（发票上的）'}`);
       if (b.pay_note !== undefined) out.items.push(`备注：「${String(b.pay_note).slice(0, 120)}」`);
@@ -48107,7 +48117,7 @@ function _wobPendingChanges() {
       const ek = b.event_id ? (evOf(b.event_id) || {}).kind : '';
       out.step_rank = (b.employee_id !== undefined || [b.approve, b.reject].includes('employee')) ? 10
         : b.pay_method !== undefined ? 20
-        : (b.zelle_accounts || b.cashapp_accounts || b.ach_accounts || [b.approve, b.reject].includes('zelle')) ? 25
+        : (b.zelle_accounts || b.cashapp_accounts || b.ach_accounts || b.check_accounts || [b.approve, b.reject].includes('zelle')) ? 25
         : (b.gusto_uuid !== undefined || [b.approve, b.reject].includes('gusto')) ? 30
         : b.step ? 40
         : ek === 'accepted' ? 50 : ek === 'ready' ? 60 : 90;
@@ -48274,13 +48284,13 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
     }
     // Zelle / Cash App 账号 (存在同一个 zelle_accounts 里, type 区分) 按类型整表替换:
     // 每个账号都要填号 + 户主姓名 + 截图 (新加的必须有截图); 已有的账号保留原来的登记时间
-    for (const [field, type, label] of [['zelle_accounts', 'zelle', 'Zelle'], ['cashapp_accounts', 'cashapp', 'Cash App'], ['ach_accounts', 'ach', 'ACH']]) {
+    for (const [field, type, label] of [['zelle_accounts', 'zelle', 'Zelle'], ['cashapp_accounts', 'cashapp', 'Cash App'], ['ach_accounts', 'ach', 'ACH'], ['check_accounts', 'check', '支票']]) {
       if (b[field] === undefined) continue;
       const all = _wobJson(next.zelle_accounts, []);
       const old = all.filter(x => (x.type || 'zelle') === type), others = all.filter(x => (x.type || 'zelle') !== type);
       const list = (Array.isArray(b[field]) ? b[field] : []).slice(0, 10)
         // 截图可以多张: shots 数组 (旧的单张 shot 也认)
-        .map(z => ({ account: type === 'ach' ? str(z && z.account, 40).replace(/\D/g, '') : str(z && z.account, 120), name: str(z && z.name, 120),
+        .map(z => ({ account: type === 'ach' || type === 'check' ? str(z && z.account, 40).replace(/\D/g, '') : str(z && z.account, 120), name: str(z && z.name, 120),
           routing: type === 'ach' ? str(z && z.routing, 20).replace(/\D/g, '') : undefined,
           read: z && z.read && typeof z.read === 'object' ? { account: str(z.read.account, 120), name: str(z.read.name, 120), ...(type === 'ach' ? { routing: str(z.read.routing, 20) } : {}) } : null,
           shots: [...new Set([...(Array.isArray(z && z.shots) ? z.shots : []), z && z.shot].map(v => str(v, 80))
@@ -48289,7 +48299,7 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
           chat_shots: [...new Set((Array.isArray(z && z.chat_shots) ? z.chat_shots : []).map(v => str(v, 80))
             .filter(v => /^[a-f0-9]{32}\.(jpg|png|webp)$/.test(v) && fs.existsSync(path.join(_wobShotDir, v))))].slice(0, 10) }))
         .filter(z => z.account || z.name);
-      if (list.some(z => !z.account || !z.name)) return res.status(400).json({ error: type === 'ach' ? '每个 ACH 账户都要填账号和户主姓名' : `每个 ${label} 账号都要填 ${label} 号和户主姓名` });
+      if (list.some(z => !z.account || !z.name)) return res.status(400).json({ error: type === 'ach' ? '每个 ACH 账户都要填账号和户主姓名' : type === 'check' ? '每张支票都要填支票号和抬头' : `每个 ${label} 账号都要填 ${label} 号和户主姓名` });
       if (type === 'ach') {
         const bad = list.find(z => !_wobAbaOk(z.routing));
         if (bad) return res.status(400).json({ error: `路由号 ${bad.routing || '（没填）'} 不对：要 9 位数字，而且校验位要对得上，请对照截图再核对` });
@@ -48300,10 +48310,10 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       for (const z of list) {
         const o = old.find(x => x.account === z.account && x.name === z.name && (type !== 'ach' || x.routing === z.routing));
         const shots = z.shots.length ? z.shots : (o ? (o.shots || (o.shot ? [o.shot] : [])) : []);
-        if (!shots.length) return res.status(400).json({ error: `${label} ${z.account} 要上传截图（${label} 里显示账号和名字的那一页）` });
+        if (!shots.length) return res.status(400).json({ error: type === 'check' ? `支票 #${z.account} 要上传支票照片` : `${label} ${z.account} 要上传截图（${label} 里显示账号和名字的那一页）` });
         // 新登记的账号还要聊天记录截图; 以前登记的没有也能存 (审核时标出来)
         const chat_shots = z.chat_shots.length ? z.chat_shots : ((o && o.chat_shots) || []);
-        if (!chat_shots.length && !o) return res.status(400).json({ error: `${label} ${z.account} 要上传聊天记录截图（工人说可以付到这个账号的那段聊天）` });
+        if (!chat_shots.length && !o && type !== 'check') return res.status(400).json({ error: `${label} ${z.account} 要上传聊天记录截图（工人说可以付到这个账号的那段聊天）` });
         // 账号或名字改了就是新账号, 要重新审核; 截图读到的结果留着给审核的人对照
         const read = z.read && (z.read.account || z.read.name) ? z.read : (o && o.read) || null;
         const extra = type === 'ach' ? { routing: z.routing } : {};
@@ -48314,7 +48324,7 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
     // 审核 Zelle / Cash App 账号: 通过 / 不对 (不对要写原因, 让填的人改)
     if (b.approve === 'zelle' || b.reject === 'zelle') {
       const all = _wobJson(next.zelle_accounts, []);
-      const type = ['cashapp', 'ach'].includes(b.type) ? b.type : 'zelle';
+      const type = ['cashapp', 'ach', 'check'].includes(b.type) ? b.type : 'zelle';
       const z = all.find(x => (x.type || 'zelle') === type && x.account === str(b.account, 120) && (type !== 'ach' || !b.routing || x.routing === str(b.routing, 20)));
       if (!z) return res.status(404).json({ error: '这个账号已经改过了，刷新再看' });
       if (b.approve) Object.assign(z, { ok: 1, ok_by: req.userName || '', ok_at: now, rejected: 0, reject_note: '' });
@@ -48441,7 +48451,7 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
         if (next.pay_method) {
           const hist = _wobJson(next.pay_history, []);
           hist.push({ method: next.pay_method, since: next.pay_since || '', until: now, by: req.userName || '',
-            zelle: ['zelle', 'cashapp', 'ach'].includes(next.pay_method) ? _wobJson(next.zelle_accounts, []).filter(z => (z.type || 'zelle') === next.pay_method) : undefined });
+            zelle: REG_TYPES.includes(next.pay_method) ? _wobJson(next.zelle_accounts, []).filter(z => (z.type || 'zelle') === next.pay_method) : undefined });
           next.pay_history = JSON.stringify(hist.slice(-30));
         }
         next.pay_since = m ? now : '';
@@ -48488,9 +48498,12 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
         }
       }
     }
-    if (next.pay_method2 && ['zelle', 'cashapp', 'ach'].includes(next.pay_method2) && b.pay_method2 !== undefined
+    if (next.pay_method2 && REG_TYPES.includes(next.pay_method2) && b.pay_method2 !== undefined
       && !_wobJson(next.zelle_accounts, []).filter(z => (z.type || 'zelle') === next.pay_method2).length) {
-      return res.status(400).json({ error: `第二种方式付 ${{ zelle: 'Zelle', cashapp: 'Cash App', ach: 'ACH' }[next.pay_method2]}，先登记账号（带截图）` });
+      return res.status(400).json({ error: next.pay_method2 === 'check' ? '第二种方式付支票，先登记支票（支票号 + 抬头 + 支票照片）' : `第二种方式付 ${REG_LABEL[next.pay_method2]}，先登记账号（带截图）` });
+    }
+    if (next.pay_method === 'check' && (b.pay_method !== undefined || b.check_accounts !== undefined) && !_wobJson(next.zelle_accounts, []).filter(z => z.type === 'check').length) {
+      return res.status(400).json({ error: '付支票要先登记支票（支票号 + 抬头 + 支票照片）' });
     }
     if (next.pay_method === 'zelle' && (b.pay_method !== undefined || b.zelle_accounts !== undefined) && !_wobJson(next.zelle_accounts, []).filter(z => (z.type || 'zelle') === 'zelle').length) {
       return res.status(400).json({ error: '付 Zelle 至少登记一个 Zelle 账号（Zelle 号 + 户主姓名 + 截图）' });
@@ -48536,9 +48549,9 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
     };
     if (splitTxt(cur.pay_method2, cur.pay_split) !== splitTxt(next.pay_method2, next.pay_split))
       logs.push(['分两种方式付', `${splitTxt(cur.pay_method2, cur.pay_split)} → ${splitTxt(next.pay_method2, next.pay_split)}`]);
-    const zl = v => { const a = _wobJson(v, []); return a.length ? a.map(z => `${z.type === 'cashapp' ? 'Cash App ' : z.type === 'ach' ? 'ACH 路由 ' + z.routing + ' 账号 ' : 'Zelle '}${z.account}（${z.name}）`).join('、') : '无'; };
-    if (b.approve === 'zelle' || b.reject === 'zelle') logs.push([b.approve ? '审核通过收款账号' : '收款账号不对', `${{ cashapp: 'Cash App', ach: 'ACH' }[b.type] || 'Zelle'} ${b.account}${b.reject && b.note ? '：' + str(b.note, 300) : ''}`]);
-    else if (zl(JSON.stringify(_wobZelle(cur))) !== zl(next.zelle_accounts)) logs.push(['Zelle / Cash App 账号', `${zl(JSON.stringify(_wobZelle(cur)))} → ${zl(next.zelle_accounts)}`]);
+    const zl = v => { const a = _wobJson(v, []); return a.length ? a.map(z => `${z.type === 'cashapp' ? 'Cash App ' : z.type === 'ach' ? 'ACH 路由 ' + z.routing + ' 账号 ' : z.type === 'check' ? '支票 #' : 'Zelle '}${z.account}（${z.name}）`).join('、') : '无'; };
+    if (b.approve === 'zelle' || b.reject === 'zelle') logs.push([b.approve ? (b.type === 'check' ? '审核通过支票' : '审核通过收款账号') : (b.type === 'check' ? '支票不对' : '收款账号不对'), `${{ cashapp: 'Cash App', ach: 'ACH', check: '支票 #' }[b.type] || 'Zelle'} ${b.account}${b.reject && b.note ? '：' + str(b.note, 300) : ''}`]);
+    else if (zl(JSON.stringify(_wobZelle(cur))) !== zl(next.zelle_accounts)) logs.push(['收款账号 / 支票',`${zl(JSON.stringify(_wobZelle(cur)))} → ${zl(next.zelle_accounts)}`]);
     chg('warehouse', '仓库'); chg('pay_note', '备注'); chg('name', '名字'); chg('no_emp_note', '没有员工档案（特例）');
     const empName = id => { if (!id) return '无'; const e = db.prepare('SELECT first_name, last_name, employee_id FROM employees WHERE id=?').get(id); return e ? `${e.first_name} ${e.last_name}${e.employee_id ? ' ' + e.employee_id : ''}` : '#' + id; };
     const gName = u => { if (!u) return '无'; const c = db.prepare('SELECT name FROM gusto_contractors WHERE uuid=?').get(u); return c ? c.name : u; };
@@ -49098,6 +49111,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS worker_payouts (
   note TEXT DEFAULT '',
   UNIQUE(invoice_id, name_key)
 )`);
+// 付支票的: 这次付款的支票号 (付款时填, 和支票照片一起才算已付款)
+try { db.exec("ALTER TABLE worker_payouts ADD COLUMN check_no TEXT DEFAULT ''"); } catch (e) {}
+const _payHasCheck = m => String(m || '').split('+').includes('check');
 const _payProofDir = path.join(dataDir, 'payout-proofs');
 try { fs.mkdirSync(_payProofDir, { recursive: true }); } catch (e) {}
 // 看金额和收款账号: 会计 / admin (含总监) / staff; manager、入职专员看不到
@@ -49134,6 +49150,7 @@ function _payInvoices(where, args) {
   return out.sort((a, b) => b.period_end.localeCompare(a.period_end) || a.company.localeCompare(b.company) || a.invoice_number.localeCompare(b.invoice_number));
 }
 function _payAccText(method, accs) {
+  if (method === 'check') return accs.map(z => `支票抬头 ${z.name}`).join('\n');
   return accs.map(z => method === 'ach' ? `路由 ${z.routing || '—'} 账号 ${z.account}${z.name ? '（' + z.name + '）' : ''}` : `${z.account}${z.name ? '（' + z.name + '）' : ''}`).join('\n');
 }
 // 每张发票上每个人: 能不能付 (付款方式定了没)、金额、复制用的文字、生成 / 付款记录
@@ -49171,7 +49188,7 @@ function _payRows(invs) {
       const w = byKey.get(p.key);
       const { amount, formula } = wpay.itemsAmount(p.items);
       const main = w ? (w.pay_method || (w.gusto && w.gusto.link ? 'gusto' : '')) : '';
-      const accsOf = m => !w ? [] : m === 'zelle' ? w.zelle_accounts : m === 'cashapp' ? w.cashapp_accounts : m === 'ach' ? w.ach_accounts : [];
+      const accsOf = m => !w ? [] : m === 'zelle' ? w.zelle_accounts : m === 'cashapp' ? w.cashapp_accounts : m === 'ach' ? w.ach_accounts : m === 'check' ? w.check_accounts : [];
       // 分两种方式付: 按固定金额 (每周) / 比例拆成两段, 每段自己的收款账号
       const m2 = w && main && main !== 'skip' ? w.pay_method2 : '', sp = w && w.pay_split;
       const left = m2 && sp && sp.type === 'fixed' ? fixedLeft(p.key, v.week, v.id, Number(sp.value) || 0) : null;
@@ -49191,8 +49208,8 @@ function _payRows(invs) {
       else if (main === 'skip') reason = '标了不用处理';
       else if (!main) reason = '付款方式待定';
       else if (w.pay_confirm) reason = '付款方式等 admin 确认';
-      else if (parts.some(pt => ['zelle', 'cashapp', 'ach'].includes(pt.method) && !pt.accounts.length))
-        reason = `${parts.filter(pt => ['zelle', 'cashapp', 'ach'].includes(pt.method) && !pt.accounts.length).map(pt => (parts.length > 1 ? '①②'[pt.part - 1] + ' ' : '') + wpay.METHOD_LABEL[pt.method]).join(' / ')} 收款账号还没审核通过`;
+      else if (parts.some(pt => REG_TYPES.includes(pt.method) && !pt.accounts.length))
+        reason = `${parts.filter(pt => REG_TYPES.includes(pt.method) && !pt.accounts.length).map(pt => (parts.length > 1 ? '①②'[pt.part - 1] + ' ' : '') + wpay.METHOD_LABEL[pt.method]).join(' / ')} ${parts.every(pt => pt.method === 'check' || !REG_TYPES.includes(pt.method) || pt.accounts.length) ? '登记的支票' : '收款账号'}还没审核通过`;
       else if (parts.some(pt => pt.method === 'gusto') && !gustoDone) reason = 'Gusto 入职还没走完';
       const text = reason ? '' : wpay.buildText({ company: v.company, period_start: v.period_start, period_end: v.period_end,
         invoice_number: v.invoice_number, name: p.name, formula, amount, method: parts[0] ? parts[0].method : main, accounts: parts[0] ? parts[0].accounts : [], parts, note: w.pay_note });
@@ -49202,7 +49219,7 @@ function _payRows(invs) {
         account: parts.map(pt => _payAccText(pt.method, pt.accounts.length ? pt.accounts : pt.all)).filter(Boolean).join('\n'),
         status: s ? s.status : method === 'skip' ? 'skip' : reason ? 'blocked' : 'ready',
         payout: s ? { id: s.id, status: s.status, pay_text: s.pay_text, amount: s.amount, pay_method: s.pay_method,
-          generated_at: s.generated_at, generated_by: s.generated_by, paid_at: s.paid_at, paid_by: s.paid_by, proofs, note: s.note || '' } : null,
+          generated_at: s.generated_at, generated_by: s.generated_by, paid_at: s.paid_at, paid_by: s.paid_by, proofs, note: s.note || '', check_no: s.check_no || '' } : null,
         // 生成之后付款信息又改了 (换了账号 / 改了工时), 还没付的提示重新生成
         stale: !!(s && s.status !== 'paid' && text && s.pay_text !== text) };
     });
@@ -49281,6 +49298,14 @@ app.post('/api/acct/payouts/:id/proof', requireAdmin, requirePayout, (req, res) 
     if (!s) return res.status(404).json({ error: '找不到这条付款' });
     const m = String((req.body || {}).data || '').match(/^data:image\/(png|jpeg);base64,(.+)$/);
     if (!m) return res.status(400).json({ error: '只支持 PNG / JPG 图片' });
+    // 付支票的: 要先填这次的支票号, 上传的是支票照片
+    const checkNo = String((req.body || {}).check_no || s.check_no || '').replace(/\D/g, '').slice(0, 20);
+    if (_payHasCheck(s.pay_method) && !checkNo) return res.status(400).json({ error: '付支票：先填支票号，再上传支票照片' });
+    if (checkNo && checkNo !== (s.check_no || '')) {
+      const dup = db.prepare("SELECT invoice_number, worker_name FROM worker_payouts WHERE check_no=? AND id!=?").get(checkNo, s.id);
+      if (dup) return res.status(400).json({ error: `支票号 ${checkNo} 已经用在 ${dup.invoice_number} ${dup.worker_name} 了` });
+      db.prepare('UPDATE worker_payouts SET check_no=? WHERE id=?').run(checkNo, s.id);
+    }
     const buf = Buffer.from(m[2], 'base64');
     if (buf.length > 8 * 1024 * 1024) return res.status(400).json({ error: '图片太大（最多 8MB）' });
     const file = crypto.randomBytes(16).toString('hex') + '.' + (m[1] === 'jpeg' ? 'jpg' : 'png');
@@ -49290,7 +49315,7 @@ app.post('/api/acct/payouts/:id/proof', requireAdmin, requirePayout, (req, res) 
     proofs.push({ file, by, at: now });
     db.prepare(`UPDATE worker_payouts SET proofs=?, status='paid', paid_at=CASE WHEN status='paid' THEN paid_at ELSE ? END, paid_by=CASE WHEN status='paid' THEN paid_by ELSE ? END WHERE id=?`)
       .run(JSON.stringify(proofs), now, by, s.id);
-    _wobLog(s.name_key, by, s.status === 'paid' ? '补传付款截图' : '已付款（上传付款截图）', `${s.invoice_number} · ${wpay.METHOD_LABEL[s.pay_method] || s.pay_method} · $${wpay.num(s.amount)}`);
+    _wobLog(s.name_key, by, s.status === 'paid' ? '补传付款截图' : '已付款（上传付款截图）', `${s.invoice_number} · ${String(s.pay_method || '').split('+').map(x => wpay.METHOD_LABEL[x] || x).join(' + ')} · $${wpay.num(s.amount)}${checkNo ? ' · 支票号 ' + checkNo : ''}`);
     res.json({ ok: true, file });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -49317,6 +49342,20 @@ app.post('/api/acct/payouts/:id/cancel', requireAdmin, requirePayout, (req, res)
     if (s.status === 'paid') return res.status(400).json({ error: '已经付款了，先让 admin 撤销已付款' });
     db.prepare('DELETE FROM worker_payouts WHERE id=?').run(s.id);
     _wobLog(s.name_key, req.userName, '撤销生成付款信息', `${s.invoice_number} · $${wpay.num(s.amount)}`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 改支票号 (填错了)
+app.post('/api/acct/payouts/:id/check-no', requireAdmin, requirePayout, (req, res) => {
+  try {
+    const s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(parseInt(req.params.id, 10));
+    if (!s) return res.status(404).json({ error: '找不到这条付款' });
+    const no = String((req.body || {}).check_no || '').replace(/\D/g, '').slice(0, 20);
+    if (!no && s.status === 'paid' && _payHasCheck(s.pay_method)) return res.status(400).json({ error: '已付款的支票要有支票号' });
+    const dup = no && db.prepare('SELECT invoice_number, worker_name FROM worker_payouts WHERE check_no=? AND id!=?').get(no, s.id);
+    if (dup) return res.status(400).json({ error: `支票号 ${no} 已经用在 ${dup.invoice_number} ${dup.worker_name} 了` });
+    db.prepare('UPDATE worker_payouts SET check_no=? WHERE id=?').run(no, s.id);
+    if (no !== (s.check_no || '')) _wobLog(s.name_key, req.userName, '改支票号', `${s.invoice_number} · ${s.check_no || '空'} → ${no || '空'}`);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -49373,7 +49412,7 @@ app.get('/api/acct/payouts/report.pdf', requireAdmin, requirePayout, (req, res) 
         const f = photos && p.proofs && p.proofs[0] && p.proofs[0].file;
         if (f && _payProofOk(f)) { try { proof_buf = fs.readFileSync(path.join(_payProofDir, f)); } catch (e) {} }
         return { name: r.name, amount: r.amount, formula: r.formula, method: r.method, method_text: r.method_text, account: r.account,
-          status: r.status, reason: r.status === 'blocked' ? r.reason : '', note: [r.stale ? '⚠ 生成后付款信息改了，要重新生成' : '', p.note].filter(Boolean).join('\n'),
+          status: r.status, reason: r.status === 'blocked' ? r.reason : '', note: [r.stale ? '⚠ 生成后付款信息改了，要重新生成' : '', p.check_no ? '支票号 ' + p.check_no : '', p.note].filter(Boolean).join('\n'),
           paid_at: p.paid_at, paid_by: p.paid_by, generated_at: p.generated_at, generated_by: p.generated_by,
           proofs: (p.proofs || []).length, proof_buf };
       }) })) };

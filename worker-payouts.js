@@ -70,7 +70,12 @@ function methodLines(method, accounts, note) {
       if (z.routing) out.push('Numero de ruta', String(z.routing));
       out.push('Numero de cuenta', String(z.account), ...holder(z));
     }
-  } else if (method === 'cash' || method === 'check') {
+  } else if (method === 'check') {
+    // 支票: 抬头写在支票上, 和工人名字对不上才写出来
+    out.push(METHOD_LABEL.check);
+    for (const z of accounts) if (z.name && z.name_match !== 'ok') out.push(`抬头: ${z.name}`);
+    if (note) out.push(String(note).trim());
+  } else if (method === 'cash') {
     out.push(METHOD_LABEL[method]);
     if (note) out.push(String(note).trim());
   }
