@@ -364,7 +364,7 @@ function reviewItems(w, k) {
   // 收款账号: 主要方式的, 加上分两种方式付的第二种的
   if (D.can_approve) for (const m of [w.pay_method, w.pay_method2].filter((m, j, a) => ACC[m] && a.indexOf(m) === j))
     accsOf(w, m).forEach((z, i) => { if (!z.ok && !z.rejected && !z.pend_new)
-      line('acc', 25, `${PM_LABEL[m]} 账号${m === w.pay_method2 ? '（第二种方式）' : ''}`, `${z.routing ? '路由 ' + esc(z.routing) + ' · ' : ''}${esc(z.account)} <span class="muted">户主 ${esc(z.name)}</span>`,
+      line('acc', 25, `${PM_LABEL[m]} 账号${m === w.pay_method2 && m !== w.pay_method ? '（第二种方式）' : ''}`, `${z.routing ? '路由 ' + esc(z.routing) + ' · ' : ''}${esc(z.account)} <span class="muted">户主 ${esc(z.name)}</span>`,
         `<button class="btn btn-blue btn-sm" onclick="zOpen(${k},${i},'','${m}')">🔍 看图审核</button>`); });
   if (w.gusto_proposal) {
     const gp = w.gusto_proposal;
@@ -578,7 +578,7 @@ function oldRow(w, k) {
       : w.stage === 'progress' ? `<span class="tag" style="background:#dbeafe;color:#1e40af" title="选了付款方式，步骤或审核还没做完">⏳ 进行中 · ${esc(PM_LABEL[w.pay_method] || 'Gusto')}</span>`
       : '<span class="tag" style="background:#fef3c7;color:#92400e">付款方式待定</span>'}
     ${w.pay_method === 'zelle' ? `<span class="muted">Zelle ${zList(w.zelle_accounts)}</span>` : w.pay_method === 'cashapp' ? `<span class="muted">Cash App ${zList(w.cashapp_accounts)}</span>` : w.pay_method === 'ach' ? `<span class="muted">ACH ${zList(w.ach_accounts)}</span>` : ''}
-    ${w.pay_method2 ? `<span class="tag" style="background:#ede9fe;color:#5b21b6" title="分两种方式付">② ${esc(PM_SHORT[w.pay_method2])} ${esc(splitTxt(w.pay_split))}${ACC[w.pay_method2] ? ' · ' + zList(accsOf(w, w.pay_method2)) : ''}</span>` : ''}
+    ${w.pay_method2 ? `<span class="tag" style="background:#ede9fe;color:#5b21b6" title="分两种方式付">${esc(splitDesc(w.pay_method, w.pay_method2, w.pay_split))}${ACC[w.pay_method2] && w.pay_method2 !== w.pay_method ? ' · ' + zList(accsOf(w, w.pay_method2)) : ''}</span>` : ''}
     <span class="pm" style="margin-left:auto">${pm}</span>
     ${w.bank_alert_open ? '<span class="tag" style="background:#fee2e2;color:#991b1b">⚠ 银行信息</span>' : ''}${w.pay_rejected ? '<span class="tag" style="background:#fee2e2;color:#991b1b">✗ 收款账号不对</span>' : ''}
     ${pcOf(c => c.kind === 'worker' && c.key === w.key).length ? `<button class="tag" style="${RV_PEOPLE};cursor:pointer" onclick="EXP.add(D.rows[${k}].key);renderList()" title="director / 入职专员提交的修改，等你确认">👤 有人提交了修改，等你确认 →</button>` : ''}
@@ -930,7 +930,7 @@ function zelleLine(w, k) {
   if (ed) {
     const A = ACC[ed.type], switching = !ed.second && w.pay_method !== ed.type;
     const isAch = ed.type === 'ach', g3 = isAch ? ' style="grid-template-columns:.8fr 1fr 1fr 28px"' : '';
-    out += `<div class="zbox"><div style="font-size:.8rem;font-weight:800;color:#0f4c6b;margin-bottom:.35rem">${ed.second ? `第二种方式 ${esc(PM_LABEL[ed.type])} 账号 <span style="font-weight:400;color:#64748b">（${esc(splitTxt(ed.second))}，剩下的走 ${esc(PM_SHORT[w.pay_method])}）</span>` : switching ? `正在改成 ${esc(PM_LABEL[ed.type])}${w.pay_method ? `<span style="font-weight:400;color:#64748b">（现在是 ${esc(PM_LABEL[w.pay_method])}，点下面保存才换）</span>` : ''}` : `${esc(PM_LABEL[ed.type])} 账号`}</div><div class="zhead"${g3}>${isAch ? '<span>路由号 Routing #</span>' : ''}<span>${A.acc}</span><span>这个账号的户主姓名</span><span></span></div>
+    out += `<div class="zbox"><div style="font-size:.8rem;font-weight:800;color:#0f4c6b;margin-bottom:.35rem">${ed.second ? `第二种方式 ${esc(PM_LABEL[ed.type])} 账号 <span style="font-weight:400;color:#64748b">（${esc(splitDesc(w.pay_method, ed.type, ed.second))}）</span>` : switching ? `正在改成 ${esc(PM_LABEL[ed.type])}${w.pay_method ? `<span style="font-weight:400;color:#64748b">（现在是 ${esc(PM_LABEL[w.pay_method])}，点下面保存才换）</span>` : ''}` : `${esc(PM_LABEL[ed.type])} 账号`}</div><div class="zhead"${g3}>${isAch ? '<span>路由号 Routing #</span>' : ''}<span>${A.acc}</span><span>这个账号的户主姓名</span><span></span></div>
       ${ed.rows.map((z, i) => `<div class="zacc"><div class="zrow"${g3}>
         ${isAch ? `<input data-zk="${k}" data-zi="${i}" data-zf="routing" value="${esc(z.routing || '')}" placeholder="例 071000013" inputmode="numeric">` : ''}
         <input data-zk="${k}" data-zi="${i}" data-zf="account" value="${esc(z.account)}" placeholder="${A.ph}">
@@ -950,10 +950,10 @@ function zelleLine(w, k) {
         <button class="btn btn-outline btn-sm" onclick="zRow(${k},-1)">＋ 再加一个 ${A.label} 账号</button>
         <span style="display:flex;gap:.3rem"><button class="btn btn-outline btn-sm" onclick="delete ZEDIT[D.rows[${k}].key];renderList()">取消</button>
         <button class="btn btn-blue btn-sm" onclick="zSave(${k})">${ed.second ? `保存第二种方式 ${A.label}` : switching ? `确认改成 ${A.label}${w.pay_method ? '（原来：' + PM_SHORT[w.pay_method] + '）' : ''}` : `保存 ${A.label} 账号`}</button></span></div></div>`;
-    if (!ed.second && ACC[w.pay_method2]) out += accBlock(w, k, w.pay_method2);
+    if (!ed.second && ACC[w.pay_method2] && w.pay_method2 !== ed.type) out += accBlock(w, k, w.pay_method2);
   } else if (ACC[w.pay_method] || ACC[w.pay_method2]) {
     if (ACC[w.pay_method]) out += accBlock(w, k, w.pay_method);
-    if (ACC[w.pay_method2]) out += accBlock(w, k, w.pay_method2);
+    if (ACC[w.pay_method2] && w.pay_method2 !== w.pay_method) out += accBlock(w, k, w.pay_method2);
   } else {
     if (w.zelle_accounts.length) out += `<div class="muted" style="margin:-.1rem 0 .35rem">保留的 Zelle 账号：${zList(w.zelle_accounts)}</div>`;
     if ((w.cashapp_accounts || []).length) out += `<div class="muted" style="margin:-.1rem 0 .35rem">保留的 Cash App 账号：${zList(w.cashapp_accounts)}</div>`;
@@ -970,11 +970,11 @@ function accBlock(w, k, m) {
   const A = ACC[m], second = m === w.pay_method2 && m !== w.pay_method;
   {
     // 一个收款账号一块: 账号 + 户主 + 状态 / 两组截图 (点开审核) / 核对 / 按钮
-    return `<div class="zbox">${second ? `<div style="font-size:.78rem;font-weight:800;color:#6d28d9;margin-bottom:.3rem">② 第二种方式 · ${esc(PM_LABEL[m])}（${esc(splitTxt(w.pay_split))}）</div>` : ''}${accsOf(w, m).map((z, i) => {
+    return `<div class="zbox">${second ? `<div style="font-size:.78rem;font-weight:800;color:#6d28d9;margin-bottom:.3rem">② 第二种方式 · ${esc(PM_LABEL[m])}（${esc(splitDesc(w.pay_method, w.pay_method2, w.pay_split))}）</div>` : ''}${accsOf(w, m).map((z, i) => {
       const th = (ids, miss) => ids.length ? ids.map(id => `<img class="zt" src="${shotUrl(id)}" title="点开看大图审核" onclick="zOpen(${k},${i},'','${m}')">`).join('') : `<span class="zmiss">${miss}</span>`;
       return `<div class="zv">
         <div class="zv-top"><span class="tag" style="background:${A.bg};color:${A.fg};font-size:.8rem">${A.label} ${z.type === 'ach' ? '路由 ' + esc(z.routing) + ' · 账号 ' : ''}${esc(z.account)}</span>
-          <span style="font-size:.82rem">户主 <b>${esc(z.name)}</b></span><span style="margin-left:auto">${zStatus(z)}</span></div>
+          <span style="font-size:.82rem">户主 <b>${esc(z.name)}</b></span>${w.pay_method2 === m && w.pay_method === m && w.pay_split ? `<span class="tag" style="background:#ede9fe;color:#5b21b6">${w.pay_split.acc2 === z.acc_id ? '② 第二部分付到这个' : '① 主要'}</span>` : ''}<span style="margin-left:auto">${zStatus(z)}</span></div>
         <div class="zv-shots">
           <div class="zgrp"><span class="zlbl">① ${esc(A.shot || A.label + ' 截图')}</span><div class="zthumbs">${th(shotsOf(z), '没截图')}</div></div>
           <div class="zgrp"><span class="zlbl" style="color:#b45309">② 聊天记录</span><div class="zthumbs">${th(z.chat_shots || [], '没聊天<br>记录')}</div></div>
@@ -985,37 +985,59 @@ function accBlock(w, k, m) {
       ${D.can_edit ? `<button class="btn btn-outline btn-sm" onclick="zEdit(${k},'${m}'${second ? ',true' : ''})">编辑 / 加账号</button>` : ''}</div>`;
   }
 }
-// 付款方式全称: 分两种方式付的写成「现金 + Zelle 每张发票 $300」
-function pmFull(w) { return (PM_LABEL[w.pay_method] || w.pay_method || '') + (w.pay_method2 ? ` + ${PM_SHORT[w.pay_method2] || w.pay_method2} ${splitTxt(w.pay_split)}` : ''); }
-// 分两种方式付: 第二种怎么分 → 「$300」/「30%」
-function splitTxt(sp) { return !sp ? '' : sp.type === 'pct' ? `${sp.value}%` : `每张发票 $${sp.value}`; }
+// 付款方式全称: 分两种方式付的写成「现金 + Zelle（Zelle 每周固定 $300，剩下的走现金）」
+function pmFull(w) { return (PM_LABEL[w.pay_method] || w.pay_method || '') + (w.pay_method2 ? ` + ${PM_SHORT[w.pay_method2] || w.pay_method2}（${splitDesc(w.pay_method, w.pay_method2, w.pay_split)}）` : ''); }
+// 两部分各叫什么: 同一种方式的带上账号
+function partName(m1, m2, sp, part) {
+  const m = part === 2 ? m2 : m1;
+  if (m1 !== m2 || !sp || !sp.acc2) return PM_SHORT[m] || m;
+  return `${PM_SHORT[m]} ${part === 2 ? sp.acc2.replace(/^ach:\d*:/, '') : '其他账号'}`;
+}
+// 怎么分 → 「② Zelle 每周固定 $300，剩下的走 ① 现金」/「② Zelle 40%，剩下的走 ① 现金」
+function splitDesc(m1, m2, sp) {
+  if (!m2 || !sp) return '';
+  const n1 = '① ' + partName(m1, m2, sp, 1), n2 = '② ' + partName(m1, m2, sp, 2);
+  return sp.type === 'pct' ? `${n2} ${sp.value}%，剩下的走 ${n1}` : sp.on === 'main' ? `${n1} 每周固定 $${sp.value}，剩下的走 ${n2}` : `${n2} 每周固定 $${sp.value}，剩下的走 ${n1}`;
+}
 // 「怎么付」下面: 分两种方式付 (第二种方式 + 固定金额 / 比例, 剩下的走主要方式)
-const SPLIT = {};   // 正在编辑的: key → {m2, type, value}
+const SPLIT = {};   // 正在编辑的: key → {m2, type, value, on, acc2}
 function splitBox(w, k, pdis) {
   if (!w.pay_method || w.pay_method === 'skip') return '';
   const ed = SPLIT[w.key];
   if (ed) {
-    const opts = Object.keys(PM_LABEL).filter(m => m !== 'skip' && m !== w.pay_method);
+    const S = `SPLIT[D.rows[${k}].key]`;
+    // 第二种可以和主要方式一样: Zelle / Cash App / ACH 付到两个不同账号
+    const opts = Object.keys(PM_LABEL).filter(m => m !== 'skip' && (m !== w.pay_method || ACC[m]));
+    const same = ed.m2 && ed.m2 === w.pay_method, sameAccs = same ? accsOf(w, ed.m2) : [];
+    const sp = { type: ed.type, value: ed.value || 'X', on: ed.on, acc2: ed.acc2 };
     return `<div class="zbox" style="border-color:#c4b5fd;background:#faf5ff">
-      <div style="font-size:.8rem;font-weight:800;color:#6d28d9;margin-bottom:.35rem">分两种方式付：一部分用第二种方式，剩下的走 ${esc(PM_SHORT[w.pay_method])}</div>
-      <div class="pm" style="margin-bottom:.4rem">${opts.map(m => `<button class="${ed.m2 === m ? 'on' : ''}" onclick="SPLIT[D.rows[${k}].key].m2='${m}';renderList()">${PM_LABEL[m]}</button>`).join('')}</div>
-      <div class="row" style="margin:0 0 .35rem;gap:.4rem;align-items:center">
-        <label style="font-size:.8rem"><input type="radio" name="spt${k}" ${ed.type !== 'pct' ? 'checked' : ''} onchange="SPLIT[D.rows[${k}].key].type='fixed';renderList()"> 每张发票固定金额</label>
-        <label style="font-size:.8rem"><input type="radio" name="spt${k}" ${ed.type === 'pct' ? 'checked' : ''} onchange="SPLIT[D.rows[${k}].key].type='pct';renderList()"> 按比例</label>
-        <span style="display:inline-flex;align-items:center;gap:.2rem">${ed.type === 'pct' ? '' : '$'}<input type="number" min="0" step="0.01" style="width:90px" value="${esc(ed.value || '')}" oninput="SPLIT[D.rows[${k}].key].value=this.value">${ed.type === 'pct' ? '%' : ''}</span>
+      <div style="font-size:.8rem;font-weight:800;color:#6d28d9;margin-bottom:.35rem">分两种方式付：① ${esc(PM_SHORT[w.pay_method])} + ② 选第二种（也可以是同一种的另一个账号）</div>
+      <div class="pm" style="margin-bottom:.4rem">${opts.map(m => `<button class="${ed.m2 === m ? 'on' : ''}" onclick="${S}.m2='${m}';renderList()">${PM_LABEL[m]}${m === w.pay_method ? '（另一个账号）' : ''}</button>`).join('')}</div>
+      ${same ? (sameAccs.length >= 2 ? `<div class="row" style="margin:0 0 .35rem;gap:.3rem;align-items:center;font-size:.8rem">② 付到这个 ${esc(PM_SHORT[ed.m2])} 账号：
+          <select onchange="${S}.acc2=this.value;renderList()"><option value="">— 选一个 —</option>${sameAccs.map(z => `<option value="${esc(z.acc_id)}" ${ed.acc2 === z.acc_id ? 'selected' : ''}>${esc(z.account)}（${esc(z.name)}）${z.ok ? '' : ' · 还没审核'}</option>`).join('')}</select>
+          <span class="muted">① 付到其他的</span></div>`
+        : `<div class="muted" style="color:#b45309;margin-bottom:.35rem">两部分都用 ${esc(PM_SHORT[ed.m2])}，要登记两个不同的账号：先点下面账号那里的「编辑 / 加账号」再加一个</div>`) : ''}
+      <div class="row" style="margin:0 0 .35rem;gap:.4rem;align-items:center;flex-wrap:wrap">
+        <label style="font-size:.8rem"><input type="radio" name="spt${k}" ${ed.type !== 'pct' ? 'checked' : ''} onchange="${S}.type='fixed';renderList()"> 每周固定金额</label>
+        <label style="font-size:.8rem"><input type="radio" name="spt${k}" ${ed.type === 'pct' ? 'checked' : ''} onchange="${S}.type='pct';renderList()"> 按比例</label>
+        <span style="display:inline-flex;align-items:center;gap:.2rem">${ed.type === 'pct' ? '② 付' : '$'}<input type="number" min="0" step="0.01" style="width:90px" value="${esc(ed.value || '')}" oninput="${S}.value=this.value" onchange="renderList()">${ed.type === 'pct' ? '%' : ' / 周'}</span>
       </div>
-      <div class="muted" style="margin-bottom:.35rem">${ed.m2 ? `${esc(PM_LABEL[ed.m2])} 付 ${ed.type === 'pct' ? '工资的 X%' : '固定 $X（工资不够 $X 就全部走它）'}，剩下的 ${esc(PM_SHORT[w.pay_method])}。付款清单会自动拆成两段。` : '先选第二种方式'}</div>
+      ${ed.type !== 'pct' && ed.m2 ? `<div class="row" style="margin:0 0 .35rem;gap:.4rem;align-items:center;font-size:.8rem">固定的是：
+        <label><input type="radio" name="spo${k}" ${ed.on === 'main' ? 'checked' : ''} onchange="${S}.on='main';renderList()"> ① ${esc(partName(w.pay_method, ed.m2, sp, 1))}</label>
+        <label><input type="radio" name="spo${k}" ${ed.on !== 'main' ? 'checked' : ''} onchange="${S}.on='second';renderList()"> ② ${esc(partName(w.pay_method, ed.m2, sp, 2))}</label></div>` : ''}
+      <div class="muted" style="margin-bottom:.35rem">${ed.m2 ? `${esc(splitDesc(w.pay_method, ed.m2, sp))}。${ed.type === 'pct' ? '' : `每周重复：一周有好几张发票的，前面的发票先用掉这 $${sp.value}；工资不够 $${sp.value} 就全部走固定的那一种。`}付款清单会自动拆成两段。两种方式的账号都要审核。` : '先选第二种方式'}</div>
       <div class="row" style="margin:0;justify-content:flex-end;gap:.3rem">
         <button class="btn btn-outline btn-sm" onclick="delete SPLIT[D.rows[${k}].key];renderList()">取消</button>
         <button class="btn btn-blue btn-sm" onclick="splitSave(${k})">保存</button></div></div>`;
   }
-  if (w.pay_method2) return `<div class="row" style="margin:0 0 .4rem;gap:.3rem;align-items:center"><span class="tag" style="background:#ede9fe;color:#5b21b6">② 第二种方式：${esc(PM_LABEL[w.pay_method2])} · ${esc(splitTxt(w.pay_split))}，剩下的 ${esc(PM_SHORT[w.pay_method])}</span>
+  if (w.pay_method2) return `<div class="row" style="margin:0 0 .4rem;gap:.3rem;align-items:center"><span class="tag" style="background:#ede9fe;color:#5b21b6">分两种方式付：${esc(splitDesc(w.pay_method, w.pay_method2, w.pay_split))}</span>
     ${pdis ? '' : `<button class="btn btn-outline btn-sm" onclick="splitEdit(${k})">修改</button><button class="btn btn-outline btn-sm" onclick="splitOff(${k})">不分了</button>`}</div>`;
   return pdis ? '' : `<button class="btn btn-outline btn-sm" style="margin:0 0 .4rem" onclick="splitEdit(${k})" title="比如一部分 Zelle、剩下的现金">＋ 分两种方式付</button>`;
 }
 function splitEdit(k) {
   const w = D.rows[k];
-  SPLIT[w.key] = { m2: w.pay_method2 || '', type: (w.pay_split && w.pay_split.type) || 'fixed', value: w.pay_split ? w.pay_split.value : '' };
+  const sp = w.pay_split || {};
+  SPLIT[w.key] = { m2: w.pay_method2 || '', type: sp.type || 'fixed', value: sp.value || '', on: sp.on === 'main' ? 'main' : 'second', acc2: sp.acc2 || '' };
   EXP.add(w.key); renderList();
 }
 function splitOff(k) {
@@ -1027,9 +1049,16 @@ async function splitSave(k) {
   const w = D.rows[k], ed = SPLIT[w.key];
   const value = Math.round(Number(ed.value) * 100) / 100;
   if (!ed.m2) return toast('先选第二种方式', true);
-  if (!(value > 0)) return toast(ed.type === 'pct' ? '填百分比' : '填每张发票固定付多少', true);
+  if (!(value > 0)) return toast(ed.type === 'pct' ? '填百分比' : '填每周固定付多少', true);
   if (ed.type === 'pct' && value >= 100) return toast('百分比要小于 100', true);
   const sp = { type: ed.type === 'pct' ? 'pct' : 'fixed', value };
+  if (sp.type === 'fixed') sp.on = ed.on === 'main' ? 'main' : 'second';
+  if (ed.m2 === w.pay_method) {
+    const accs = accsOf(w, ed.m2);
+    if (accs.length < 2) return toast(`两部分都用 ${PM_SHORT[ed.m2]}：先在下面「编辑 / 加账号」再登记一个账号`, true);
+    if (!accs.some(z => z.acc_id === ed.acc2)) return toast('选第二部分付到哪个账号', true);
+    sp.acc2 = ed.acc2;
+  }
   // Zelle / Cash App / ACH 还没登记账号: 先填账号, 和怎么分一起保存
   if (ACC[ed.m2] && !accsOf(w, ed.m2).length) { delete SPLIT[w.key]; return zEdit(k, ed.m2, sp); }
   const ok = await save(k, { pay_method2: ed.m2, pay_split: sp });

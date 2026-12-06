@@ -47579,6 +47579,8 @@ function _wobAbaOk(v) {
   const n = [...d].map(Number);
   return (3 * (n[0] + n[3] + n[6]) + 7 * (n[1] + n[4] + n[7]) + (n[2] + n[5] + n[8])) % 10 === 0;
 }
+// 要登记收款账号 (带截图、要审核) 的付款方式
+const ACC_TYPES = ['zelle', 'cashapp', 'ach'];
 // 一个收款账号的身份: ACH 是 路由号 + 账号, 其他是账号本身
 const _wobAccId = z => (z.type === 'ach' ? 'ach:' + String(z.routing || '').replace(/\D/g, '') + ':' + String(z.account || '').replace(/\D/g, '') : _wobAccKey(z.account));
 const _wobNameWords = v => String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z]+/).filter(Boolean);
@@ -47798,6 +47800,7 @@ function _wobBuild() {
     const names = [w.name, ...(w.invoice_names || []), w.employee && w.employee.name].filter(Boolean);
     for (const z of [...w.zelle_accounts, ...w.cashapp_accounts, ...w.ach_accounts]) {
       z.name_match = _wobHolderMatch(z.name, names);
+      z.acc_id = _wobAccId(z);   // 分两种方式付到同一种的两个账号时, 页面上用它选第二部分的账号
       z.dup_with = (accUsers[_wobAccId(z)] || []).filter(u => u.key !== w.key).map(u => u.name);
       if (z.read && (z.read.account || z.read.name || z.read.routing)) {
         z.read_acc_ok = (!z.read.account || _wobAccKey(z.read.account) === _wobAccKey(z.account))
@@ -47808,9 +47811,11 @@ function _wobBuild() {
     const accsFor = m => m === 'zelle' ? w.zelle_accounts : m === 'cashapp' ? w.cashapp_accounts : m === 'ach' ? w.ach_accounts : [];
     const curAccs = accsFor(w.pay_method);
     // 分两种方式付的: 第二种方式的账号也要审核
-    const accs2 = w.pay_method2 && w.pay_method2 !== w.pay_method ? accsFor(w.pay_method2) : [];
-    w.pay_review = [...curAccs, ...accs2].filter(z => !z.ok && !z.rejected).length;
-    w.pay_rejected = [...curAccs, ...accs2].filter(z => z.rejected).length;
+    // (第二种和主要方式一样 = 付到同一种的两个账号, 账号就是那一组)
+    const accs2 = w.pay_method2 ? accsFor(w.pay_method2) : [];
+    const allAccs = [...new Set([...curAccs, ...accs2])];
+    w.pay_review = allAccs.filter(z => !z.ok && !z.rejected).length;
+    w.pay_rejected = allAccs.filter(z => z.rejected).length;
     // 入职进度邮件按步骤来: 还没选 Gusto / 前一步没做完的, 现在审不了, 不算进「待审核」
     const stepsDone = Object.fromEntries((w.checklist.steps || []).map((st, i, arr) => [st.id, i === 0 || arr[i - 1].done]));
     const viaGusto = w.pay_method === 'gusto' || w.pay_method2 === 'gusto';   // 分两种方式付, 其中一种是 Gusto 也要走入职
@@ -48447,20 +48452,32 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       }
       next.pay_method = m;
     }
-    // 分两种方式付: pay_method2 + pay_split ({type:'fixed', value: 每张发票固定 $X} 或 {type:'pct', value: X%}), 剩下的走主要方式
-    if (b.pay_method2 !== undefined || b.pay_split !== undefined || !next.pay_method || next.pay_method === next.pay_method2) {
+    // 分两种方式付: pay_method2 + pay_split, 剩下的走主要方式
+    //   pay_split = {type:'fixed', value: 每周固定 $X, on: 'main' | 'second' (固定的是哪一种)} 或 {type:'pct', value: 第二种 X%}
+    //   第二种可以和主要方式一样 (Zelle / Cash App / ACH 付到两个不同账号): acc2 = 第二部分付到的那个账号
+    if (b.pay_method2 !== undefined || b.pay_split !== undefined || !next.pay_method || (next.pay_method === next.pay_method2 && !ACC_TYPES.includes(next.pay_method))) {
       let m2 = b.pay_method2 !== undefined ? str(b.pay_method2, 20) : next.pay_method2;
-      if (b.pay_method2 !== undefined && m2 && m2 === next.pay_method) return res.status(400).json({ error: '第二种方式要和主要方式不一样' });
-      // 主要方式清空 / 不用处理 / 换成了跟第二种一样的: 第二种跟着清掉
-      if (!next.pay_method || next.pay_method === 'skip' || m2 === next.pay_method) m2 = '';
+      if (b.pay_method2 !== undefined && m2 && m2 === next.pay_method && !ACC_TYPES.includes(m2))
+        return res.status(400).json({ error: '两部分都是同一种方式的，只能是 Zelle / Cash App / ACH（付到两个不同账号）' });
+      // 主要方式清空 / 不用处理 / 换成了跟第二种一样的 (又不是付到两个账号): 第二种跟着清掉
+      if (!next.pay_method || next.pay_method === 'skip' || (m2 === next.pay_method && !ACC_TYPES.includes(m2))) m2 = '';
       if (m2 && (!wob.PAY_METHODS.includes(m2) || m2 === 'skip')) return res.status(400).json({ error: '第二种付款方式不对' });
       let sp = null;
       if (m2) {
         const raw = b.pay_split !== undefined ? b.pay_split : _wobJson(next.pay_split, null);
         const type = raw && raw.type === 'pct' ? 'pct' : 'fixed', value = Math.round((Number(raw && raw.value) || 0) * 100) / 100;
-        if (!(value > 0)) return res.status(400).json({ error: '第二种方式付多少：填每张发票固定金额，或者百分比' });
+        if (!(value > 0)) return res.status(400).json({ error: '分两种方式付：填每周固定金额，或者百分比' });
         if (type === 'pct' && value >= 100) return res.status(400).json({ error: '百分比要小于 100（全部都走一种方式就不用分了）' });
         sp = { type, value };
+        if (type === 'fixed') sp.on = raw && raw.on === 'main' ? 'main' : 'second';
+        if (m2 === next.pay_method) {
+          // 同一种方式付到两个账号: 第二部分付到哪个账号要选, 而且要和第一部分的账号不一样 (至少还剩一个)
+          const same = _wobJson(next.zelle_accounts, []).filter(z => (z.type || 'zelle') === m2);
+          const acc2 = str(raw && raw.acc2, 200);
+          if (!same.some(z => _wobAccId(z) === acc2)) return res.status(400).json({ error: '两部分都用同一种方式：选第二部分付到哪个账号' });
+          if (same.length < 2) return res.status(400).json({ error: '两部分都用同一种方式：要登记两个不同的账号' });
+          sp.acc2 = acc2;
+        }
       }
       const spStr = sp ? JSON.stringify(sp) : '';
       if (m2 !== next.pay_method2 || spStr !== next.pay_split) {
@@ -48512,7 +48529,11 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
     const chg = (field, label, fmt) => { const a = cur[field] == null ? '' : cur[field], z = next[field] == null ? '' : next[field];
       if (String(a) !== String(z)) logs.push([label, `${fmt ? fmt(a) : (a || '空')} → ${fmt ? fmt(z) : (z || '空')}`]); };
     chg('pay_method', '付款方式', v => PM[v] || v);
-    const splitTxt = (m2, sp) => { if (!m2) return '不分'; const s = _wobJson(sp, {}); return `${PM[m2] || m2} ${s.type === 'pct' ? s.value + '%' : '$' + s.value}，剩下的走主要方式`; };
+    const splitTxt = (m2, sp) => {
+      if (!m2) return '不分';
+      const s = _wobJson(sp, {}), m1 = PM[next.pay_method] || next.pay_method, n2 = (PM[m2] || m2) + (s.acc2 ? `（${s.acc2.replace(/^ach:\d*:/, '')}）` : '');
+      return s.type === 'pct' ? `${n2} ${s.value}%，剩下的走 ${m1}` : s.on === 'main' ? `${m1} 每周固定 $${s.value}，剩下的走 ${n2}` : `${n2} 每周固定 $${s.value}，剩下的走 ${m1}`;
+    };
     if (splitTxt(cur.pay_method2, cur.pay_split) !== splitTxt(next.pay_method2, next.pay_split))
       logs.push(['分两种方式付', `${splitTxt(cur.pay_method2, cur.pay_split)} → ${splitTxt(next.pay_method2, next.pay_split)}`]);
     const zl = v => { const a = _wobJson(v, []); return a.length ? a.map(z => `${z.type === 'cashapp' ? 'Cash App ' : z.type === 'ach' ? 'ACH 路由 ' + z.routing + ' 账号 ' : 'Zelle '}${z.account}（${z.name}）`).join('、') : '无'; };
@@ -49124,15 +49145,43 @@ function _payRows(invs) {
     const part = ids.slice(i, i + 500);
     for (const s of db.prepare(`SELECT * FROM worker_payouts WHERE invoice_id IN (${part.map(() => '?').join(',')})`).all(...part)) saved.set(s.invoice_id + '|' + s.name_key, s);
   }
+  // 分两种方式付、固定金额每周一次: 这个人这一周所有发票 (按周期结束日、发票号排), 前面的发票先用掉固定额度
+  let weekly = null;
+  const weekOf = (key, week) => {
+    if (!weekly) {
+      weekly = new Map();
+      const weeks = invs.map(v => v.week).filter(Boolean).sort();
+      if (weeks.length) for (const v of _payInvoices(_payWeekWhere, [weeks[0], wob.addDays(weeks[weeks.length - 1], 6)]))
+        for (const p of v.people) {
+          const k = p.key + '|' + v.week;
+          if (!weekly.has(k)) weekly.set(k, []);
+          weekly.get(k).push({ id: v.id, end: v.period_end, amount: wpay.itemsAmount(p.items).amount });
+        }
+      for (const arr of weekly.values()) arr.sort((a, b) => a.end.localeCompare(b.end) || a.id - b.id);
+    }
+    return weekly.get(key + '|' + week) || [];
+  };
+  const fixedLeft = (key, week, invId, value) => {
+    let left = value;
+    for (const x of weekOf(key, week)) { if (x.id === invId) return left; left = Math.max(0, left - Math.min(left, x.amount)); }
+    return left;
+  };
   for (const v of invs) {
     v.rows = v.people.map(p => {
       const w = byKey.get(p.key);
       const { amount, formula } = wpay.itemsAmount(p.items);
       const main = w ? (w.pay_method || (w.gusto && w.gusto.link ? 'gusto' : '')) : '';
       const accsOf = m => !w ? [] : m === 'zelle' ? w.zelle_accounts : m === 'cashapp' ? w.cashapp_accounts : m === 'ach' ? w.ach_accounts : [];
-      // 分两种方式付: 按固定金额 / 比例拆成两段, 每段自己的收款账号
-      const parts = wpay.splitAmount(amount, main, w && main && main !== 'skip' ? w.pay_method2 : '', w && w.pay_split)
-        .map(pt => { const all = accsOf(pt.method); return { ...pt, all, accounts: all.filter(z => z.ok && !z.rejected) }; });
+      // 分两种方式付: 按固定金额 (每周) / 比例拆成两段, 每段自己的收款账号
+      const m2 = w && main && main !== 'skip' ? w.pay_method2 : '', sp = w && w.pay_split;
+      const left = m2 && sp && sp.type === 'fixed' ? fixedLeft(p.key, v.week, v.id, Number(sp.value) || 0) : null;
+      const sameAcc = m2 && m2 === main && sp && sp.acc2;   // 同一种方式付到两个账号: ② 付到 acc2, ① 付到其他的
+      const parts = wpay.splitAmount(amount, main, m2, sp, left)
+        .map(pt => {
+          let all = accsOf(pt.method);
+          if (sameAcc) all = all.filter(z => (_wobAccId(z) === sp.acc2) === (pt.part === 2));
+          return { ...pt, all, accounts: all.filter(z => z.ok && !z.rejected) };
+        });
       const method = parts.length > 1 ? parts.map(pt => pt.method).join('+') : (parts[0] ? parts[0].method : main);
       const methodText = parts.map(pt => (wpay.METHOD_LABEL[pt.method] || pt.method || '') + (parts.length > 1 ? ' $' + wpay.num(pt.amount) : '')).join(' + ');
       // 「付款方式定了」: 选了方式、admin 确认过; Zelle / Cash App / ACH 账号审核通过; Gusto 入职走完 (能在 Gusto 付了)
@@ -49143,10 +49192,10 @@ function _payRows(invs) {
       else if (!main) reason = '付款方式待定';
       else if (w.pay_confirm) reason = '付款方式等 admin 确认';
       else if (parts.some(pt => ['zelle', 'cashapp', 'ach'].includes(pt.method) && !pt.accounts.length))
-        reason = `${parts.filter(pt => ['zelle', 'cashapp', 'ach'].includes(pt.method) && !pt.accounts.length).map(pt => wpay.METHOD_LABEL[pt.method]).join(' / ')} 收款账号还没审核通过`;
+        reason = `${parts.filter(pt => ['zelle', 'cashapp', 'ach'].includes(pt.method) && !pt.accounts.length).map(pt => (parts.length > 1 ? '①②'[pt.part - 1] + ' ' : '') + wpay.METHOD_LABEL[pt.method]).join(' / ')} 收款账号还没审核通过`;
       else if (parts.some(pt => pt.method === 'gusto') && !gustoDone) reason = 'Gusto 入职还没走完';
       const text = reason ? '' : wpay.buildText({ company: v.company, period_start: v.period_start, period_end: v.period_end,
-        invoice_number: v.invoice_number, name: p.name, formula, amount, method: main, accounts: parts[0] ? parts[0].accounts : [], parts, note: w.pay_note });
+        invoice_number: v.invoice_number, name: p.name, formula, amount, method: parts[0] ? parts[0].method : main, accounts: parts[0] ? parts[0].accounts : [], parts, note: w.pay_note });
       const s = saved.get(v.id + '|' + p.key);
       const proofs = s ? _wobJson(s.proofs, []) : [];
       return { key: p.key, name: p.name, method: method === 'skip' ? 'skip' : method, method_text: methodText, amount, formula, text, reason,
