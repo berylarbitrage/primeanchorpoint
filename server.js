@@ -49726,7 +49726,7 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, a
           let buf = null; try { buf = fs.readFileSync(path.join(_payProofDir, x.file)); } catch (e) {}
           return buf ? { buf, by: x.by, at: x.at } : null;
         }).filter(Boolean) : [];
-        return { name: r.name, amount: r.amount, formula: r.formula, method_text: r.method_text, account: r.account, status: r.status,
+        return { key: r.key, name: r.name, amount: r.amount, formula: r.formula, method_text: r.method_text, account: r.account, status: r.status,
           reason: r.reason, paid_at: p.paid_at, paid_by: p.paid_by, check_no: p.check_no || '', note: p.note || '', proofs };
       }) };
     // PDF 证据: 先数一下几页 (每页一块)
@@ -49735,12 +49735,26 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, a
       try { pf.pdf.pages = (await PdfLib.load(pf.pdf.buf, { ignoreEncryption: true })).getPageCount(); } catch (e) { pf.pdf.buf = null; }
     }
     const cjkPath = [path.join(__dirname, 'fonts', 'NotoSansSC-Regular.ttf'), '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc'].find(p => fs.existsSync(p));
-    const doc = new PDFDocument({ size: 'LETTER', margins: { top: 36, bottom: 36, left: 36, right: 36 }, bufferPages: true });
+    // 原样画出这张发票, 右边空白处标每个人付没付
+    const ir = db.prepare(`SELECT invoice_number, invoice_date, company_name, bill_to_addr, period_start, period_end, subtotal, markup_rate, items_json, profile_json
+      FROM invoices WHERE id=?`).get(id) || {};
+    const merges = _payrollMerges();
+    const byKey = new Map(data.rows.map(r => [r.key, r]));
+    let terms = 0;
+    try { terms = Number((db.prepare('SELECT payment_terms_days FROM partners WHERE LOWER(TRIM(name))=LOWER(TRIM(?)) LIMIT 1').get(ir.company_name || '') || {}).payment_terms_days) || 0; } catch (e) {}
+    const inv = { invoice_number: ir.invoice_number || '', invoice_date: String(ir.invoice_date || '').slice(0, 10), company_name: ir.company_name || '', bill_to_addr: ir.bill_to_addr || '',
+      period_start: String(ir.period_start || '').slice(0, 10), period_end: String(ir.period_end || '').slice(0, 10), subtotal: ir.subtotal, markup_rate: ir.markup_rate, terms_days: terms,
+      profile: _wobJson(ir.profile_json, {}) || {}, generated: data.generated,
+      items: (_wobJson(ir.items_json, []) || []).filter(it => it && String(it.name || '').trim()).map(it => {
+        const raw = String(it.name).replace(/\s+/g, ' ').trim();
+        return Object.assign({}, it, { name: raw, pay: byKey.get(_payrollNameKey(merges[_payrollNameKey(raw)] || raw)) || null });
+      }) };
+    const doc = new PDFDocument({ size: wpay.INV_PAGE, margins: { top: 36, bottom: 36, left: 36, right: 36 }, bufferPages: true });
     if (cjkPath) { if (cjkPath.endsWith('.ttc')) doc.registerFont('F', cjkPath, 'WenQuanYiZenHei'); else doc.registerFont('F', cjkPath); }
     const chunks = [];
     doc.on('data', c => chunks.push(c));
     const done = new Promise((ok, bad) => { doc.on('end', ok); doc.on('error', bad); });
-    const slots = wpay.drawInvoicePaid(doc, cjkPath ? 'F' : 'Helvetica', data, chiDT);
+    const slots = wpay.drawInvoiceAnnotated(doc, cjkPath ? 'F' : 'Helvetica', inv, data.rows, chiDT);
     doc.end();
     await done;
     // pdfkit 放不了 PDF: 用 pdf-lib 把 PDF 证据原件贴进留好的框

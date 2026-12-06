@@ -348,6 +348,26 @@ function drawInvoicePaid(doc, F, data, fmtDT) {
   doc.fillColor(C.ink).fontSize(11); bold(money(rows.reduce((t, r) => t + (Number(r.amount) || 0), 0)), L, ty + 2, { width: W - 8, align: 'right' });
   doc.y = ty + 24;
 
+  return _drawEvidence(doc, F, rows, data, fmtDT);
+}
+
+// 付款证据页 (每份证据一块: 证据在左, 右边空白写备注) + 每页页脚; 返回 PDF 证据要贴的位置
+function _drawEvidence(doc, F, rows, data, fmtDT) {
+  const pdfSlots = [];
+  const L = doc.page.margins.left, R = doc.page.width - doc.page.margins.right, W = R - L;
+  const bottom = () => doc.page.height - doc.page.margins.bottom - 14;   // 留出页脚
+  const money = v => '$' + (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const C = { ink: '#0f172a', sub: '#64748b', line: '#e2e8f0', green: '#15803d', greenBg: '#ecfdf5', gray: '#94a3b8', grayBg: '#f8fafc' };
+  const kind = r => r.status === 'paid' ? 'paid' : r.status === 'skip' ? 'skip' : 'unpaid';
+  const bold = (txt, x, y, opt = {}) => { doc.save().lineWidth(0.35).strokeColor(doc._fillColor ? doc._fillColor[0] : C.ink); doc.text(txt, x, y, { ...opt, fill: true, stroke: true }); doc.restore(); };
+  const pill = (txt, x, y, color, size = 8) => {
+    doc.fontSize(size);
+    const w = doc.widthOfString(txt) + 12, h = size + 7;
+    doc.roundedRect(x, y, w, h, h / 2).fill(color);
+    doc.fillColor('#fff').text(txt, x + 6, y + 3.2, { lineBreak: false });
+    return w;
+  };
+  doc.font(F);
   // ── 付款证据: 证据在左, 右边空白写备注 ──
   const paid = rows.filter(r => kind(r) === 'paid' && (r.proofs || []).length);
   if (paid.length) {
@@ -415,6 +435,249 @@ function drawInvoicePaid(doc, F, data, fmtDT) {
   return pdfSlots;
 }
 
+// ── PDF: 发票原样 (跟发出去的 INVOICE 一样), 右边空白处一栏写每个人付没付、付款日期; 后面附付款证据 ──
+// inv: { invoice_number, invoice_date, company_name, bill_to_addr, period_start, period_end, subtotal, terms_days, profile: {...},
+//   items: [{ name, regHours, otHours, hours, rate, otRate, total, pay: 付款行 (见 drawInvoicePaid 的 row) }] }
+// rows: 这张发票上每个人的付款行 (付款证据用); fmtDT(iso) → '2026-12-05 9:26 PM'
+// 返回 PDF 证据要贴的位置 (同 drawInvoicePaid)
+const _INV_W = 612, _STRIP_W = 210;
+function drawInvoiceAnnotated(doc, F, inv, rows, fmtDT) {
+  const PW = doc.page.width, PH = doc.page.height;
+  const IL = 40, IR = _INV_W - 36, IW = IR - IL;                 // 发票部分
+  const SX = _INV_W + 4, SL = SX + 14, SR = PW - 16, SW = SR - SL;   // 右边备注栏
+  const BLUE = '#29AAE1', NAVY = '#0f4c6b', INK = '#1e293b', SUB = '#64748b', LINE = '#e2e8f0', LIGHT = '#e8f5fb';
+  const GREEN = '#15803d', RED = '#dc2626', GRAY = '#94a3b8';
+  const HB = 'Helvetica-Bold', HR = 'Helvetica';
+  const latin = s => !/[^\x00-\xff–—]/.test(String(s || ''));
+  const fnt = (s, b) => latin(s) ? (b ? HB : HR) : F;     // 发票上的英文用 Helvetica, 有中文的用中文字体
+  const money = v => '$' + (Number(v) || 0).toFixed(2);
+  const moneyC = v => '$' + (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const nice = d => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || ''); return m ? `${MON[+m[2] - 1]} ${+m[3]}, ${m[1]}` : '—'; };
+  const range = (a, b) => { const x = /^(\d{4})-(\d{2})-(\d{2})/.exec(a || ''), y = /^(\d{4})-(\d{2})-(\d{2})/.exec(b || ''); if (!x || !y) return nice(a || b);
+    return x[1] === y[1] ? `${MON[+x[2] - 1]} ${+x[3]} – ${MON[+y[2] - 1]} ${+y[3]}, ${y[1]}` : `${nice(a)} – ${nice(b)}`; };
+  const addDays = (d, n) => { const t = new Date(d + 'T00:00:00Z'); if (isNaN(t)) return ''; t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+  const p = inv.profile || {};
+  const items = inv.items || [];
+  const kind = r => !r ? 'none' : r.status === 'paid' ? 'paid' : r.status === 'skip' ? 'skip' : 'unpaid';
+  const KC = { paid: GREEN, unpaid: RED, skip: GRAY, none: GRAY }, KL = { paid: '已付', unpaid: '未付', skip: '不用付', none: '—' };
+  const pill = (txt, x, y, color, size = 8) => {
+    doc.font(F).fontSize(size);
+    const w = doc.widthOfString(txt) + 12, h = size + 6;
+    doc.roundedRect(x, y, w, h, h / 2).fill(color);
+    doc.fillColor('#fff').text(txt, x + 6, y + 2.6, { lineBreak: false });
+    return w;
+  };
+
+  // 右边备注栏的底色 (每页都画)
+  const strip = () => {
+    doc.save().rect(_INV_W, 0, PW - _INV_W, PH).fill('#f8fafc').restore();
+    doc.save().moveTo(_INV_W, 30).lineTo(_INV_W, PH - 30).lineWidth(0.8).dash(3, { space: 3 }).stroke('#cbd5e1').undash().restore();
+  };
+  strip();
+
+  // ── 发票页头 (跟发出去的发票一样) ──
+  const logo = (x, y, h) => {
+    const k = h / 560;
+    doc.save().translate(x, y).scale(k);
+    doc.path('M250 140 L405 440 L360 440 L250 215 L140 440 L95 440 Z').fill('#29AAE1');
+    doc.path('M95 440 L48 545 L100 545 L140 440 Z').fill('#0D2D5B');
+    doc.path('M360 440 L400 545 L452 545 L405 440 Z').fill('#0D2D5B');
+    const g = '#a3a3a3';
+    doc.circle(250, 48, 24).lineWidth(14).stroke(g);
+    doc.roundedRect(243, 70, 14, 34, 3).fill(g);
+    doc.roundedRect(148, 98, 204, 16, 8).fill(g);
+    doc.roundedRect(243, 112, 14, 238, 3).fill(g);
+    doc.lineCap('round');
+    doc.path('M250 340 C248 368 198 392 168 374').lineWidth(13).stroke(g);
+    doc.moveTo(162, 368).lineTo(176, 392).lineWidth(12).stroke(g);
+    doc.path('M250 340 C252 368 302 392 332 374').lineWidth(13).stroke(g);
+    doc.moveTo(338, 368).lineTo(324, 392).lineWidth(12).stroke(g);
+    doc.restore();
+  };
+  const top = 44;
+  logo(IL, top + 14, 54);
+  let sy = top + 12;
+  const sx = IL + 62;
+  if (p.sender_name) { doc.font(fnt(p.sender_name, true)).fontSize(12.5).fillColor(BLUE).text(p.sender_name, sx, sy, { width: 250, lineBreak: false }); sy += 18; }
+  for (const l of [p.sender_address, p.sender_phone && `Phone:  ${p.sender_phone}`, p.sender_email && `Email:  ${p.sender_email}`, p.contact_name && `Contact:  ${p.contact_name}`].filter(Boolean)) {
+    doc.font(fnt(l)).fontSize(8.5).fillColor(INK).text(l, sx, sy, { width: 240, lineBreak: false }); sy += 13;
+  }
+  // INVOICE + 信息表
+  doc.font(HB).fontSize(26).fillColor(BLUE).text('INVOICE', IR - 220, top, { width: 220, align: 'right', characterSpacing: 4, lineBreak: false });
+  const due = inv.terms_days && inv.invoice_date ? addDays(inv.invoice_date, inv.terms_days) : '';
+  const info = [['INVOICE NO.', inv.invoice_number || '—'], ['INVOICE DATE', nice(inv.invoice_date)], ['SERVICE PERIOD', range(inv.period_start, inv.period_end)]]
+    .concat(inv.terms_days ? [['TERMS', `Net ${inv.terms_days}`]] : []).concat(due ? [['DUE DATE', nice(due)]] : []);
+  const tw = 228, tx = IR - tw, lw = 92, rh = 17;
+  let ty = top + 34;
+  doc.rect(tx, ty, tw, rh * info.length).fill('#f8fafc');
+  info.forEach(([k, v], i) => {
+    const y = ty + i * rh;
+    doc.rect(tx, y, lw, rh).fill(LIGHT);
+    doc.font(HB).fontSize(6.8).fillColor(SUB).text(k, tx + 7, y + 5.5, { characterSpacing: 0.4, lineBreak: false });
+    doc.font(i === 0 ? HB : HB).fontSize(8).fillColor(INK).text(v, tx + lw, y + 5, { width: tw - lw - 8, align: 'right', lineBreak: false });
+    if (i) doc.moveTo(tx, y).lineTo(tx + tw, y).lineWidth(0.5).stroke(LINE);
+  });
+  doc.rect(tx, ty, tw, rh * info.length).lineWidth(0.6).stroke('#cbd5e1');
+  let y = Math.max(sy, ty + rh * info.length) + 12;
+  doc.moveTo(IL, y).lineTo(IR, y).lineWidth(2.2).stroke(BLUE);
+  y += 14;
+  // BILL TO
+  const billRows = [['BILL TO:', inv.company_name || '', true], ...(inv.bill_to_addr ? [['ADDRESS:', inv.bill_to_addr]] : []), ['SERVICE PERIOD:', range(inv.period_start, inv.period_end), false, true]];
+  for (const [k, v, isName, b] of billRows) {
+    doc.font(HB).fontSize(7).fillColor(SUB).text(k, IL, y + (isName ? 3 : 1.5), { characterSpacing: 0.6, lineBreak: false });
+    doc.font(fnt(v, isName || b)).fontSize(isName ? 11 : 9).fillColor(isName ? BLUE : INK).text(v, IL + 88, y, { width: IW - 88, lineBreak: false });
+    y += isName ? 18 : 15;
+  }
+  y += 6;
+  doc.rect(IL, y, IW, 18).fill(LIGHT);
+  doc.rect(IL, y, 3.5, 18).fill(BLUE);
+  doc.font(HB).fontSize(8.5).fillColor(BLUE).text(`Services rendered for the period ${range(inv.period_start, inv.period_end)}`, IL + 12, y + 5, { lineBreak: false });
+  y += 24;
+
+  // ── 明细表 ──
+  const hasOt = items.some(it => Number(it.otHours) > 0);
+  const cols = hasOt
+    ? [['N.', 26, 'left'], ['WORKER', 0, 'left'], ['REG HOURS', 62, 'right'], ['OT HOURS', 62, 'right'], ['REG RATE', 62, 'right'], ['OT RATE', 58, 'right'], ['TOTAL', 66, 'right']]
+    : [['N.', 26, 'left'], ['WORKER', 0, 'left'], ['HOURS', 70, 'right'], ['RATE', 70, 'right'], ['TOTAL', 76, 'right']];
+  const fixed = cols.reduce((t, c) => t + c[1], 0);
+  cols.forEach(c => { if (!c[1]) c[1] = IW - fixed; });
+  const RH = 26;
+  const tableHead = () => {
+    let x = IL;
+    doc.font(HB).fontSize(7.5).fillColor('#0E7BB8');
+    for (const [t, w, a] of cols) { doc.text(t, x + 6, y + 6, { width: w - 12, align: a, lineBreak: false }); x += w; }
+    doc.moveTo(IL, y + 20).lineTo(IR, y + 20).lineWidth(1.6).stroke('#0E7BB8');
+    // 右边备注栏的表头
+    doc.font(F).fontSize(8).fillColor(NAVY).text('付了吗 · 付款日期', SL, y + 5, { lineBreak: false });
+    doc.moveTo(SL, y + 20).lineTo(SR, y + 20).lineWidth(1.6).stroke(NAVY);
+    y += 20;
+  };
+  // 右边栏最上面: 这张发票付了多少
+  const sumOf = k => { const r = rows.filter(x => kind(x) === k); return { n: r.length, amt: r.reduce((t, x) => t + (Number(x.amount) || 0), 0) }; };
+  const P = sumOf('paid'), U = sumOf('unpaid'), K = sumOf('skip');
+  {
+    let yy = top;
+    doc.font(F).fontSize(14).fillColor(INK).text('工资付款情况', SL, yy, { lineBreak: false });
+    yy += 22;
+    doc.fontSize(7.5).fillColor(SUB).text(inv.generated || '', SL, yy, { width: SW });
+    yy += 16;
+    const card = (lbl, g, c) => {
+      doc.roundedRect(SL, yy, SW, 30, 4).fillAndStroke('#fff', LINE);
+      doc.rect(SL, yy, 3.5, 30).fill(c);
+      doc.font(F).fontSize(8).fillColor(SUB).text(lbl, SL + 10, yy + 4.5, { lineBreak: false });
+      doc.fontSize(12).fillColor(c).text(`${g.n} 人`, SL + 10, yy + 13, { lineBreak: false });
+      doc.font(HB).fontSize(10.5).fillColor(INK).text(moneyC(g.amt), SL, yy + 11, { width: SW - 10, align: 'right', lineBreak: false });
+      yy += 35;
+    };
+    card('已付款', P, GREEN); card('还没付', U, RED); if (K.n) card('不用付', K, GRAY);
+    const need = P.n + U.n, pct = need ? P.n / need : 1;
+    doc.roundedRect(SL, yy + 2, SW, 5, 2.5).fill('#e5e7eb');
+    if (pct > 0) doc.roundedRect(SL, yy + 2, Math.max(5, SW * pct), 5, 2.5).fill(GREEN);
+    doc.font(F).fontSize(7.5).fillColor(SUB).text(need ? `已付 ${P.n} / ${need} 人（${Math.round(pct * 100)}%）` : '没有要付的', SL, yy + 10, { lineBreak: false });
+  }
+  tableHead();
+  items.forEach((it, i) => {
+    if (y + RH > PH - 60) { doc.addPage(); strip(); y = 50; tableHead(); }
+    const reg = Number(it.regHours != null ? it.regHours : it.hours) || 0, ot = Number(it.otHours) || 0;
+    const total = it.total != null ? Number(it.total) || 0 : reg * (Number(it.rate) || 0) + ot * (Number(it.otRate) || 0);
+    const vals = hasOt
+      ? [String(i + 1), it.name || '', reg.toFixed(2), ot > 0 ? ot.toFixed(2) : '—', money(it.rate), money(it.otRate), money(total)]
+      : [String(i + 1), it.name || '', (reg + ot).toFixed(2), money(it.rate), money(total)];
+    let x = IL;
+    vals.forEach((v, j) => {
+      const [, w, a] = cols[j];
+      doc.font(j === vals.length - 1 ? HB : fnt(v)).fontSize(9).fillColor(j === 0 ? GRAY : INK)
+        .text(v, x + 6, y + 9, { width: w - 12, align: a, lineBreak: false, ellipsis: true });
+      x += w;
+    });
+    doc.moveTo(IL, y + RH).lineTo(IR, y + RH).lineWidth(0.5).stroke(LINE);
+    // 右边: 付没付
+    const r = it.pay, k = kind(r);
+    const pw = pill(KL[k], SL, y + 6, KC[k], 8);
+    let note = '', note2 = '';
+    if (k === 'paid') { note = fmtDT(r.paid_at); note2 = [r.method_text, r.paid_by].filter(Boolean).join(' · '); }
+    else if (k === 'unpaid') { note = r.status === 'generated' ? '已生成，待付款' : r.status === 'ready' ? '还没生成' : (r.reason || '还不能付'); note2 = r.method_text || ''; }
+    else if (k === 'skip') note = r.reason || '';
+    else note = '付款清单里没有这个人';
+    doc.font(F).fontSize(7.8).fillColor(k === 'unpaid' ? RED : INK).text(note, SL + pw + 6, y + 5.5, { width: SW - pw - 6, lineBreak: false, ellipsis: true });
+    if (note2) doc.fontSize(6.8).fillColor(SUB).text(note2, SL + pw + 6, y + 15, { width: SW - pw - 6, lineBreak: false, ellipsis: true });
+    if (r && Math.abs((Number(r.amount) || 0) - total) > 0.005 && k !== 'skip') doc.fontSize(6.8).fillColor(SUB).text(`实付 ${moneyC(r.amount)}`, SL, y + 6, { width: SW, align: 'right', lineBreak: false });
+    doc.moveTo(SL, y + RH).lineTo(SR, y + RH).lineWidth(0.5).stroke(LINE);
+    y += RH;
+  });
+  // 合计行
+  const totReg = items.reduce((t, it) => t + (Number(it.regHours != null ? it.regHours : it.hours) || 0), 0);
+  const totOt = items.reduce((t, it) => t + (Number(it.otHours) || 0), 0);
+  const base = items.reduce((t, it) => t + (it.total != null ? Number(it.total) || 0 : 0), 0);
+  doc.rect(IL, y, IW, 24).fill(LIGHT);
+  doc.moveTo(IL, y).lineTo(IR, y).lineWidth(1.6).stroke(BLUE);
+  {
+    // TOTAL 后面是工时合计 (跟发出去的发票一样)
+    let x = IL; const show = hasOt ? ['', '', '', 'TOTAL', `${totReg.toFixed(2)}h`, `${totOt.toFixed(2)}h`, money(base)] : ['', '', 'TOTAL', `${(totReg + totOt).toFixed(2)}h`, money(base)];
+    show.forEach((v, j) => { const [, w, a] = cols[j]; if (v) doc.font(HB).fontSize(9).fillColor(INK).text(v, x + 6, y + 8, { width: w - 12, align: 'right', lineBreak: false }); x += w; });
+  }
+  // 右边合计
+  doc.font(F).fontSize(7.8).fillColor(SUB).text(`已付 ${P.n} 人 · 未付 ${U.n} 人${K.n ? ` · 不用付 ${K.n} 人` : ''}`, SL, y + 8, { width: SW, lineBreak: false });
+  y += 32;
+  // markup + total due
+  const sub = Number(inv.subtotal) || 0;
+  if (base > 0 && Math.abs(sub - base) > 0.005) {
+    const mk = Number(inv.markup_rate) > 0 ? Number(inv.markup_rate) : sub / base;
+    doc.font(HR).fontSize(8).fillColor(SUB).text(`Wage Subtotal ${money(base)}  ×  Markup ${mk.toFixed(2)}  =  `, IL, y, { width: IW - doc.font(HB).widthOfString(money(sub)) - 2, align: 'right', lineBreak: false });
+    doc.font(HB).fontSize(8).fillColor(INK).text(money(sub), IL, y, { width: IW, align: 'right', lineBreak: false });
+    y += 14;
+  }
+  const dx = IR - 250;
+  doc.moveTo(dx, y).lineTo(IR, y).lineWidth(1.8).stroke(BLUE);
+  doc.font(HB).fontSize(11).fillColor(BLUE).text('TOTAL DUE', dx, y + 9, { width: 140, align: 'center', characterSpacing: 0.6, lineBreak: false });
+  doc.fontSize(16).text(money(sub || base), dx, y + 6, { width: 250, align: 'right', lineBreak: false });
+  doc.moveTo(dx, y + 30).lineTo(IR, y + 30).lineWidth(1.8).stroke(BLUE);
+  y += 42;
+  // payment information
+  const bank1 = [['Payable To', p.bank_account_name, true], ['Bank', p.bank_name], ['Account No', p.bank_account_no]].filter(b => b[1]);
+  const bank2 = [['ACH / Electronic', p.bank_paper_routing], ['Wire Routing', p.bank_wire_routing],
+    ...(p.bank_routing_no && !(p.bank_wire_routing || p.bank_paper_routing) ? [['Routing No', p.bank_routing_no]] : []), ['SWIFT / BIC', p.bank_swift_code]].filter(b => b[1]);
+  if (bank1.length || bank2.length) {
+    if (y + 70 > PH - 40) { doc.addPage(); strip(); y = 50; }
+    const bh = 22 + (bank1.length ? 15 : 0) + (bank2.length ? 15 : 0);
+    doc.roundedRect(IL, y, IW, bh, 3).fillAndStroke('#f8fafc', '#cbd5e1');
+    doc.font(HB).fontSize(7.5).fillColor(BLUE).text('PAYMENT INFORMATION', IL + 10, y + 7, { characterSpacing: 0.8, lineBreak: false });
+    const terms = inv.terms_days ? `Net ${inv.terms_days}${due ? ` · Payment due by ${nice(due)}` : ''}` : 'Payment due upon receipt';
+    doc.font(HR).fontSize(7.5).fillColor(SUB).text(terms, IL, y + 7, { width: IW - 10, align: 'right', lineBreak: false });
+    doc.moveTo(IL + 10, y + 18).lineTo(IR - 10, y + 18).lineWidth(0.5).stroke(LINE);
+    let by = y + 23;
+    for (const line of [bank1, bank2]) {
+      if (!line.length) continue;
+      let x = IL + 10;
+      for (const [k, v, b] of line) {
+        doc.font(HR).fontSize(8).fillColor(SUB).text(`${k}: `, x, by, { continued: false, lineBreak: false });
+        x += doc.widthOfString(`${k}: `);
+        doc.font(b ? HB : HR).fillColor(INK).text(String(v), x, by, { lineBreak: false });
+        x += doc.widthOfString(String(v)) + 18;
+      }
+      by += 15;
+    }
+    y += bh + 10;
+  }
+  if (p.contact_phone || p.contact_email) {
+    const c = [p.contact_name, p.contact_phone, p.contact_email].filter(Boolean).join('  |  ');
+    doc.font(HR).fontSize(8).fillColor('#475569').text('For questions regarding this invoice, please contact: ', IL, y, { continued: true }).font(fnt(c, true)).fillColor(INK).text(c);
+    y = doc.y + 6;
+  }
+  doc.moveTo(IL, y).lineTo(IR, y).lineWidth(0.5).stroke(LINE);
+  doc.font(HB).fontSize(8.5).fillColor(BLUE).text('THANK YOU FOR YOUR BUSINESS!', IL, y + 8, { width: IW, align: 'center', characterSpacing: 0.6, lineBreak: false });
+  doc.y = y + 30;
+
+  // 右边栏下面: 证据在后面几页
+  const ev = rows.filter(r => kind(r) === 'paid' && (r.proofs || []).length).length;
+  const noEv = rows.filter(r => kind(r) === 'paid' && !(r.proofs || []).length).map(r => r.name);
+  doc.font(F).fontSize(7.5).fillColor(SUB).text(`${ev ? `${ev} 个人的付款证据附在后面` : '还没有付款证据'}${noEv.length ? `\n已付但没传证据：${noEv.join('、')}` : ''}`, SL, Math.min(doc.y, PH - 80), { width: SW });
+
+  // ── 付款证据 (证据在左, 右边写备注) + 页脚 ──
+  return _drawEvidence(doc, F, rows, { company: inv.company_name, invoice_number: inv.invoice_number }, fmtDT);
+}
+
 // 把 PDF 证据原件的那一页贴进 drawInvoicePaid 留的框里 (等比缩放、居中); 读不了的 PDF 留着底下的提示
 async function fillPdfSlots(pdfBuf, slots) {
   if (!slots.length) return pdfBuf;
@@ -438,4 +701,4 @@ async function fillPdfSlots(pdfBuf, slots) {
   return Buffer.from(await out.save());
 }
 
-module.exports = { num, mmdd, itemsAmount, splitAmount, buildText, methodLines, METHOD_LABEL, STATUS_LABEL, drawReport, drawInvoicePaid, fillPdfSlots };
+module.exports = { num, mmdd, itemsAmount, splitAmount, buildText, methodLines, METHOD_LABEL, STATUS_LABEL, drawReport, drawInvoicePaid, drawInvoiceAnnotated, INV_PAGE: [_INV_W + _STRIP_W, 792], fillPdfSlots };
