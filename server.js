@@ -49727,7 +49727,11 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, a
           return buf ? { buf, by: x.by, at: x.at } : null;
         }).filter(Boolean) : [];
         return { key: r.key, name: r.name, amount: r.amount, formula: r.formula, method_text: r.method_text, account: r.account, status: r.status,
-          reason: r.reason, paid_at: p.paid_at, paid_by: p.paid_by, check_no: p.check_no || '', note: p.note || '', proofs };
+          reason: r.reason, paid_at: p.paid_at, paid_by: p.paid_by, check_no: p.check_no || '', note: p.note || '', proofs,
+          // 实发跟发票不一样的原因: 付款时记下的金额、车补、工资调整
+          paid_amount: r.status === 'paid' && p.amount != null ? Number(p.amount) : null,
+          car: r.car && r.car.days > 0 ? { days: r.car.days, rate: r.car.rate } : null,
+          adjusts: (r.adjusts || []).map(a => ({ amount: a.amount, note: a.note })) };
       }) };
     // PDF 证据: 先数一下几页 (每页一块)
     const { PDFDocument: PdfLib } = require('pdf-lib');
