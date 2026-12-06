@@ -261,13 +261,15 @@ function rowHtml(v, r) {
     if (r.stale) body += `<div class="warn">⚠ 生成之后付款信息改了（账号 / 工时），点上面「⚡ 生成这张」更新<pre class="txt" style="margin-top:.3rem;background:#fff">${esc(r.text)}</pre></div>`;
     if (r.status === 'paid') body += `<div class="muted" style="color:#166534">✓ ${esc(p.paid_by)} ${esc(fmtTime(p.paid_at))} 确认已付${p.check_no ? ` · 支票号 <b>${esc(p.check_no)}</b>` : ''}</div>`;
     else body += `<div class="muted">生成：${esc(p.generated_by)} ${esc(fmtTime(p.generated_at))}${COPIED.has(p.id) ? ' · <b style="color:#0369a1">已复制</b>' : ''}</div>`;
-    const thumbs = (p.proofs || []).map(f => `<span class="th"><img src="/api/acct/payouts/proof/${esc(f.file)}" title="${esc(f.by)} ${esc(fmtTime(f.at))}" onclick="viewImg(this.src)">${D.can_undo ? `<button title="删掉这张（删光了就回到待付款）" onclick="delProof(${p.id},'${esc(f.file)}')">×</button>` : ''}</span>`).join('');
+    const thumbs = (p.proofs || []).map(f => `<span class="th">${/\.pdf$/.test(f.file)
+      ? `<a href="/api/acct/payouts/proof/${esc(f.file)}" target="_blank" title="${esc(f.by)} ${esc(fmtTime(f.at))}" style="display:inline-flex;align-items:center;justify-content:center;width:56px;height:56px;border:1px solid #e5e7eb;border-radius:6px;background:#fef2f2;color:#b91c1c;font-weight:800;font-size:.78rem;text-decoration:none">📄 PDF</a>`
+      : `<img src="/api/acct/payouts/proof/${esc(f.file)}" title="${esc(f.by)} ${esc(fmtTime(f.at))}" onclick="viewImg(this.src)">`}${D.can_undo ? `<button title="删掉这张（删光了就回到待付款）" onclick="delProof(${p.id},'${esc(f.file)}')">×</button>` : ''}</span>`).join('');
     if (thumbs) body += `<div class="thumbs">${thumbs}</div>`;
     // 付支票的: 先填这次的支票号, 再上传支票照片才算已付
     const chk = hasCheck(p.pay_method);
     acts = `<button class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-green'} btn-sm" onclick="copyOne(${p.id})">📋 复制</button>
       ${chk ? `<span style="display:inline-flex;align-items:center;gap:.2rem;font-size:.78rem;font-weight:700;color:#92400e">支票号<input id="ck${p.id}" inputmode="numeric" placeholder="必填" value="${esc(p.check_no || '')}" style="width:110px;font-size:.78rem;padding:.2rem .4rem;${p.check_no ? '' : 'border-color:#f59e0b'}" onchange="saveCheckNo(${p.id},this.value)"></span>` : ''}
-      <label class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-blue'} btn-sm" style="cursor:pointer">📷 ${r.status === 'paid' ? '补传' + (chk ? '照片' : '截图') : chk ? '上传支票照片 = 已付' : '上传付款截图 = 已付'}<span style="font-weight:400;opacity:.85">（可拖进来）</span><input type="file" accept="image/*" multiple style="display:none" onchange="upload(${p.id},this)"></label>
+      <label class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-blue'} btn-sm" style="cursor:pointer">📷 ${r.status === 'paid' ? '补传' + (chk ? '照片' : '截图') : chk ? '上传支票照片 = 已付' : '上传付款截图 = 已付'}<span style="font-weight:400;opacity:.85">（图片 / PDF，可拖进来）</span><input type="file" accept="image/*,application/pdf,.pdf" multiple style="display:none" onchange="upload(${p.id},this)"></label>
       ${r.status === 'generated' ? `<button class="btn btn-outline btn-sm" onclick="cancelGen(${p.id})">↩ 撤销生成</button>` : ''}
       <input placeholder="备注（会写进 PDF）" value="${esc(p.note)}" style="flex:1;min-width:120px;font-size:.76rem;padding:.2rem .4rem" onchange="saveNote(${p.id},this.value)">`;
   }
@@ -374,8 +376,8 @@ function dragOn(ev, el) { if (![...(ev.dataTransfer.types || [])].includes('File
 function dragOff(el) { el.classList.remove('drop'); }
 function dropOn(ev, el, id) {
   ev.preventDefault(); dragOff(el);
-  const files = [...(ev.dataTransfer.files || [])].filter(f => /^image\//.test(f.type));
-  if (!files.length) return toast('只能拖图片', true);
+  const files = [...(ev.dataTransfer.files || [])].filter(f => /^image\//.test(f.type) || isPdf(f));
+  if (!files.length) return toast('只能拖图片或 PDF', true);
   uploadFiles(id, files);
 }
 const hasCheck = m => String(m || '').split('+').includes('check');
@@ -386,6 +388,17 @@ async function saveCheckNo(id, v) {
   if (j.error) { toast(j.error, true); return load(); }
   toast('✓ 支票号改好了'); load();
 }
+const isPdf = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
+// PDF 原样上传 (最多 8MB), 图片先压缩
+function readPdf(f) {
+  return new Promise((resolve, reject) => {
+    if (f.size > 8 * 1024 * 1024) return reject(new Error('PDF 太大（最多 8MB）'));
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:[^;]*;/, 'data:application/pdf;'));
+    r.onerror = () => reject(new Error('读不了这个 PDF'));
+    r.readAsDataURL(f);
+  });
+}
 async function uploadFiles(id, files) {
   if (!files.length) return;
   const r = findPayout(id), inp = document.getElementById('ck' + id);
@@ -394,13 +407,13 @@ async function uploadFiles(id, files) {
   let n = 0;
   for (const f of files) {
     try {
-      const data = await shrinkImage(f);
+      const data = isPdf(f) ? await readPdf(f) : await shrinkImage(f);
       const j = await api(`/api/acct/payouts/${id}/proof`, { method: 'POST', body: { data, check_no } });
       if (j.error) { toast(j.error, true); break; }
       n++;
     } catch (e) { toast(e.message, true); break; }
   }
-  if (n) { toast(`✓ 已上传 ${n} 张，标为已付款`); load(); }
+  if (n) { toast(`✓ 已上传 ${n} 个，标为已付款`); load(); }
 }
 async function delProof(id, file) {
   if (!confirm('删掉这张付款截图？删光了这条就回到「待付款」。')) return;
