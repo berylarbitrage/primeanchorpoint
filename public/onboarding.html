@@ -996,17 +996,30 @@ function pmFull(w) { return (PM_LABEL[w.pay_method] || w.pay_method || '') + (w.
 function carDesc(c, w) {
   if (!c) return '';
   const el = w && (w.car_hours || []).length, other = !w || carOther(w);
-  return [el ? '车补 Elogistek 按工时自动算（÷8 取整，最多 7 天，$15/天）' : '', other ? `${el ? '其他公司' : '车补'} 每周 ${c.days} 天 × $${c.rate}/天 = $${Math.round(c.days * c.rate * 100) / 100}/周` : ''].filter(Boolean).join('；');
+  return [el ? '车补 Elogistek 按工时自动算（÷8 四舍五入，最多 7 天，$15/天）' : '', other ? `${el ? '其他公司' : '车补'} 每周 ${c.days} 天 × $${c.rate}/天 = $${Math.round(c.days * c.rate * 100) / 100}/周` : ''].filter(Boolean).join('；');
 }
 // 有没有 Elogistek 以外公司的发票 (那些车补要按每周天数)
 function carOther(w) { const cs = [...(w.invoices || []).map(l => l.company), ...(w.warehouses || [])].filter(Boolean); return !cs.length || cs.some(c => !/elogist/i.test(c)) || !(w.car_hours || []).length; }
 // Elogistek 每张发票: 常规 + 加班 = 工时 ÷ 8 → 天数 × $15
-function carHoursHtml(w) {
+// 保存了车补以后, 会计 / admin / staff 可以直接改某一周的天数 (和付款清单里改的是同一个)
+function carHoursHtml(w, k) {
   const hs = w.car_hours || [];
   if (!hs.length) return '';
   const md = d => d ? d.slice(5).replace('-', '/') : '';
-  return `<div style="font-size:.78rem;margin:.1rem 0 .35rem"><div style="font-weight:700;color:#92400e">Elogistek 自动算（最近 ${hs.length} 张发票）：</div>${hs.map(x =>
-    `<div>📄 ${esc(x.invoice_number)} ${esc(md(x.period_start))}-${esc(md(x.period_end))} · 常规 ${x.reg}h${x.ot ? ` + 加班 ${x.ot}h` : ''} = <b>${x.hours}h</b> ÷ 8 → <b>${x.days} 天</b>${Math.floor(x.hours / 8) > 7 ? '（最多 7）' : ''} × $15 = <b>$${x.days * 15}</b></div>`).join('')}</div>`;
+  const canEdit = k != null && w.car_allow && ['admin', 'accounting', 'staff'].includes(D.role);
+  return `<div style="font-size:.78rem;margin:.1rem 0 .35rem"><div style="font-weight:700;color:#92400e">Elogistek 自动算（最近 ${hs.length} 张发票，÷8 四舍五入，最多 7 天）：</div>${hs.map(x => {
+    const raw = Math.round(x.hours / 8 * 100) / 100;
+    const days = canEdit ? `<input type="number" min="0" max="7" step="1" value="${x.days}" style="width:52px;font-size:.78rem;padding:.05rem .25rem" title="改这一周的车补天数" onchange="carDays(${k},'${x.week}',this.value)">` : `<b>${x.days}</b>`;
+    return `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:.25rem;margin:.1rem 0">📄 ${esc(x.invoice_number)} ${esc(md(x.period_start))}-${esc(md(x.period_end))} · 常规 ${x.reg}h${x.ot ? ` + 加班 ${x.ot}h` : ''} = <b>${x.hours}h</b> ÷ 8 = ${raw} →
+      ${days} 天${!x.manual && Math.round(x.hours / 8) > 7 ? '（最多 7）' : ''} × $${x.rate} = <b>$${Math.round(x.days * x.rate * 100) / 100}</b>
+      ${x.manual ? `<span class="muted">（${esc(x.manual.by)} 改的，自动算是 ${x.auto_days} 天）</span>${canEdit ? `<button class="btn btn-outline btn-sm" style="padding:0 .4rem" onclick="carDays(${k},'${x.week}',null)">恢复自动</button>` : ''}` : ''}</div>`;
+  }).join('')}</div>`;
+}
+async function carDays(k, week, v) {
+  const w = D.rows[k];
+  const j = await api('/api/acct/payouts/car', { method: 'POST', body: v == null ? { key: w.key, week, reset: true } : { key: w.key, week, days: v } });
+  if (j.error) { toast(j.error, true); return load(); }
+  toast(v == null ? '✓ 恢复按工时自动算' : '✓ 车补天数改好了'); load();
 }
 const CAR = {};   // 正在编辑的车补: key → {days, rate}
 function carBox(w, k, pdis) {
@@ -1021,7 +1034,7 @@ function carBox(w, k, pdis) {
         <input type="number" min="1" max="7" step="1" style="width:64px" value="${esc(ed.days)}" oninput="${C}.days=this.value" onchange="renderList()"> 天 ×
         $<input type="number" min="0" step="0.01" style="width:80px" value="${esc(ed.rate)}" oninput="${C}.rate=this.value" onchange="renderList()"> /天
         <b style="color:#92400e">${tot ? '= $' + tot + ' / 周' : ''}</b></div>
-      <div class="muted" style="margin-bottom:.35rem">勾了车补的人才有。<b>Elogistek</b> 的发票自动按工时算：（常规 + 加班工时）÷ 8 取整，最多 7 天，$15/天，不用填。其他公司：付款清单每周加在第一张发票上，每周要确认这周几天，默认是这里填的天数。</div>
+      <div class="muted" style="margin-bottom:.35rem">勾了车补的人才有。<b>Elogistek</b> 的发票自动按工时算：（常规 + 加班工时）÷ 8 四舍五入，最多 7 天，$15/天，不用填。其他公司：付款清单每周加在第一张发票上，每周要确认这周几天，默认是这里填的天数。</div>
       <div class="row" style="margin:0;justify-content:flex-end;gap:.3rem">
         <button class="btn btn-outline btn-sm" onclick="delete ${C};renderList()">取消</button>
         <button class="btn btn-blue btn-sm" onclick="carSave(${k})">保存</button></div></div>`;
@@ -1029,7 +1042,7 @@ function carBox(w, k, pdis) {
   // 还没选付款方式也能先加车补; 标了「不用处理」的不用
   if (w.pay_method === 'skip' && !w.car_allow) return '';
   if (w.car_allow) return `<div style="margin:0 0 .4rem"><div class="row" style="margin:0;gap:.3rem;align-items:center"><span class="tag" style="background:#fef3c7;color:#92400e">🚗 ${esc(carDesc(w.car_allow, w))}</span>
-    ${pdis ? '' : `<button class="btn btn-outline btn-sm" onclick="carEdit(${k})">修改</button><button class="btn btn-outline btn-sm" onclick="carOff(${k})">不要车补</button>`}</div>${carHoursHtml(w)}</div>`;
+    ${pdis ? '' : `<button class="btn btn-outline btn-sm" onclick="carEdit(${k})">修改</button><button class="btn btn-outline btn-sm" onclick="carOff(${k})">不要车补</button>`}</div>${carHoursHtml(w, k)}</div>`;
   return pdis ? '' : `<button class="btn btn-outline btn-sm" style="margin:0 0 .4rem" onclick="carEdit(${k})">＋ 车补</button>`;
 }
 function carEdit(k) { const w = D.rows[k], c = w.car_allow || {}; CAR[w.key] = { days: c.days || 5, rate: c.rate || 15 }; EXP.add(w.key); renderList(); }
