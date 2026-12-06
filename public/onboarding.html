@@ -215,6 +215,7 @@ textarea{width:100%}
       <div id="gbar"></div>
     </div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap">
+      <a class="btn btn-outline btn-sm" id="btnPay" href="/payouts" style="display:none" title="付款方式定了的人一键生成付款信息，付完上传截图确认">💵 工资付款清单</a>
       <button class="btn btn-outline btn-sm" id="btnAccess" onclick="openAccess()" style="display:none">👥 谁能看这页</button>
       <button class="btn btn-outline btn-sm" onclick="openHook()">📬 邮箱自动同步</button>
       <button class="btn btn-outline btn-sm" id="btnEmail" onclick="openEmail()">📧 粘贴 Gusto 邮件</button>
@@ -479,6 +480,7 @@ async function load() {
   document.getElementById('btnSync').style.display = j.can_sync && j.gusto.connected ? '' : 'none';
   document.getElementById('btnEmail').style.display = j.can_edit ? '' : 'none';
   document.getElementById('btnAccess').style.display = j.role === 'admin' ? '' : 'none';
+  document.getElementById('btnPay').style.display = ['admin', 'accounting', 'staff'].includes(j.role) ? '' : 'none';
   renderPChanges(); renderRegs(); renderAlerts(); renderBar(); renderWeeks(); renderInvs(); renderList(); renderUnmatched();
 }
 // 邮件同步脚本每 5 分钟报到一次; 超过 15 分钟没报到 = 脚本停了或出错了
