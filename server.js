@@ -9572,6 +9572,9 @@ function _isCnPayWork(req, p) {
   const m = p.match(/^\/api\/acct\/fee-records\/(\d+)$/);
   return !!(m && db.prepare("SELECT 1 FROM fee_records WHERE id=? AND fee_type='cnpay'").get(Number(m[1])));
 }
+// 这几种账号的改动要 director (admin 账号 + 所有修改需要审批) 审核; admin 也能审, staff 不能
+const _DIRECTOR_REVIEW_ROLES = ['cs', 'accounting'];
+const _directorReviewed = userId => { const u = db.prepare('SELECT role FROM admin_users WHERE id=?').get(userId); return !!(u && _DIRECTOR_REVIEW_ROLES.includes(u.role)); };
 async function _queueChange(req, res, session) {
   try {
     const ctype = String(req.headers['content-type'] || '');
@@ -9596,7 +9599,8 @@ async function _queueChange(req, res, session) {
       String(req.headers.referer || '').slice(0, 300), b64 ? ctype : (body ? 'application/json' : ''), body, b64, size);
     setImmediate(_notifyPendingChanges);
     // 202 + error 字段: 各页面都会把 error 弹出来, 用户能看到「已提交审批」, 页面也不会当成改好了
-    res.status(202).json({ pending: true, approval_id: r.lastInsertRowid, error: '📝 已提交审批，等 staff / admin 同意后才会生效', message: '已提交审批' });
+    const who = _DIRECTOR_REVIEW_ROLES.includes(session.role) ? 'director' : 'staff / admin';
+    res.status(202).json({ pending: true, approval_id: r.lastInsertRowid, error: `📝 已提交审批，等 ${who} 同意后才会生效`, message: '已提交审批' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 }
 // 新的审批请求: 发邮件告诉 admin 和 staff (15 分钟内最多一封, 免得一直改一直发)
@@ -9610,6 +9614,11 @@ async function _notifyPendingChanges() {
     const base = (process.env.BASE_URL || '').replace(/\/$/, '');
     for (const a of db.prepare("SELECT email FROM admin_users WHERE role IN ('admin','staff') AND COALESCE(needs_approval,0)=0 AND COALESCE(active,1)=1 AND COALESCE(email,'')!=''").all()) {
       sendEmail(a.email, `有 ${n} 个修改等你审批`, `有 ${n} 个修改等 staff / admin 同意后才会生效。\n去审批: ${base}/approvals`).catch(() => {});
+    }
+    // 客服 / 会计提交的: 告诉 director
+    const nd = db.prepare(`SELECT COUNT(*) AS n FROM pending_changes p JOIN admin_users u ON u.id=p.user_id WHERE p.status='pending' AND u.role IN (${_DIRECTOR_REVIEW_ROLES.map(() => '?').join(',')})`).get(..._DIRECTOR_REVIEW_ROLES).n;
+    if (nd) for (const a of db.prepare("SELECT email FROM admin_users WHERE role='admin' AND COALESCE(needs_approval,0)=1 AND COALESCE(active,1)=1 AND COALESCE(email,'')!=''").all()) {
+      sendEmail(a.email, `有 ${nd} 个客服 / 会计的修改等你审核`, `客服 / 会计账号的修改要 director 审核后才会生效，现在有 ${nd} 个在等。\n去审核: ${base}/approvals`).catch(() => {});
     }
   } catch (e) { console.log('[approvals] notify error:', e.message); }
 }
@@ -9675,7 +9684,8 @@ function requireAdmin(req, res, next) {
   const _u = db.prepare('SELECT assigned_partner_ids, assigned_employee_ids, assigned_job_ids, cs_lead, wob_approver, needs_approval FROM admin_users WHERE id=?').get(session.userId);
   req.csLead = !!(_u && _u.cs_lead);
   req.wobApprover = !!(_u && _u.wob_approver);
-  req.needsApproval = !!(_u && _u.needs_approval);
+  // 客服 (cs) / 会计 (accounting) 账号: 不管有没有勾「所有修改需要审批」, 所有改动都要 director 审核 (_DIRECTOR_REVIEW_ROLES)
+  req.needsApproval = !!(_u && _u.needs_approval) || _DIRECTOR_REVIEW_ROLES.includes(session.role);
   // 「所有修改需要审批」的账号: 修改请求不执行, 存起来等 staff / admin 同意 (同意后按原样重放一次)
   req.isApprovalReplay = _approvalReplayTokens.has(token);   // staff / admin 同意后按原样重放的请求
   req.replayWobApprover = _approvalReplayWob.has(token);
@@ -10114,7 +10124,8 @@ app.get('/api/admin/me', requireAdmin, (req, res) => {
     const names = pids.length ? db.prepare(`SELECT name FROM partners WHERE id IN (${pids.map(() => '?').join(',')})`).all(...pids).map(r => r.name) : [];
     perms.push(names.length ? '负责：' + names.join('、') : '还没分配仓库 / 公司');
   }
-  if (x.needs_approval) perms.push('所有修改要 staff / admin 同意后才生效');
+  if (_DIRECTOR_REVIEW_ROLES.includes(user.role)) perms.push('所有修改要 director 审核后才生效');
+  else if (x.needs_approval) perms.push('所有修改要 staff / admin 同意后才生效');
   if (x.wob_approver) perms.push('能审核新员工入职的系统匹配');
   if (user.bank_ann_reviewer) perms.push('能审核银行流水批注');
   // 「所有修改需要审批」的 admin / staff = 总监: 能看所有页面, 改动要审批
@@ -10731,22 +10742,33 @@ app.delete('/api/calendar/:id', requireAdmin, (req, res) => {
 app.get('/approvals', (req, res) => res.sendFile(path.join(__dirname, 'public', 'approvals.html')));
 // 总监 (admin + 所有修改需要审批) 的改动: staff / admin 审批 (staff 和 admin 权限基本一样, 只是按人分账号)
 const _approverOk = req => ['admin', 'staff'].includes(req.userRole) && !req.needsApproval;
+// director = admin 账号 + 所有修改需要审批: 审核客服 / 会计的修改 (所有页面) 和新员工入职页的修改
+const _isDirector = req => req.userRole === 'admin' && !!req.needsApproval;
+// 这一条谁能审: 客服 / 会计提交的 → director / admin (staff 不行); 别的 → staff / admin, director 只能审新员工入职页的
+function _canDecide(req, c) {
+  const dr = _directorReviewed(c.user_id);
+  if (_isDirector(req)) return dr || String(c.path || '').startsWith('/api/acct/onboarding');
+  if (!_approverOk(req)) return false;
+  return !(dr && req.userRole === 'staff');
+}
 app.get('/api/approvals', requireAdmin, (req, res) => {
-  if (!_approverOk(req)) return res.status(403).json({ error: '只有 staff / admin 能审批' });
+  if (!_approverOk(req) && !_isDirector(req)) return res.status(403).json({ error: '只有 director / staff / admin 能审批' });
   try {
     _wobCloseNoopChanges();
-    const rows = db.prepare(`SELECT id, user_id, username, display_name, method, path, referer, content_type, body, size, status, note,
-        decided_by, decided_at, result_status, result_body, created_at, CASE WHEN body_b64!='' THEN 1 ELSE 0 END AS has_file
-      FROM pending_changes ORDER BY CASE WHEN status='pending' THEN 0 ELSE 1 END, id DESC LIMIT 300`).all();
-    res.json({ changes: rows, pending: rows.filter(r => r.status === 'pending').length, me: req.userName });
+    const rows = db.prepare(`SELECT p.id, p.user_id, p.username, p.display_name, p.method, p.path, p.referer, p.content_type, p.body, p.size, p.status, p.note,
+        p.decided_by, p.decided_at, p.result_status, p.result_body, p.created_at, CASE WHEN p.body_b64!='' THEN 1 ELSE 0 END AS has_file, COALESCE(u.role,'') AS user_role
+      FROM pending_changes p LEFT JOIN admin_users u ON u.id=p.user_id ORDER BY CASE WHEN p.status='pending' THEN 0 ELSE 1 END, p.id DESC LIMIT 300`).all()
+      .map(r => ({ ...r, director_review: _DIRECTOR_REVIEW_ROLES.includes(r.user_role), can_decide: _canDecide(req, r) }))
+      // director 只看自己能审的 (客服 / 会计的 + 新员工入职页的)
+      .filter(r => !_isDirector(req) || r.can_decide);
+    res.json({ changes: rows, pending: rows.filter(r => r.status === 'pending').length, me: req.userName, director: _isDirector(req) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.post('/api/approvals/:id', requireAdmin, async (req, res) => {
-  if (!_approverOk(req)) {
-    // director 能审批新员工入职页 (/onboarding、/gusto-mails) 上的修改, 别的页面的还是 staff / admin
-    const pc = req.userRole === 'admin' ? db.prepare('SELECT path FROM pending_changes WHERE id=?').get(req.params.id) : null;
-    if (!pc || !String(pc.path || '').startsWith('/api/acct/onboarding')) return res.status(403).json({ error: '只有 staff / admin 能审批（director 能审批新员工入职页的修改）' });
-  }
+  // 客服 / 会计的修改: director / admin 审; 别的: staff / admin 审, director 只能审新员工入职页的
+  const pc = db.prepare('SELECT user_id, path FROM pending_changes WHERE id=?').get(req.params.id);
+  if (pc && !_canDecide(req, pc)) return res.status(403).json({ error: _directorReviewed(pc.user_id) ? '客服 / 会计的修改要 director（或 admin）审核' : '只有 staff / admin 能审批（director 能审批新员工入职页和客服 / 会计的修改）' });
+  if (!pc && !_approverOk(req) && !_isDirector(req)) return res.status(403).json({ error: '只有 director / staff / admin 能审批' });
   try {
     // 系统自动当「重复」关掉的, 觉得关错了可以恢复成等审批 (恢复的不会再被自动关)
     if (req.body && req.body.reopen) {
@@ -48296,7 +48318,7 @@ app.get('/api/acct/onboarding', requireAdmin, requireWobView, (req, res) => {
       can_approve: _wobCanApprove(req),
       can_confirm: canConfirm,
       // 「所有修改需要审批」账号提交、还没审批的入职页修改 (审批人和提交人自己看得到); 审批走 /api/approvals/:id
-      pending_changes: (_wobChangeDecider(req) || req.needsApproval) ? _wobPendingChanges().filter(c => _wobChangeDecider(req) || c.user_id === req.userId) : [],
+      pending_changes: (_wobChangeDecider(req) || req.needsApproval) ? _wobPendingChanges().filter(c => (_wobChangeDecider(req) && _canDecide(req, { user_id: c.user_id, path: '/api/acct/onboarding' })) || c.user_id === req.userId) : [],
       can_decide_changes: _wobChangeDecider(req),
       // 最近 7 天系统当「重复提交」自动关掉的入职修改 (页面上提一句, 去待审批页能看 / 恢复)
       dup_closed: _wobChangeDecider(req) ? db.prepare(`SELECT COUNT(*) AS n FROM pending_changes WHERE status='duplicate' AND path LIKE '/api/acct/onboarding%' AND decided_at >= ?`).get(new Date(Date.now() - 7 * 86400000).toISOString()).n : 0,
