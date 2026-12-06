@@ -47564,7 +47564,7 @@ function _wobInvoicePeople() {
     for (const it of (Array.isArray(items) ? items : [])) {
       const raw = String((it && it.name) || '').replace(/\s+/g, ' ').trim();
       const total = Number(it && it.total) || 0, hours = Number(it && it.hours) || 0;
-      if (!raw || (!total && !hours)) continue;
+      if (!raw || (!total && !hours && !(it && it.container))) continue;
       const display = merges[_payrollNameKey(raw)] || raw;
       const key = _payrollNameKey(display);
       if (!key) continue;
@@ -48355,9 +48355,9 @@ app.get('/api/acct/onboarding', requireAdmin, requireWobView, (req, res) => {
       for (const id of ids) if (_wobEmpVisible(req, id)) vis.add(id);
       for (const w of rows) w.employee_proposals = w.employee_proposals.filter(e => vis.has(e.id));
       for (const v of invoices) v.total = null;
-      const _noCMoney = c => c ? { no: c.no, type: c.type, n: c.n, week: c.week } : c;
+      const _noCMoney = c => c ? { no: c.no, type: c.type, n: c.n, week: c.week, missing: c.missing } : c;
       for (const w of rows) { w.invoices = w.invoices.map(l => ({ ...l, total: null, wage: null, bill_wage: null, container: _noCMoney(l.container) })); if (w.line) w.line = { ...w.line, total: null, wage: null, bill_wage: null, container: _noCMoney(w.line.container) };
-        w.pay_lines = (w.pay_lines || []).map(x => ({ ...x, formula: '', amount: null, adjusts: [], adj_total: 0, final: null, rule: '', bill_amount: null, containers: (x.containers || []).map(c => ({ no: c.no, type: c.type, n: c.n, week: c.week })) })); }
+        w.pay_lines = (w.pay_lines || []).map(x => ({ ...x, formula: '', amount: null, adjusts: [], adj_total: 0, final: null, rule: '', bill_amount: null, containers: (x.containers || []).map(c => ({ no: c.no, type: c.type, n: c.n, week: c.week, missing: c.missing })) })); }
     }
     const st = _gustoApiCfg().cfg;
     res.json({ ok: true, view, week, weeks, rows, invoices, invoice: invSel,
@@ -49377,7 +49377,7 @@ function _payInvoices(where, args) {
     const people = new Map();
     for (const it of (Array.isArray(items) ? items : [])) {
       const raw = String((it && it.name) || '').replace(/\s+/g, ' ').trim();
-      if (!raw || (!(Number(it.total) || 0) && !(Number(it.hours) || 0))) continue;
+      if (!raw || (!(Number(it.total) || 0) && !(Number(it.hours) || 0) && !it.container)) continue;
       const key = _payrollNameKey(merges[_payrollNameKey(raw)] || raw);
       if (!key) continue;
       if (!people.has(key)) people.set(key, { key, name: raw, items: [] });
@@ -49503,6 +49503,9 @@ function _payRows(invs) {
         reason = `${parts.filter(pt => REG_TYPES.includes(pt.method) && !pt.accounts.length).map(pt => (parts.length > 1 ? '①②'[pt.part - 1] + ' ' : '') + wpay.METHOD_LABEL[pt.method]).join(' / ')} ${parts.every(pt => pt.method === 'check' || !REG_TYPES.includes(pt.method) || pt.accounts.length) ? '登记的支票' : '收款账号'}还没审核通过`;
       else if (parts.some(pt => pt.method === 'gusto') && !gustoDone) reason = 'Gusto 入职还没走完';
       else if (car && !car.auto && car.days == null) reason = '车补：这周几天还没确认';
+      // 整柜计费: 柜子没填给工人的价, 算不出钱
+      if (!reason && w && p.items.some(it => it.container && it.container.missing))
+        reason = `柜子没填给工人的价：${[...new Set(p.items.filter(it => it.container && it.container.missing).map(it => it.container.no || '—'))].join('、')}（在发票里填分包价，或者扫码审核里填工人价）`;
       // Gusto 收款人: 关联的 Gusto 邮件上的名字 (最新那封); 几个人共用同一个 Gusto 邮件的, 写上和谁共用
       const gEm = w ? [...(w.emails || [])].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))) : [];
       const gusto = gEm.length ? { name: gEm[0].name || '', shared_with: [...new Set(gEm.flatMap(e => e.shared_with || []))] } : null;
@@ -50097,16 +50100,36 @@ function _payrollMerges() {
 }
 // 整柜计费的发票 (例: Nexware 每周柜子): 每个柜子付出去的钱 (sub_total, 没有就 数量 × sub_price)
 // 平分给这个柜子干活的人 (staff_list) → 每人每柜一行 { name, total: 分到的钱, container: {...} }
+// 发票上没填分包价 (给工人的价) 的: 用扫码审核里这个柜号的「给工人的价」; 名单也一样
+// 两边都没价的: 人照样列出来 (0 元, 标「柜子没填工人价」, 不能付)
 function _payContainerItems(profile) {
   const out = [];
-  for (const c of (Array.isArray(profile && profile.container_items) ? profile.container_items : [])) {
-    const staff = (Array.isArray(c && c.staff_list) ? c.staff_list : []).map(s => String(s && s.name || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
-    const sub = c.sub_total != null && String(c.sub_total).trim() !== '' ? Number(c.sub_total) || 0 : (Number(c.qty) || 0) * (Number(c.sub_price) || 0);
-    if (!staff.length || !(sub > 0)) continue;
+  const cs = Array.isArray(profile && profile.container_items) ? profile.container_items : [];
+  const subm = new Map();
+  try {
+    const nos = [...new Set(cs.map(c => String(c && c.container_no || '').trim().toUpperCase()).filter(Boolean))];
+    if (nos.length) for (const s of db.prepare(`SELECT container_no, worker_price, participants FROM container_submissions
+        WHERE UPPER(TRIM(container_no)) IN (${nos.map(() => '?').join(',')}) AND COALESCE(status,'')!='rejected' ORDER BY id`).all(...nos)) {
+      const k = String(s.container_no || '').trim().toUpperCase(), o = subm.get(k) || {};
+      if (s.worker_price != null && Number(s.worker_price) > 0) o.price = Number(s.worker_price);
+      const ps = _wobJson(s.participants, []);
+      if (Array.isArray(ps) && ps.length) o.names = ps;
+      subm.set(k, o);
+    }
+  } catch (e) {}
+  for (const c of cs) {
+    const no = String(c && c.container_no || '').trim(), sm = subm.get(no.toUpperCase()) || {};
+    let staff = (Array.isArray(c && c.staff_list) ? c.staff_list : []).map(s => String(s && s.name || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    if (!staff.length && sm.names) staff = sm.names.map(s => String(s || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    if (!staff.length) continue;
+    const qty = Number(c.qty) || 1;
+    let sub = c.sub_total != null && String(c.sub_total).trim() !== '' ? Number(c.sub_total) || 0 : qty * (Number(c.sub_price) || 0);
+    let from = 'invoice';
+    if (!(sub > 0) && sm.price) { sub = qty * sm.price; from = 'review'; }
+    const info = { no, type: c.line_type === 'load' ? '装' : '卸', sub: Math.round(Math.max(0, sub) * 100) / 100, n: staff.length, week: c.week || '', from, missing: !(sub > 0) };
     // 分不尽的几分钱给第一个人, 加起来正好等于这个柜子的钱
-    const each = Math.floor(sub / staff.length * 100) / 100, rest = Math.round((sub - each * staff.length) * 100) / 100;
-    staff.forEach((name, i) => out.push({ name, total: Math.round((each + (i ? 0 : rest)) * 100) / 100, hours: 0, rate: 0,
-      container: { no: String(c.container_no || '').trim(), type: c.line_type === 'load' ? '装' : '卸', sub: Math.round(sub * 100) / 100, n: staff.length, week: c.week || '' } }));
+    const each = sub > 0 ? Math.floor(sub / staff.length * 100) / 100 : 0, rest = sub > 0 ? Math.round((sub - each * staff.length) * 100) / 100 : 0;
+    staff.forEach((name, i) => out.push({ name, total: Math.round((each + (i ? 0 : rest)) * 100) / 100, hours: 0, rate: 0, container: info }));
   }
   return out;
 }
@@ -50124,8 +50147,10 @@ function _payRateRules() {
 function _payRuleFor(company) { const c = String(company || '').toLowerCase(); return _payRateRules().filter(x => c.includes(String(x.company).toLowerCase().trim())); }
 function _payApplyRule(company, it, rules) {
   rules = rules || _payRuleFor(company);
-  if (!it || Number(it.wage_rate) > 0 || !rules.length) return it;
+  if (!it || !rules.length) return it;
   const x = rules.find(x => Math.abs((Number(it.rate) || 0) - Number(x.bill_rate)) < 0.005);
+  // 填过实付时薪的以那个为准; 但「实付时薪」就是发票时薪 (从按月付款转进来时带的 $19) 的不算, 照样按规则
+  if (Number(it.wage_rate) > 0 && !(x && Math.abs(Number(it.wage_rate) - Number(x.bill_rate)) < 0.005)) return it;
   return x ? { ...it, wage_rate: Number(x.pay_rate), wage_rule: `${x.company} 内部规则：时薪 $${wpay.num(x.bill_rate)} → $${wpay.num(x.pay_rate)}` } : it;
 }
 app.get('/api/acct/pay-rate-rules', requireAdmin, requirePayout, (req, res) => res.json({ ok: true, rules: _payRateRules() }));

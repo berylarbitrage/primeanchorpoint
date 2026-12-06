@@ -1019,7 +1019,7 @@ function payLinesHtml(w, k) {
     return `<div class="pl">
     <div class="pl-h">📄 ${esc(x.invoice_number)} <span class="muted">${esc(md(x.period_start))}-${esc(md(x.period_end))} · ${esc(x.company)}</span></div>
     ${(x.containers || []).length ? `<div>🚢 柜子 <b>${x.containers.length}</b> 个 <span class="muted">（每柜的钱平分给干的人）</span></div>
-      <div style="font-size:.8rem;display:grid;grid-template-columns:auto auto auto;gap:0 .7rem;width:max-content">${x.containers.map(c => `<span>${esc(c.no || '—')} · ${esc(c.type)}</span><span class="muted">${c.sub != null ? `$${c.sub} ÷ ${c.n} 人` : `${c.n} 人`}</span><b>${c.share != null ? '$' + c.share : ''}</b>`).join('')}</div>`
+      <div style="font-size:.8rem;display:grid;grid-template-columns:auto auto auto;gap:0 .7rem;width:max-content">${x.containers.map(c => `<span>${esc(c.no || '—')} · ${esc(c.type)}</span><span class="muted">${c.missing ? `<span style="color:#b91c1c">没填工人价</span> · ${c.n} 人` : c.sub != null ? `$${c.sub} ÷ ${c.n} 人${c.from === 'review' ? '（扫码审核的工人价）' : ''}` : `${c.n} 人`}</span><b>${c.missing ? '' : c.share != null ? '$' + c.share : ''}</b>`).join('')}</div>`
       : `<div>工时 <b>${x.reg}h</b>${x.ot ? ` · 加班 <b>${x.ot}h</b>` : ''} · 共 ${x.hours}h</div>`}
     ${x.amount != null ? ((x.containers || []).length ? `<div>工资 = <b>$${x.amount}</b></div>` : `<div>时薪 ${esc(rateTxt(x.formula))} · 工资 <span class="muted">${esc(x.formula)}</span> = <b>$${x.amount}</b></div>`) : ''}
     ${x.rule && x.amount != null ? `<div style="color:#6d28d9;font-size:.85rem" title="内部工资规则：付款清单 → ⚙ 内部工资规则 里改">📌 ${esc(x.rule)} · 发票上 <span style="text-decoration:line-through">$${x.bill_amount}</span> → 按 <b>$${x.amount}</b> 付</div>` : ''}
