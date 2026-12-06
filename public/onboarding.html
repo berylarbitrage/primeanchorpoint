@@ -1007,7 +1007,7 @@ function carOther(w) { const cs = [...(w.invoices || []).map(l => l.company), ..
 // 只要正在看的那张发票 (按发票看时); 不是按发票看就只给最近一张
 function curInv(w, xs) { xs = xs || []; return w.line ? xs.filter(x => x.invoice_number === w.line.invoice_number) : xs.slice(0, 1); }
 // 这张发票的工时 / 加班 / 时薪 / 总工资; 工资可以加 / 减一笔钱 (必须写原因), 付款清单的金额跟着变
-const ADJ = {};   // 正在填调整的: key|invoice_id → true
+const ADJ = {};   // 正在填的: key|invoice_id → 'adj' 加 / 减 | 'rate' 改时薪 | 'car' 车补
 const canAdj = () => ['admin', 'accounting', 'staff'].includes(D.role);
 function payLinesHtml(w, k) {
   const xs = curInv(w, w.pay_lines);
@@ -1020,14 +1020,89 @@ function payLinesHtml(w, k) {
     <div class="pl-h">📄 ${esc(x.invoice_number)} <span class="muted">${esc(md(x.period_start))}-${esc(md(x.period_end))} · ${esc(x.company)}</span></div>
     <div>工时 <b>${x.reg}h</b>${x.ot ? ` · 加班 <b>${x.ot}h</b>` : ''} · 共 ${x.hours}h</div>
     ${x.amount != null ? `<div>时薪 ${esc(rateTxt(x.formula))} · 工资 <span class="muted">${esc(x.formula)}</span> = <b>$${x.amount}</b></div>` : ''}
-    ${adj.map(a => `<div style="color:${a.amount < 0 ? '#b91c1c' : '#15803d'}">${a.amount < 0 ? '➖ 减' : '➕ 加'} <b>$${Math.abs(a.amount)}</b> · ${esc(a.note)} <span class="muted">${esc(a.by)} ${esc(fmtTime(a.at))}</span>${canAdj() && k != null ? ` <a href="#" style="color:#94a3b8" title="删掉这笔调整" onclick="adjDel(${k},${a.id});return false">✕</a>` : ''}</div>`).join('')}
-    ${adj.length && x.final != null ? `<div>调整后工资 <span class="muted">$${x.amount} ${adj.map(a => sgn(a.amount)).join(' ')}</span> = <b>$${x.final}</b></div>` : ''}
-    ${!canAdj() || k == null ? '' : ADJ[id] ? `<div class="row" style="margin:.25rem 0 0;gap:.3rem;flex-wrap:wrap">
+    ${adj.map(a => `<div style="color:${a.amount < 0 ? '#b91c1c' : '#15803d'}">${a.kind === 'rate' ? `🔁 ${esc(a.note)} · <b>${sgn(a.amount)}</b>` : a.kind === 'car' ? `🚗 ${esc(a.note)} · <b>${sgn(a.amount)}</b>` : `${a.amount < 0 ? '➖ 减' : '➕ 加'} <b>$${Math.abs(a.amount)}</b> · ${esc(a.note)}`} <span class="muted">${esc(a.by)} ${esc(fmtTime(a.at))}</span>${canAdj() && k != null ? ` <a href="#" style="color:#94a3b8" title="删掉这笔调整" onclick="adjDel(${k},${a.id});return false">✕</a>` : ''}</div>`).join('')}
+    ${adj.length && x.final != null ? `<div style="font-size:.95rem">实付工资 <span class="muted">发票 $${x.amount} ${adj.map(a => sgn(a.amount)).join(' ')}</span> = <b style="color:#c2410c">$${x.final}</b></div>` : ''}
+    ${!canAdj() || k == null ? '' : ADJ[id] === 'rate' ? rateFormHtml(w, k, x) : ADJ[id] === 'car' ? carFormHtml(w, k, x) : ADJ[id] ? `<div class="row" style="margin:.25rem 0 0;gap:.3rem;flex-wrap:wrap">
         <input id="adjA_${esc(x.invoice_id)}_${k}" type="number" step="0.01" placeholder="金额，减钱写负数 -20" style="width:150px;font-size:.8rem;padding:.1rem .3rem">
         <input id="adjN_${esc(x.invoice_id)}_${k}" placeholder="原因（必填）" style="flex:1;min-width:140px;font-size:.8rem;padding:.1rem .3rem">
         <button class="btn btn-blue btn-sm" onclick="adjSave(${k},${x.invoice_id})">保存</button><button class="btn btn-outline btn-sm" onclick="delete ADJ['${esc(id)}'];renderList()">取消</button></div>`
-      : `<div style="margin-top:.2rem"><button class="btn btn-outline btn-sm" style="padding:0 .45rem" onclick="ADJ['${esc(id)}']=1;renderList()">± 调整工资</button></div>`}
+      : `<div style="margin-top:.2rem;display:flex;gap:.3rem;flex-wrap:wrap">
+          <button class="btn btn-outline btn-sm" style="padding:0 .45rem" onclick="ADJ['${esc(id)}']='adj';renderList()">± 调整工资</button>
+          ${x.amount != null && x.hours ? `<button class="btn btn-outline btn-sm" style="padding:0 .45rem" title="按新时薪重算这张发票的工资，差额记成调整（发票不变）" onclick="ADJ['${esc(id)}']='rate';renderList()">🔁 改时薪</button>` : ''}
+          ${w.car_allow ? `<span class="muted" style="font-size:.75rem;align-self:center" title="这个人在右边设置了每周车补：付款清单里每周确认">🚗 车补按每周设置算</span>` : `<button class="btn btn-outline btn-sm" style="padding:0 .45rem" onclick="ADJ['${esc(id)}']='car';renderList()">🚗 车补</button>`}
+        </div>`}
   </div>`; }).join('')}</div>`;
+}
+// 改时薪: 按这张发票的工时重算 (正常 × 新时薪 + 加班 × 新加班时薪), 跟发票上的工资的差额记成一笔调整
+function payRates(x) { const rs = [...new Set((String(x.formula || '').match(/\$([\d.]+)(?=\*)/g) || []).map(v => Number(v.slice(1))))]; return { reg: rs[0] || 0, ot: rs[1] || rs[0] || 0 }; }
+function rateCalc(x, nr, no) { const amt = Math.round((x.reg * nr + x.ot * no) * 100) / 100; return { amt, diff: Math.round((amt - x.amount) * 100) / 100 }; }
+function closeAdj(w, invId) { delete ADJ[w.key + '|' + invId]; renderList(); }
+function rateFormHtml(w, k, x) {
+  const o = payRates(x), cur = (x.adjusts || []).find(a => a.kind === 'rate'), f = `${x.invoice_id}_${k}`;
+  return `<div style="margin:.3rem 0 0;padding:.4rem .5rem;border:1px dashed #93c5fd;border-radius:6px;background:#eff6ff">
+    <div class="row" style="gap:.35rem;flex-wrap:wrap;align-items:center;margin:0">
+      <span>新时薪 $<input id="rtR_${f}" type="number" step="0.01" min="0" placeholder="${o.reg}" style="width:70px;font-size:.8rem;padding:.1rem .3rem" oninput="ratePrev(${k},${x.invoice_id})"></span>
+      ${x.ot ? `<span>加班时薪 $<input id="rtO_${f}" type="number" step="0.01" min="0" placeholder="自动" style="width:70px;font-size:.8rem;padding:.1rem .3rem" oninput="this.dataset.manual=this.value?1:'';ratePrev(${k},${x.invoice_id})"></span>` : ''}
+      <input id="rtN_${f}" placeholder="原因（可不填）" style="flex:1;min-width:120px;font-size:.8rem;padding:.1rem .3rem">
+    </div>
+    <div id="rtP_${f}" style="margin-top:.25rem;font-size:.82rem" class="muted">发票上：时薪 $${o.reg}${x.ot ? ` / 加班 $${o.ot}` : ''} = $${x.amount}${cur ? ` · 现在：${esc(cur.note)}` : ''}</div>
+    <div style="margin-top:.25rem;display:flex;gap:.3rem">
+      <button class="btn btn-blue btn-sm" onclick="rateSave(${k},${x.invoice_id})">保存</button>
+      ${cur ? `<button class="btn btn-outline btn-sm" onclick="rateSave(${k},${x.invoice_id},true)">改回发票时薪</button>` : ''}
+      <button class="btn btn-outline btn-sm" onclick="closeAdj(D.rows[${k}],${x.invoice_id})">取消</button>
+    </div></div>`;
+}
+function rateInputs(k, invId) {
+  const w = D.rows[k], x = (w.pay_lines || []).find(l => l.invoice_id === invId), o = payRates(x), f = `${invId}_${k}`;
+  const ri = document.getElementById('rtR_' + f), oi = document.getElementById('rtO_' + f);
+  const nr = Number(ri.value);
+  // 加班时薪没手动填: 按发票上的加班倍数跟着变
+  if (oi && !oi.dataset.manual) oi.value = nr > 0 ? Math.round(nr * (o.reg ? o.ot / o.reg : 1) * 100) / 100 : '';
+  return { w, x, o, nr, no: oi ? Number(oi.value) : 0, f };
+}
+function ratePrev(k, invId) {
+  const { x, nr, no, f } = rateInputs(k, invId), el = document.getElementById('rtP_' + f);
+  if (!(nr > 0)) return;
+  const c = rateCalc(x, nr, no);
+  el.className = ''; el.innerHTML = `$${nr}*${x.reg}${x.ot ? `+$${no}*${x.ot}` : ''} = <b>$${c.amt}</b> <span class="muted">（发票 $${x.amount}）</span> → <b style="color:${c.diff < 0 ? '#b91c1c' : '#15803d'}">${c.diff < 0 ? '少' : '多'} $${Math.abs(c.diff)}</b>，实付按 <b>$${c.amt}</b>`;
+}
+async function rateSave(k, invId, reset) {
+  const { w, x, o, nr, no, f } = rateInputs(k, invId);
+  let body;
+  if (reset) body = { key: w.key, invoice_id: invId, kind: 'rate', amount: 0 };
+  else {
+    if (!(nr > 0)) return toast('填新时薪', true);
+    if (x.ot && !(no > 0)) return toast('填加班时薪', true);
+    const c = rateCalc(x, nr, no), why = document.getElementById('rtN_' + f).value.trim();
+    const note = `时薪 $${o.reg} → $${nr}${x.ot && no !== nr ? `，加班 $${o.ot} → $${no}` : ''}${why ? '：' + why : ''}`;
+    body = { key: w.key, invoice_id: invId, kind: 'rate', amount: c.diff, note };
+  }
+  const j = await api('/api/acct/onboarding-adjust', { method: 'POST', body }).catch(e => ({ error: e.message }));
+  if (j.error) return toast(j.error, !j.pending);
+  closeAdj(w, invId);
+  toast(reset || !body.amount ? '已改回发票上的时薪' : `时薪改好了，实付${body.amount < 0 ? '少' : '多'} $${Math.abs(body.amount)}`); load();
+}
+// 车补: 这张发票加 天数 × 每天多少 (再填一次就替换)
+function carFormHtml(w, k, x) {
+  const cur = (x.adjusts || []).find(a => a.kind === 'car'), f = `${x.invoice_id}_${k}`;
+  const m = cur && /\$([\d.]+) × ([\d.]+) 天/.exec(cur.note || '');
+  return `<div class="row" style="margin:.3rem 0 0;gap:.35rem;flex-wrap:wrap;align-items:center;padding:.4rem .5rem;border:1px dashed #86efac;border-radius:6px;background:#f0fdf4">
+    🚗 <input id="cdD_${f}" type="number" step="1" min="0" max="7" value="${m ? m[2] : ''}" placeholder="天数" style="width:60px;font-size:.8rem;padding:.1rem .3rem"> 天 ×
+    $<input id="cdR_${f}" type="number" step="0.01" min="0" value="${m ? m[1] : 15}" style="width:60px;font-size:.8rem;padding:.1rem .3rem"> / 天
+    <button class="btn btn-blue btn-sm" onclick="carAdjSave(${k},${x.invoice_id})">保存</button>
+    ${cur ? `<button class="btn btn-outline btn-sm" onclick="carAdjSave(${k},${x.invoice_id},true)">去掉车补</button>` : ''}
+    <button class="btn btn-outline btn-sm" onclick="closeAdj(D.rows[${k}],${x.invoice_id})">取消</button></div>`;
+}
+async function carAdjSave(k, invId, reset) {
+  const w = D.rows[k], f = `${invId}_${k}`;
+  const d = Number(document.getElementById('cdD_' + f).value), r = Number(document.getElementById('cdR_' + f).value);
+  if (!reset && !(d > 0 && d <= 7)) return toast('车补天数填 1–7（不要车补点「去掉车补」）', true);
+  if (!reset && !(r > 0 && r <= 500)) return toast('每天多少钱要填对', true);
+  const amount = reset ? 0 : Math.round(d * r * 100) / 100;
+  const j = await api('/api/acct/onboarding-adjust', { method: 'POST', body: { key: w.key, invoice_id: invId, kind: 'car', amount, note: `车补 $${r} × ${d} 天` } }).catch(e => ({ error: e.message }));
+  if (j.error) return toast(j.error, !j.pending);
+  closeAdj(w, invId);
+  toast(reset ? '已去掉车补' : `车补 +$${amount}`); load();
 }
 async function adjSave(k, invId) {
   const w = D.rows[k];
