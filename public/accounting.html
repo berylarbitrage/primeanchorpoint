@@ -2780,7 +2780,8 @@ const _refWhName = x => x.warehouse_name || String(x.job_title || '').split(' �
 const _refPrevTxt = x => `${x.worker_name || '—'} · ${_refWhName(x) || '?'}${x.work_start_date ? ` · ${x.work_start_date} 上班` : x.interview_at ? ` · ${String(x.interview_at).slice(0, 10)} 面试` : ''}`;
 // 卡片里: 手机号跟之前的介绍一样、还没审核 → 提醒审核是不是换仓库; 已标换仓库 → 显示
 // 手机号跟之前的介绍一样、还没审核 (admin / director 写备注审核过 = transfer_by 有值)
-const _refTransferPending = r => !r.transfer_by && _refSamePhone(r).length > 0;
+// 没去 / 没通过 (还没上班、面试标了没去 / 没过) 的不用审核, 不提醒
+const _refTransferPending = r => !r.transfer_by && _refStage(r) !== 'noshow' && _refSamePhone(r).length > 0;
 // 卡片里: 换仓库 / 手机号重复待审核 / 审核过的备注
 function _refTransferChip(r) {
   const prev = _refSamePhone(r), isAdmin = USER.role === 'admin';
@@ -2789,6 +2790,7 @@ function _refTransferChip(r) {
   const chg = isAdmin && (prev.length || r.transfer) ? ` <a style="cursor:pointer;color:var(--g400);text-decoration:underline;font-size:.68rem" onclick="refTransferReview(${r.id})">${r.transfer_by ? '改' : '审核'}</a>` : '';
   if (r.transfer) return `<div style="margin-top:3px"><span style="display:inline-block;font-size:.72rem;font-weight:700;color:#c2410c;background:#fff7ed;border:1px solid #fed7aa;border-radius:999px;padding:1px 8px">🔁 换仓库${prev.length ? ` · 之前：${esc(_refPrevTxt(prev[prev.length - 1]))}` : ''}</span>${note}${at}${chg}</div>`;
   if (!prev.length) return '';
+  if (!r.transfer_by && _refStage(r) === 'noshow') return '';   // 没去 / 没通过的不提醒
   if (r.transfer_by) return `<div style="margin-top:3px;font-size:.7rem;color:var(--g500)">✔ 手机号跟之前的介绍一样 · 审核过：不是换仓库${note}${at}${chg}</div>`;
   return `<div style="margin-top:4px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:4px 8px;font-size:.74rem;line-height:1.6">
     <b style="color:#c2410c">⚠ 手机号跟之前的介绍一样，要审核是不是换仓库</b>

@@ -46228,15 +46228,17 @@ app.post('/api/acct/referrals/:id/transfer', requireAdmin, requireRole('admin'),
 // 还没审核的手机号重复的介绍 (比之前某条晚录、手机号后 10 位一样), admin / director 右下角弹窗一条一条审
 app.get('/api/acct/referral-transfer-pending', requireAdmin, requireRole('admin'), (req, res) => {
   const rows = db.prepare(`SELECT id, worker_name, worker_phone, warehouse_name, job_title, work_start_date, interview_at,
-      COALESCE(transfer,0) AS transfer, COALESCE(transfer_by,'') AS transfer_by, hr_self, hr_name, foreman_name, created_by
+      COALESCE(transfer,0) AS transfer, COALESCE(transfer_by,'') AS transfer_by, hr_self, hr_name, foreman_name, created_by, interview_status
     FROM referrals ORDER BY id`).all();
   const p10 = s => String(s || '').replace(/\D/g, '').slice(-10);
+  // 没去 / 没通过 (还没上班、面试标了没去 / 没过) 的不用审核, 不弹窗 (跟前端「没去 / 没通过」页签一样)
+  const noShow = r => !/^\d{4}-\d{2}-\d{2}$/.test(r.work_start_date || '') && ['no_show', 'failed'].includes(r.interview_status);
   const seen = {}, out = [];
   rows.forEach(r => {
     const k = p10(r.worker_phone);
     if (k.length < 10) return;
     const prev = seen[k] || [];
-    if (prev.length && !r.transfer_by) out.push({ ...r, prev: prev.slice() });
+    if (prev.length && !r.transfer_by && !noShow(r)) out.push({ ...r, prev: prev.slice() });
     (seen[k] = prev).push(r);
   });
   res.json({ items: out });
