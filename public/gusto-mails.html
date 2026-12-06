@@ -141,7 +141,7 @@ function pass(r, skip) {
   if (skip !== 'link' && LINK !== 'all' && r.status !== LINK) return false;
   if (skip !== 'sent' && SENT !== 'all' && (SENT === 'yes') !== isSent(r)) return false;
   const q = document.getElementById('q').value.trim().toLowerCase();
-  if (q && !`${r.name} ${r.subject} ${r.worker} ${(r.candidates || []).join(' ')}`.toLowerCase().includes(q)) return false;
+  if (q && !`${r.name} ${r.subject} ${r.worker} ${(r.shared || []).join(' ')} ${(r.candidates || []).join(' ')}`.toLowerCase().includes(q)) return false;
   const d1 = document.getElementById('d1').value, d2 = document.getElementById('d2').value;
   if (d1 && r.date < d1) return false;
   if (d2 && r.date > d2) return false;
@@ -172,7 +172,7 @@ function render() {
   document.getElementById('list').innerHTML = `<table><thead><tr><th>日期</th><th>类型</th><th>邮件里的名字 / 标题</th><th>关联到</th><th>转发</th></tr></thead><tbody>${rows.slice(0, 1500).map(r => {
     const st = STATUS[r.status];
     const link = r.kind === 'other' ? '<span class="muted">不是入职邮件</span>'
-      : `${st ? `<span class="tag ${st[1]}">${st[0]}</span>` : ''}${r.worker ? `<div style="margin-top:.2rem"><b>${esc(r.worker)}</b>${r.status === 'linked' && r.admin_ok ? `<span class="muted"> · ${esc(r.admin_ok)} 审核${r.admin_ok_at ? ' ' + esc(fmtTime(r.admin_ok_at)) : ''}</span>` : r.by ? `<span class="muted"> · ${esc(r.by)} 关联的</span>` : ''}</div>` : ''}`
+      : `${st ? `<span class="tag ${st[1]}">${st[0]}</span>` : ''}${r.worker ? `<div style="margin-top:.2rem"><b>${esc(r.worker)}</b>${r.status === 'linked' && r.admin_ok ? `<span class="muted"> · ${esc(r.admin_ok)} 审核${r.admin_ok_at ? ' ' + esc(fmtTime(r.admin_ok_at)) : ''}</span>` : r.by ? `<span class="muted"> · ${esc(r.by)} 关联的</span>` : ''}${(r.shared || []).length ? `<div class="muted">👥 也关联给 ${esc(r.shared.join('、'))}（共用）</div>` : ''}</div>` : ''}`
         + (r.status === 'confirm' && CAN_CONFIRM ? `<div class="cf-btns"><button style="background:#16a34a;color:#fff;border:0" onclick="confirmLink(${r.id},true)">✓ 对，确认</button><button style="background:#fff;color:#dc2626;border:1px solid #fca5a5" onclick="confirmLink(${r.id},false)">✗ 不是这个人</button></div>` : '')
         + (r.status === 'unmatched' && r.candidates.length ? `<div class="muted">可能是：${r.candidates.map(esc).join('、')}</div>` : '')
         + (r.status === 'ignored' && r.ignored_by ? `<div class="muted">${esc(r.ignored_by)} 忽略的</div>` : '')
