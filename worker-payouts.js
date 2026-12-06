@@ -494,11 +494,20 @@ function drawInvoiceAnnotated(doc, F, inv, rows, fmtDT) {
     if (!['paid', 'unpaid'].includes(kind(r)) || Math.abs(paidAmt(r) - b) < 0.015) continue;
     const lines = [];
     let rest = paidAmt(r) - b;
-    if (r.rule && Math.abs(r.rule.amount) >= 0.005) { lines.push([r.rule.note, r.rule.amount]); rest -= r.rule.amount; }
+    // 内部工资规则 / 改了时薪: 直接写按新时薪怎么算的 (「$17×40 + $17×90.85」), 不写减了多少
+    const rateA = (r.adjusts || []).find(a => a.in_formula);
+    // (会计页某一行单独填了「实付时薪」的也一样)
+    const newRate = (r.rule && Math.abs(r.rule.amount) >= 0.005) || rateA || (r.wage_amount != null && Math.abs(Number(r.wage_amount) - b) >= 0.015);
+    let wage = null;
+    if (newRate && r.wage_formula && r.wage_amount != null) {
+      wage = { note: rateA ? rateA.note : r.rule && Math.abs(r.rule.amount) >= 0.005 ? r.rule.note : '会计页填了实付时薪', formula: String(r.wage_formula).replace(/\*/g, '×').replace(/\+/g, ' + '), amount: Number(r.wage_amount) || 0 };
+      rest -= wage.amount - b;
+    } else if (r.rule && Math.abs(r.rule.amount) >= 0.005) { lines.push([r.rule.note, r.rule.amount]); rest -= r.rule.amount; }
     if (r.car && r.car.days > 0) { const v = r.car.days * r.car.rate; lines.push([`车补 $${num(r.car.rate)} × ${num(r.car.days)} 天`, v]); rest -= v; }
-    for (const a of r.adjusts || []) { lines.push([a.kind ? a.note : `调整：${a.note || '没写原因'}`, Number(a.amount) || 0]); rest -= Number(a.amount) || 0; }
-    if (Math.abs(rest) >= 0.015) lines.push([r.actual_set ? `实际${rest > 0 ? '多' : '少'}发${r.note ? '：' + r.note : '（没写原因）'}` : r.paid_amount != null ? '付款时的金额（付款后发票有改动）' : '其他', rest]);
-    diffs.push({ r, base: b, lines, mark: MARK[diffs.length] || `(${diffs.length + 1})` });
+    for (const a of r.adjusts || []) { if (a.in_formula && wage) continue; lines.push([a.kind ? a.note : `调整：${a.note || '没写原因'}`, Number(a.amount) || 0]); rest -= Number(a.amount) || 0; }
+    const ok = Math.abs(rest) < 0.015;   // 差额都能用规则 / 改时薪 / 车补 / 调整解释 = 按新规则算是对的
+    if (!ok) lines.push([r.actual_set ? `实际${rest > 0 ? '多' : '少'}发${r.note ? '：' + r.note : '（没写原因）'}` : r.paid_amount != null ? '付款时的金额（付款后发票有改动）' : '其他', rest]);
+    diffs.push({ r, base: b, wage, lines, ok, mark: MARK[diffs.length] || `(${diffs.length + 1})` });
   }
   const diffOf = new Map(diffs.map(d => [d.r, d]));
 
@@ -573,13 +582,29 @@ function drawInvoiceAnnotated(doc, F, inv, rows, fmtDT) {
   const cols = hasOt
     ? [['N.', 26, 'left'], ['WORKER', 0, 'left'], ['REG HOURS', 62, 'right'], ['OT HOURS', 62, 'right'], ['REG RATE', 62, 'right'], ['OT RATE', 58, 'right'], ['TOTAL', 66, 'right']]
     : [['N.', 26, 'left'], ['WORKER', 0, 'left'], ['HOURS', 70, 'right'], ['RATE', 70, 'right'], ['TOTAL', 76, 'right']];
+  const payRateOf = r => r && r.pay_rates && ['paid', 'unpaid'].includes(kind(r)) ? r.pay_rates : null;
+  // 车补: 员工档案里的车补 (天数 × 每天) + 入职页加的车补
+  const carOf = r => { if (!r || !['paid', 'unpaid'].includes(kind(r))) return null;
+    const v = (r.car && r.car.days > 0 ? r.car.days * r.car.rate : 0) + (r.adjusts || []).filter(a => a.kind === 'car').reduce((t, a) => t + (Number(a.amount) || 0), 0);
+    return Math.abs(v) >= 0.005 ? v : null; };
+  const exRate = items.some(it => payRateOf(it.pay)), exCar = items.some(it => carOf(it.pay));
+  const extra = [...(exRate ? [['实付时薪', 58, 'right', 'rate']] : []), ...(exCar ? [['车补', 54, 'right', 'car']] : [])];
+  if (extra.length) {
+    // 让出地方: 工时 / 时薪列窄一点, 新列放在 TOTAL 前面
+    for (const c of cols) if (/RATE/.test(c[0])) c[1] -= hasOt ? 8 : 12;
+    cols.splice(cols.length - 1, 0, ...extra);
+  }
   const fixed = cols.reduce((t, c) => t + c[1], 0);
   cols.forEach(c => { if (!c[1]) c[1] = IW - fixed; });
   const RH = 26;
   const tableHead = () => {
     let x = IL;
     doc.font(HB).fontSize(7.5).fillColor('#0E7BB8');
-    for (const [t, w, a] of cols) { doc.text(t, x + 6, y + 6, { width: w - 12, align: a, lineBreak: false }); x += w; }
+    for (const [t, w, a, ex] of cols) {
+      if (ex) doc.font(F).fontSize(7.5).text(t, x + 2, y + 5, { width: w - 8, align: a, lineBreak: false, ...bt(ex === 'rate' ? RED : '#0E7BB8', 0.3) });
+      else doc.font(HB).fontSize(7.5).fillColor('#0E7BB8').text(t, x + 6, y + 6, { width: w - 12, align: a, lineBreak: false });
+      x += w;
+    }
     doc.moveTo(IL, y + 20).lineTo(IR, y + 20).lineWidth(1.6).stroke('#0E7BB8');
     // 右边备注栏的表头
     doc.font(F).fontSize(8.5).text('付款情况', SL, y + 5, { lineBreak: false, ...bt('#0E7BB8', 0.3) });
@@ -625,10 +650,17 @@ function drawInvoiceAnnotated(doc, F, inv, rows, fmtDT) {
     const vals = hasOt
       ? [String(i + 1), it.name || '', reg.toFixed(2), ot > 0 ? ot.toFixed(2) : '—', money(it.rate), money(it.otRate), money(total)]
       : [String(i + 1), it.name || '', (reg + ot).toFixed(2), money(it.rate), money(total)];
+    // 新加的列: 实付时薪 (加班不一样写 $17/$25.5) / 车补 (只写在这个人的第一行)
+    const first1 = !it.pay || first.get(it.pay) === i;
+    const pr = first1 ? payRateOf(it.pay) : null, cr = first1 ? carOf(it.pay) : null;
+    const exVals = extra.map(([, , , ex]) => ex === 'rate' ? (pr ? (ot > 0 && Math.abs(pr.ot - pr.reg) > 0.004 ? `${money(pr.reg)}/${money(pr.ot)}` : money(pr.reg)) : '')
+      : (cr != null ? `${cr < 0 ? '-' : '+'}${money(Math.abs(cr))}` : ''));
+    vals.splice(vals.length - 1, 0, ...exVals);
     let x = IL;
     vals.forEach((v, j) => {
-      const [, w, a] = cols[j];
-      doc.font(j === vals.length - 1 ? HB : fnt(v)).fontSize(9).fillColor(j === 0 ? GRAY : INK)
+      const [, w, a, ex] = cols[j];
+      if (ex) { if (v) doc.font(HB).fontSize(9).fillColor(ex === 'rate' ? RED : GREEN).text(v, x + 2, y + 9, { width: w - 8, align: a, lineBreak: false, ellipsis: true }); }
+      else doc.font(j === vals.length - 1 ? HB : fnt(v)).fontSize(9).fillColor(j === 0 ? GRAY : INK)
         .text(v, x + 6, y + 9, { width: w - 12, align: a, lineBreak: false, ellipsis: true });
       x += w;
     });
@@ -647,8 +679,9 @@ function drawInvoiceAnnotated(doc, F, inv, rows, fmtDT) {
     doc.font(HB).fontSize(9.5);
     const aw = amt ? doc.widthOfString(amt) : 0, mw = d ? 11 : 0, nw = SW - pw - 8 - (amt ? aw + mw + 8 : 0);
     if (amt) {
-      doc.fillColor(d ? ORANGE : k === 'unpaid' ? SS : INK).text(amt, SL, y + (note2 ? 6.5 : 9), { width: SW, align: 'right', lineBreak: false });
-      if (d) doc.font(F).fontSize(8.5).text(d.mark, SR - aw - mw, y + (note2 ? 5 : 7.5), { lineBreak: false, ...bt(ORANGE, 0.3) });
+      const dc = d ? (d.ok ? GREEN : ORANGE) : null;
+      doc.fillColor(dc || (k === 'unpaid' ? SS : INK)).text(amt, SL, y + (note2 ? 6.5 : 9), { width: SW, align: 'right', lineBreak: false });
+      if (d) doc.font(F).fontSize(8.5).text(d.mark, SR - aw - mw, y + (note2 ? 5 : 7.5), { lineBreak: false, ...bt(dc, 0.3) });
       if (d) doc.font(F).fontSize(7).fillColor(SS).text(`发票 ${moneyC(d.base)}`, SL, y + 16.5, { width: SW, align: 'right', lineBreak: false });
     }
     doc.font(F).fontSize(8.5).text(note, SL + pw + 7, y + (note2 ? 3.5 : 7.5), { width: nw, lineBreak: false, ellipsis: true, ...bt(k === 'unpaid' && isFirst ? RED : INK, 0.25) });
@@ -670,6 +703,7 @@ function drawInvoiceAnnotated(doc, F, inv, rows, fmtDT) {
   {
     // TOTAL 后面是工时合计 (跟发出去的发票一样)
     let x = IL; const show = hasOt ? ['', '', '', 'TOTAL', `${totReg.toFixed(2)}h`, `${totOt.toFixed(2)}h`, money(base)] : ['', '', 'TOTAL', `${(totReg + totOt).toFixed(2)}h`, money(base)];
+    show.splice(show.length - 1, 0, ...extra.map(() => ''));
     show.forEach((v, j) => { const [, w, a] = cols[j]; if (v) doc.font(HB).fontSize(9).fillColor(INK).text(v, x + 6, y + 8, { width: w - 12, align: 'right', lineBreak: false }); x += w; });
   }
   // 右边合计 (跟 TOTAL 那一行对齐)
@@ -677,24 +711,29 @@ function drawInvoiceAnnotated(doc, F, inv, rows, fmtDT) {
   doc.moveTo(SL, y).lineTo(SR, y).lineWidth(1.6).stroke(BLUE);
   doc.font(F).fontSize(9).text('实发合计', SL + 6, y + 6.5, { lineBreak: false, ...bt(INK, 0.3) });
   if (diffs.length) doc.fontSize(7.8).fillColor(SS).text(`发票上是 ${moneyC(wage)}`, SL + 50, y + 7.5, { lineBreak: false });
-  doc.font(HB).fontSize(10).fillColor(diffs.length ? ORANGE : INK).text(moneyC(P.amt + U.amt), SL, y + 8, { width: SW - 6, align: 'right', lineBreak: false });
+  const allOk = diffs.every(d => d.ok);
+  doc.font(HB).fontSize(10).fillColor(!diffs.length ? INK : allOk ? GREEN : ORANGE).text(moneyC(P.amt + U.amt), SL, y + 8, { width: SW - 6, align: 'right', lineBreak: false });
   // 实发和发票不一样的, 一个个写清楚
   let dy2 = y + 38;
   if (diffs.length) {
-    doc.font(F).fontSize(10).text('实发和发票不一样', SL, dy2, { lineBreak: false, ...bt(ORANGE, 0.4) });
+    doc.font(F).fontSize(10).text(allOk ? '实发和发票不一样（都按新规则算，对的）' : '实发和发票不一样', SL, dy2, { lineBreak: false, ...bt(allOk ? GREEN : ORANGE, 0.4) });
     dy2 += 17;
     for (const d of diffs) {
       if (dy2 > PH - 110) { doc.font(F).fontSize(7.5).fillColor(SS).text(`还有 ${diffs.length - diffs.indexOf(d)} 个人没写下（地方不够）`, SL, dy2); dy2 += 12; break; }
       doc.roundedRect(SL, dy2, SW, 0.1, 0).fill(LINE);
       dy2 += 5;
-      doc.font(F).fontSize(9).text(d.mark, SL, dy2, { lineBreak: false, ...bt(ORANGE, 0.3) });
+      doc.font(F).fontSize(9).text(d.mark, SL, dy2, { lineBreak: false, ...bt(d.ok ? GREEN : ORANGE, 0.3) });
       doc.text(d.r.name || '', SL + 13, dy2, { width: SW - 13, lineBreak: false, ellipsis: true, ...bt(INK, 0.3) });
       dy2 += 15;
       const row = (k, v, c, b) => { doc.font(F).fontSize(8.3).fillColor(c || SS).text(k, SL + 13, dy2, { width: SW - 85, lineBreak: false, ellipsis: true });
         doc.font(b ? HB : HR).fontSize(8.5).fillColor(c || INK).text(v, SL, dy2 + 0.5, { width: SW, align: 'right', lineBreak: false }); dy2 += 13.5; };
       row('发票上的工资', moneyC(d.base));
+      if (d.wage) {   // 按新时薪: 先写规则 / 改时薪, 再写新算式 = 工资
+        row(d.wage.note, '', RED);
+        row(d.wage.formula, moneyC(d.wage.amount), INK, true);
+      }
       for (const [k, v] of d.lines) row(k, `${v < 0 ? '-' : '+'}${moneyC(Math.abs(v))}`, v < 0 ? RED : GREEN);
-      row(kind(d.r) === 'paid' ? '实发' : '要发', moneyC(paidAmt(d.r)), ORANGE, true);
+      row(kind(d.r) === 'paid' ? (d.ok ? '实发（按新规则算，对的）' : '实发') : (d.ok ? '要发（按新规则算）' : '要发'), moneyC(paidAmt(d.r)), d.ok ? GREEN : ORANGE, true);
       dy2 += 5;
     }
   } else if (P.n + U.n) {
