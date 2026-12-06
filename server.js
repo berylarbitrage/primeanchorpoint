@@ -47556,8 +47556,9 @@ function _wobInvoicePeople() {
   for (const r of rows) {
     let items = [], profile = {};
     try { profile = JSON.parse(r.profile_json || '{}') || {}; } catch (e) {}
-    if (profile.invoice_mode === 'container') continue;   // 整柜分包计费没有按人工资行
-    try { items = JSON.parse(r.items_json || '[]'); } catch (e) {}
+    // 整柜计费的: 每柜的钱平分给干的人
+    if (profile.invoice_mode === 'container') items = _payContainerItems(profile);
+    else try { items = JSON.parse(r.items_json || '[]'); } catch (e) {}
     const end = String(r.period_end || r.invoice_date || '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) continue;
     for (const it of (Array.isArray(items) ? items : [])) {
@@ -47575,6 +47576,7 @@ function _wobInvoicePeople() {
       p.lines.push({ invoice_id: r.id, invoice_number: r.invoice_number || '', company: r.company_name || '', state: _wobInvState(r),
         period_start: String(r.period_start || '').slice(0, 10), period_end: end, hours: Math.round(hours * 100) / 100, total: Math.round(total * 100) / 100,
         reg_hours: Number(it && it.regHours) || 0, ot_hours: Number(it && it.otHours) || 0,
+        container: it && it.container || null,   // 整柜计费: 哪个柜、几个人分
         // 工资 (付给工人的): 时薪 × 工时 + 加班时薪 × 加班工时 (同付款清单); 内部工资规则 (Looife $19 → $17) 也算上
         ...(it2 => ({ wage: require('./worker-payouts').itemsAmount([it2]), wage_rule: it2.wage_rule || '',
           bill_wage: it2.wage_rule ? require('./worker-payouts').itemsAmount([it]).amount : null }))(_payApplyRule(r.company_name, it)) });
@@ -47667,6 +47669,7 @@ function _wobPayLines(lines, key) {
     const x = by.get(l.invoice_id) || { invoice_id: l.invoice_id, invoice_number: l.invoice_number, company: l.company, period_start: l.period_start, period_end: l.period_end, reg: 0, ot: 0, hours: 0, formula: [], amount: 0 };
     if (l.reg_hours || l.ot_hours) { x.reg += l.reg_hours; x.ot += l.ot_hours; x.hours += l.reg_hours + l.ot_hours; } else { x.reg += l.hours; x.hours += l.hours; }
     if (l.wage) { x.amount += l.wage.amount; if (l.wage.formula) x.formula.push(l.wage.formula); }
+    if (l.container) (x.containers = x.containers || []).push({ ...l.container, share: l.wage ? l.wage.amount : 0 });
     // 按内部工资规则算的: 记下规则和发票上本来的工资
     if (l.wage_rule) { x.rule = l.wage_rule; x.bill_amount = (x.bill_amount || 0) + (l.bill_wage || 0); }
     else if (l.wage) x.bill_amount = (x.bill_amount || 0) + l.wage.amount;
@@ -48352,8 +48355,9 @@ app.get('/api/acct/onboarding', requireAdmin, requireWobView, (req, res) => {
       for (const id of ids) if (_wobEmpVisible(req, id)) vis.add(id);
       for (const w of rows) w.employee_proposals = w.employee_proposals.filter(e => vis.has(e.id));
       for (const v of invoices) v.total = null;
-      for (const w of rows) { w.invoices = w.invoices.map(l => ({ ...l, total: null, wage: null, bill_wage: null })); if (w.line) w.line = { ...w.line, total: null, wage: null, bill_wage: null };
-        w.pay_lines = (w.pay_lines || []).map(x => ({ ...x, formula: '', amount: null, adjusts: [], adj_total: 0, final: null, rule: '', bill_amount: null })); }
+      const _noCMoney = c => c ? { no: c.no, type: c.type, n: c.n, week: c.week } : c;
+      for (const w of rows) { w.invoices = w.invoices.map(l => ({ ...l, total: null, wage: null, bill_wage: null, container: _noCMoney(l.container) })); if (w.line) w.line = { ...w.line, total: null, wage: null, bill_wage: null, container: _noCMoney(w.line.container) };
+        w.pay_lines = (w.pay_lines || []).map(x => ({ ...x, formula: '', amount: null, adjusts: [], adj_total: 0, final: null, rule: '', bill_amount: null, containers: (x.containers || []).map(c => ({ no: c.no, type: c.type, n: c.n, week: c.week })) })); }
     }
     const st = _gustoApiCfg().cfg;
     res.json({ ok: true, view, week, weeks, rows, invoices, invoice: invSel,
@@ -49364,10 +49368,10 @@ function _payInvoices(where, args) {
   for (const r of db.prepare(`SELECT id, invoice_number, company_name, period_start, period_end, invoice_date, items_json, profile_json
       FROM invoices WHERE COALESCE(status,'')!='draft' ${where}`).all(...args)) {
     const profile = _wobJson(r.profile_json, {});
-    if (profile && profile.invoice_mode === 'container') continue;   // 整柜分包计费没有按人工资行
-    // 内部工资规则 (例: Looife 发票 $19 实付 $17): 没填实付时薪的行按规则算
+    // 内部工资规则 (例: Looife 发票 $19 实付 $17): 没填实付时薪的行按规则算; 整柜计费的: 每柜的钱平分给干的人
     const rules = _payRuleFor(r.company_name);
-    const items = (_wobJson(r.items_json, []) || []).map(it => _payApplyRule(r.company_name, it, rules));
+    const items = profile && profile.invoice_mode === 'container' ? _payContainerItems(profile)
+      : (_wobJson(r.items_json, []) || []).map(it => _payApplyRule(r.company_name, it, rules));
     const end = String(r.period_end || r.invoice_date || '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) continue;
     const people = new Map();
@@ -49858,12 +49862,15 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, a
         const raw = String(it.name).replace(/\s+/g, ' ').trim();
         return Object.assign({}, it, { name: raw, pay: byKey.get(_payrollNameKey(merges[_payrollNameKey(raw)] || raw)) || null });
       }) };
-    const doc = new PDFDocument({ size: wpay.INV_PAGE, margins: { top: 36, bottom: 36, left: 36, right: 36 }, bufferPages: true });
+    // 整柜计费的发票没有工时表: 用按人列的那一版
+    const isCont = inv.profile.invoice_mode === 'container';
+    const doc = new PDFDocument({ size: isCont ? 'LETTER' : wpay.INV_PAGE, margins: { top: 36, bottom: 36, left: 36, right: 36 }, bufferPages: true });
     if (cjkPath) { if (cjkPath.endsWith('.ttc')) doc.registerFont('F', cjkPath, 'WenQuanYiZenHei'); else doc.registerFont('F', cjkPath); }
     const chunks = [];
     doc.on('data', c => chunks.push(c));
     const done = new Promise((ok, bad) => { doc.on('end', ok); doc.on('error', bad); });
-    const slots = wpay.drawInvoiceAnnotated(doc, cjkPath ? 'F' : 'Helvetica', inv, data.rows, chiDT);
+    const slots = isCont ? wpay.drawInvoicePaid(doc, cjkPath ? 'F' : 'Helvetica', data, chiDT)
+      : wpay.drawInvoiceAnnotated(doc, cjkPath ? 'F' : 'Helvetica', inv, data.rows, chiDT);
     doc.end();
     await done;
     // pdfkit 放不了 PDF: 用 pdf-lib 把 PDF 证据原件贴进留好的框
@@ -50087,6 +50094,21 @@ function _payrollMerges() {
     const m = r ? JSON.parse(r.value) : {};
     return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
   } catch (e) { return {}; }
+}
+// 整柜计费的发票 (例: Nexware 每周柜子): 每个柜子付出去的钱 (sub_total, 没有就 数量 × sub_price)
+// 平分给这个柜子干活的人 (staff_list) → 每人每柜一行 { name, total: 分到的钱, container: {...} }
+function _payContainerItems(profile) {
+  const out = [];
+  for (const c of (Array.isArray(profile && profile.container_items) ? profile.container_items : [])) {
+    const staff = (Array.isArray(c && c.staff_list) ? c.staff_list : []).map(s => String(s && s.name || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const sub = c.sub_total != null && String(c.sub_total).trim() !== '' ? Number(c.sub_total) || 0 : (Number(c.qty) || 0) * (Number(c.sub_price) || 0);
+    if (!staff.length || !(sub > 0)) continue;
+    // 分不尽的几分钱给第一个人, 加起来正好等于这个柜子的钱
+    const each = Math.floor(sub / staff.length * 100) / 100, rest = Math.round((sub - each * staff.length) * 100) / 100;
+    staff.forEach((name, i) => out.push({ name, total: Math.round((each + (i ? 0 : rest)) * 100) / 100, hours: 0, rate: 0,
+      container: { no: String(c.container_no || '').trim(), type: c.line_type === 'load' ? '装' : '卸', sub: Math.round(sub * 100) / 100, n: staff.length, week: c.week || '' } }));
+  }
+  return out;
 }
 // 内部工资规则: 某个公司发票上的时薪 → 实际付给员工的时薪 (例: Looife 发票 $19, 实付 $17)
 // 存在 app_settings.pay_rate_rules: [{ company: 名字里包含就算, bill_rate, pay_rate }]; 没设过用默认

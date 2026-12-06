@@ -25,6 +25,12 @@ function itemsAmount(items) {
     const otRate = Number(it.otRate) || 0;
     const ot = Number(it.otHours) || 0;
     const wage = Number(it.wage_rate) || 0;
+    // 整柜计费: 这个柜子的钱 ÷ 几个人 (例: "柜MSKU123 $300÷3")
+    if (it.container) {
+      amount += total;
+      parts.push(`柜${it.container.no || ''} $${num(it.container.sub)}÷${it.container.n}`);
+      continue;
+    }
     if (wage > 0 && hours > 0) {
       const mult = rate > 0 && otRate > 0 ? otRate / rate : 1;
       const reg = it.regHours != null ? Number(it.regHours) || 0 : hours;
