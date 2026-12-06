@@ -77,14 +77,20 @@ function methodLines(method, accounts, note) {
   return out;
 }
 
-// 分两种方式付: 第二种按 {type:'fixed', value: $X} 或 {type:'pct', value: X%} 先分出来, 剩下的走主要方式
-// → [{ method, amount }] (主要方式在前; 金额是 0 的不要)
-function splitAmount(amount, method, method2, split) {
-  if (!method2 || !split || !(Number(split.value) > 0)) return [{ method, amount }];
+// 分两种方式付 → [{ method, amount, part: 1 | 2 }] (主要方式在前; 金额是 0 的不要)
+//   {type:'pct', value: X}: 第二种付 X%, 剩下的主要方式
+//   {type:'fixed', value: $X, on: 'second' | 'main'}: 固定的那一种每周付 $X (一周有好几张发票的, 前面的发票先用掉),
+//     剩下的走另一种。fixedLeft = 这周到这张发票为止还剩多少固定额度 (不传就是整个 $X)
+function splitAmount(amount, method, method2, split, fixedLeft) {
+  if (!method2 || !split || !(Number(split.value) > 0)) return [{ method, amount, part: 1 }];
   const r2 = n => Math.round(n * 100) / 100;
-  const a2 = r2(split.type === 'pct' ? amount * Number(split.value) / 100 : Math.min(Number(split.value), amount));
-  const a1 = r2(amount - a2);
-  return [{ method, amount: a1 }, { method: method2, amount: a2 }].filter(p => p.amount > 0);
+  let a1, a2;
+  if (split.type === 'pct') { a2 = r2(amount * Number(split.value) / 100); a1 = r2(amount - a2); }
+  else {
+    const f = r2(Math.max(0, Math.min(fixedLeft != null ? fixedLeft : Number(split.value), amount)));
+    if (split.on === 'main') { a1 = f; a2 = r2(amount - f); } else { a2 = f; a1 = r2(amount - f); }
+  }
+  return [{ method, amount: a1, part: 1 }, { method: method2, amount: a2, part: 2 }].filter(p => p.amount > 0);
 }
 
 // 复制出去的整段文字 (跟平时手打的格式一样)
