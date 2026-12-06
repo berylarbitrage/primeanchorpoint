@@ -2891,58 +2891,126 @@ async function _raDupPick(name, phone) {
     ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:97;display:flex;align-items:center;justify-content:center;padding:16px';
     const who = x => x.hr_self ? `HR 自己招的${x.hr_name ? ' · ' + x.hr_name : ''}` : x.foreman_name ? `工头 ${x.foreman_name}` : '';
     const today = _refYmd(new Date());
-    ov.innerHTML = `<div class="card" style="max-width:540px;width:100%;padding:1.1rem 1.2rem;max-height:92vh;overflow:auto">
+    const anyPh = items.some(x => x.match.includes('phone')), anyNm = items.some(x => x.match.includes('name'));
+    const stTag = x => x.stage === 'quit'
+      ? `<span style="background:#f1f5f9;color:#475569;border-radius:4px;padding:0 5px;font-size:.7rem;font-weight:700">🚪 中途不去了 · 做到 ${esc(x.work_end_date)}</span>`
+      : '<span style="background:#dcfce7;color:#166534;border-radius:4px;padding:0 5px;font-size:.7rem;font-weight:700">👷 上班中</span>';
+    const invTag = x => x.has_invoices ? '<span style="color:#047857;font-size:.7rem">· 有发票</span>' : '<span style="color:var(--g400);font-size:.7rem">· 还没有发票</span>';
+    ov.innerHTML = `<div class="card" style="max-width:560px;width:100%;padding:1.1rem 1.2rem;max-height:92vh;overflow:auto">
       <div style="font-weight:800;color:#c2410c;font-size:1rem;margin-bottom:.3rem">⚠ 这个人已经在上班了（重复）</div>
-      <div style="font-size:.78rem;color:var(--g500);margin-bottom:.5rem">上班中的介绍里有${items.some(x => x.match.includes('phone')) ? '同一个手机号' : ''}${items.some(x => x.match.includes('phone')) && items.some(x => x.match.includes('name')) ? ' / ' : ''}${items.some(x => x.match.includes('name')) ? '同名' : ''}的：</div>
+      <div style="font-size:.78rem;color:var(--g500);margin-bottom:.5rem">上班中 / 中途不去了的介绍里有${anyPh ? '同一个手机号' : ''}${anyPh && anyNm ? ' / ' : ''}${anyNm ? '同名' : ''}的：</div>
       ${items.map((x, i) => `<label style="display:flex;gap:.5rem;align-items:flex-start;border:1px solid #fed7aa;background:#fff7ed;border-radius:8px;padding:.45rem .6rem;margin-bottom:.35rem;cursor:pointer;font-size:.8rem;line-height:1.55">
-        <input type="radio" name="raDupRef" value="${x.id}" ${i === 0 ? 'checked' : ''} style="margin-top:3px"${items.length === 1 ? ' hidden' : ''}>
+        <input type="radio" name="raDupRef" value="${i}" ${i === 0 ? 'checked' : ''} style="margin-top:3px"${items.length === 1 ? ' hidden' : ''}>
         <div><b>#${x.id} ${esc(x.worker_name || '—')}</b> · 📞 ${esc(x.worker_phone || '')} <span style="color:#c2410c;font-size:.72rem">（${x.match.map(m => m === 'phone' ? '手机号一样' : '名字一样').join('、')}）</span>
+          <div>${stTag(x)} ${invTag(x)}</div>
           <div style="color:var(--g500)">🏭 ${esc(x.warehouse_name || '?')}${x.job_title ? ` · ${esc(x.job_title)}` : ''}</div>
           <div style="color:var(--g500)">${esc(x.work_start_date)} 开始上班${x.worker_wage ? ` · 💵 ${esc(x.worker_wage)}` : ''}${who(x) ? ` · ${esc(who(x))}` : ''}</div></div></label>`).join('')}
       <div style="font-weight:700;font-size:.84rem;margin:.6rem 0 .3rem">是哪种情况？</div>
       <label style="display:block;border:1px solid var(--g200);border-radius:8px;padding:.45rem .6rem;margin-bottom:.35rem;cursor:pointer;font-size:.8rem;line-height:1.55">
         <input type="radio" name="raDupType" value="transfer" checked> <b>1. 🔁 换仓库</b>（之前的仓库不干了）
-        <div style="color:var(--g500);margin-left:1.3rem">之前那个仓库标「中途不去了」，仓库 / 岗位 / 工资换成这次填的，<b>合并进原来那条，推荐金接着之前的周数算</b>（不另算过面试、第一周）。</div>
-        <div style="margin:.25rem 0 0 1.3rem">之前那个仓库最后上班那天 <input type="date" id="raDupEnd" value="${today}" style="font-size:.78rem;padding:.1rem .3rem"></div></label>
-      <label style="display:block;border:1px solid var(--g200);border-radius:8px;padding:.45rem .6rem;margin-bottom:.35rem;cursor:pointer;font-size:.8rem;line-height:1.55">
+        <div style="color:var(--g500);margin-left:1.3rem">之前那个仓库标「中途不去了」。<b>之前那条有发票</b>：仓库 / 岗位 / 工资换成这次填的，合并进原来那条，推荐金接着之前的周数算；<b>没有发票</b>：不合并，直接新建一条。</div>
+        <div id="raDupHow" style="margin:.2rem 0 0 1.3rem;font-weight:700;color:#c2410c"></div>
+        <div style="margin:.25rem 0 0 1.3rem">之前那个仓库最后上班那天 <input type="date" id="raDupEnd" style="font-size:.78rem;padding:.1rem .3rem"></div></label>
+      <label id="raDupPtWrap" style="display:block;border:1px solid var(--g200);border-radius:8px;padding:.45rem .6rem;margin-bottom:.35rem;cursor:pointer;font-size:.8rem;line-height:1.55">
         <input type="radio" name="raDupType" value="parttime"> <b>2. ➕ 兼职</b>（两个仓库都做）
-        <div style="color:var(--g500);margin-left:1.3rem">原来的上班信息不变，这次的仓库加成兼职仓库合并进去。同一周只算一张发票的推荐金，所以推荐金不受影响。</div></label>
+        <div style="color:var(--g500);margin-left:1.3rem">原来的上班信息不变，这次的仓库加成兼职仓库合并进去。同一周只算一张发票的推荐金，所以推荐金不受影响。</div>
+        <div id="raDupPtNo" style="margin-left:1.3rem;color:#dc2626;display:none">这条已经中途不去了，不能算兼职</div></label>
       <label style="display:block;border:1px dashed var(--g200);border-radius:8px;padding:.35rem .6rem;cursor:pointer;font-size:.76rem;color:var(--g500)">
         <input type="radio" name="raDupType" value="new"> 不是同一个人（只是重名 / 号码巧合），照常新增一条</label>
       <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:.8rem">
         <button class="btn btn-outline" id="raDupCancel">取消</button><button class="btn" style="background:#ea580c;color:#fff" id="raDupOk">确定</button></div></div>`;
     document.body.appendChild(ov);
+    const cur = () => items[Number((ov.querySelector('input[name="raDupRef"]:checked') || {}).value) || 0];
+    // 选了哪条: 中途不去了的默认最后上班那天 = 标的那天, 不能选兼职; 写清楚会合并还是新建
+    const sync = () => {
+      const x = cur(), q = x.stage === 'quit';
+      ov.querySelector('#raDupEnd').value = q ? x.work_end_date : today;
+      ov.querySelector('#raDupEnd').disabled = q;
+      ov.querySelector('#raDupHow').textContent = x.has_invoices ? `→ #${x.id} 有发票：合并进去，推荐金接着算` : `→ #${x.id} 还没有发票：不合并，新建一条${q ? '' : `，#${x.id} 标中途不去了`}`;
+      const pt = ov.querySelector('input[value="parttime"]');
+      pt.disabled = q; ov.querySelector('#raDupPtNo').style.display = q ? '' : 'none'; ov.querySelector('#raDupPtWrap').style.opacity = q ? '.55' : '';
+      if (q && pt.checked) ov.querySelector('input[value="transfer"]').checked = true;
+    };
+    ov.querySelectorAll('input[name="raDupRef"]').forEach(el => { el.onchange = sync; });
+    sync();
     const close = v => { ov.remove(); done(v); };
     ov.querySelector('#raDupCancel').onclick = () => close(false);
     ov.querySelector('#raDupOk').onclick = () => {
       const type = (ov.querySelector('input[name="raDupType"]:checked') || {}).value;
       if (type === 'new') return close(null);
-      const id = Number((ov.querySelector('input[name="raDupRef"]:checked') || {}).value);
-      const end = ov.querySelector('#raDupEnd').value;
+      const x = cur(), end = ov.querySelector('#raDupEnd').value;
       if (type === 'transfer' && !/^\d{4}-\d{2}-\d{2}$/.test(end)) return toast('请填写之前那个仓库最后上班那天', true);
-      close({ id, type, end });
+      if (type === 'parttime' && x.stage === 'quit') return toast('这条已经中途不去了，不能算兼职', true);
+      // 换仓库但之前那条没有发票: 不合并, 新建 (那条标中途不去了)
+      close({ id: x.id, type, end, split: type === 'transfer' && !x.has_invoices });
     };
   });
 }
 // 卡片「工作仓库」下面: 换过的仓库 (之前的标中途不去了) / 兼职仓库
+// 换仓库合并后还算数的 (没按「没去新仓库」处理掉的)
+const _refTrActive = x => x && x.type === 'transfer' && !['back', 'jobless'].includes(x.outcome);
 function _refWhHist(r) {
   let h = []; try { h = JSON.parse(r.wh_history || '[]') || []; } catch (e) { h = []; }
   if (!Array.isArray(h) || !h.length) return '';
-  const line = (ic, bg, bd, fg, html) => `<div style="margin-top:3px;font-size:.72rem;line-height:1.45;background:${bg};border:1px solid ${bd};color:${fg};border-radius:6px;padding:2px 7px">${ic} ${html}</div>`;
+  const line = (ic, bg, bd, fg, html) => `<div style="margin-top:3px;font-size:.72rem;line-height:1.5;background:${bg};border:1px solid ${bd};color:${fg};border-radius:6px;padding:2px 7px">${ic} ${html}</div>`;
   // 撤销: admin / 会计都能撤, 客服只能撤自己合并的; 换仓库只能撤最后一次 (后面又换过的先撤后面的)
   const canAll = ['admin', 'accounting'].includes(USER.role);
+  const btn = (t, bg, fn) => ` <button class="btn btn-sm" style="padding:0 6px;font-size:.68rem;${bg}" onclick="${fn}">${t}</button>`;
   return h.map((e, i) => {
     const mine = String(e.by || '').toLowerCase() === String(USER.username || '').toLowerCase() || (USER.display_name && e.by === USER.display_name);
-    const later = e.type === 'transfer' && h.some((x, j) => j > i && x.type === 'transfer');
-    const undo = !(canAll || mine) ? '' : later ? ' <span style="color:var(--g400);font-size:.68rem" title="后面又换过仓库，要先撤销后面那次">（先撤后面的）</span>'
-      : ` <a style="cursor:pointer;color:#dc2626;text-decoration:underline;font-size:.68rem;white-space:nowrap" onclick="refMergeUndo(${r.id},${i},'${esc(String(e.at || ''))}','${e.type}')">↩ 撤销合并</a>`;
+    const act = e.type !== 'transfer' || _refTrActive(e);
+    const later = e.type === 'transfer' && h.some((x, j) => j > i && _refTrActive(x));
+    const at = esc(String(e.at || ''));
+    const undo = !act || !(canAll || mine) ? '' : later ? ' <span style="color:var(--g400);font-size:.68rem" title="后面又换过仓库，要先撤销后面那次">（先撤后面的）</span>'
+      : ` <a style="cursor:pointer;color:#dc2626;text-decoration:underline;font-size:.68rem;white-space:nowrap" onclick="refMergeUndo(${r.id},${i},'${at}','${e.type}')">↩ 撤销合并</a>`;
     const by = `<span style="color:var(--g400)">${esc(e.by || '')} ${esc(String(e.at || '').slice(0, 10))}</span>${undo}`;
     if (e.type === 'transfer') {
       const p = e.prev || {};
-      return line('🔁', '#fff7ed', '#fed7aa', '#9a3412', `<b>换仓库</b> · 之前 ${esc(p.warehouse_name || '?')}${p.job_title ? ` · ${esc(p.job_title)}` : ''}${p.worker_wage ? ` · ${esc(p.worker_wage)}` : ''} · <b>中途不去了</b>（做到 ${esc(p.end_date || '?')}）→ 换到 ${esc(e.warehouse_name || '?')} · 推荐金接着算 ${by}`);
+      const head = `<b>换仓库</b> · 之前 ${esc(p.warehouse_name || '?')}${p.job_title ? ` · ${esc(p.job_title)}` : ''}${p.worker_wage ? ` · ${esc(p.worker_wage)}` : ''}（做到 ${esc(p.end_date || '?')}）→ 新仓库 ${esc(e.warehouse_name || '?')}${e.job_title ? ` · ${esc(e.job_title)}` : ''}${e.interview_at ? ` · ${esc(String(e.interview_at).replace('T', ' ').slice(0, 16))} 面试` : ''}`;
+      const ob = `<span style="color:var(--g400)">${esc(e.outcome_by || '')} ${esc(String(e.outcome_at || '').slice(0, 10))}</span>`;
+      if (e.outcome === 'back') return line('↩', '#f8fafc', '#e2e8f0', '#475569', `${head} · <b>没去新仓库，回之前的仓库继续做</b>（已恢复之前的上班信息）${ob}`);
+      if (e.outcome === 'jobless') return line('🚫', '#f8fafc', '#e2e8f0', '#475569', `${head} · <b>没去新仓库，也没回去，失业了 → 中途不去了</b> ${ob}`);
+      const st = e.outcome === 'went' ? `<b style="color:#047857">✅ 去新仓库上班了</b> ${ob}`
+        : `<b>⏳ 新仓库去没去？</b>${later ? '' : btn('✅ 去了', 'background:#16a34a;color:#fff', `refMergeOutcome(${r.id},${i},'${at}','went')`) + btn('🚫 没去新仓库', 'background:#fff;color:#dc2626;border:1px solid #fecaca', `refMergeNoShow(${r.id},${i},'${at}')`)}`;
+      return line('🔁', '#fff7ed', '#fed7aa', '#9a3412', `${head} · 推荐金接着算 ${by}<div>${st}</div>`);
     }
     return line('➕', '#f0f9ff', '#bae6fd', '#075985', `<b>兼职</b> · ${esc(e.warehouse_name || '?')}${e.job_title ? ` · ${esc(e.job_title)}` : ''}${e.worker_wage ? ` · 💵 ${esc(e.worker_wage)}` : ''}${e.interview_at ? ` · ${esc(String(e.interview_at).replace('T', ' ').slice(0, 16))} 面试` : ''} ${by}`);
   }).join('');
+}
+// 换仓库合并后新仓库去没去: went / back (回之前的仓库, 恢复之前的上班信息) / jobless (失业, 进中途不去了)
+async function refMergeOutcome(id, idx, at, outcome, date) {
+  try {
+    const x = await api(`/api/acct/referrals/${id}/merge-outcome`, { method: 'POST', body: JSON.stringify({ idx, at, outcome, date }) });
+    if (x && x.error) throw new Error(x.error);
+    toast({ went: '✅ 已记去新仓库上班了', back: '↩ 已恢复之前的上班信息', jobless: '🚪 已标中途不去了' }[outcome]);
+    loadRefList();
+  } catch (e) { toast(e.message || '操作失败', true); }
+}
+function refMergeNoShow(id, idx, at) {
+  const r = _refList.find(x => x.id === id);
+  let h = []; try { h = JSON.parse((r && r.wh_history) || '[]') || []; } catch (e) { h = []; }
+  const e = h[idx] || {}, p = e.prev || {};
+  const ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:97;display:flex;align-items:center;justify-content:center;padding:16px';
+  ov.innerHTML = `<div class="card" style="max-width:480px;width:100%;padding:1.1rem 1.2rem">
+    <div style="font-weight:800;color:#dc2626;margin-bottom:.3rem">🚫 没去新仓库（${esc(e.warehouse_name || '?')}）</div>
+    <div style="font-size:.78rem;color:var(--g500);margin-bottom:.5rem">${esc((r && r.worker_name) || '这个工人')} 换仓库面试后没去新仓库上班，现在是哪种情况？</div>
+    <label style="display:block;border:1px solid var(--g200);border-radius:8px;padding:.45rem .6rem;margin-bottom:.35rem;cursor:pointer;font-size:.8rem;line-height:1.55">
+      <input type="radio" name="raNsType" value="back" checked> <b>1. ↩ 回之前的仓库继续做</b>
+      <div style="color:var(--g500);margin-left:1.3rem">恢复之前的上班信息：${esc(p.warehouse_name || '?')}${p.job_title ? ` · ${esc(p.job_title)}` : ''}${p.worker_wage ? ` · ${esc(p.worker_wage)}` : ''}，还是上班中。</div></label>
+    <label style="display:block;border:1px solid var(--g200);border-radius:8px;padding:.45rem .6rem;cursor:pointer;font-size:.8rem;line-height:1.55">
+      <input type="radio" name="raNsType" value="jobless"> <b>2. 🚪 没回去，失业了</b>
+      <div style="color:var(--g500);margin-left:1.3rem">仓库信息改回之前的，这条进「中途不去了」。最后上班那天 <input type="date" id="raNsDate" value="${esc(p.work_end_date || p.end_date || '')}" style="font-size:.78rem;padding:.1rem .3rem"></div></label>
+    <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:.8rem">
+      <button class="btn btn-outline" id="raNsCancel">取消</button><button class="btn" style="background:#dc2626;color:#fff" id="raNsOk">确定</button></div></div>`;
+  document.body.appendChild(ov);
+  ov.querySelector('#raNsCancel').onclick = () => ov.remove();
+  ov.querySelector('#raNsOk').onclick = () => {
+    const t = (ov.querySelector('input[name="raNsType"]:checked') || {}).value, d = ov.querySelector('#raNsDate').value;
+    if (t === 'jobless' && !/^\d{4}-\d{2}-\d{2}$/.test(d)) return toast('请填写最后上班那天', true);
+    ov.remove();
+    refMergeOutcome(id, idx, at, t, d);
+  };
 }
 async function refMergeUndo(id, idx, at, type) {
   const r = _refList.find(x => x.id === id);
@@ -5408,7 +5476,12 @@ async function submitRefAdd() {
     if (!_refEditId) {
       const pick = await _raDupPick(wName, document.getElementById('raWorkerPhone').value.trim());
       if (pick === false) { btn.disabled = false; btn.textContent = '提交'; return; }
-      if (pick) {
+      if (pick && pick.split) {
+        // 换仓库, 之前那条没有发票: 不合并, 照常新建; 之前那条标中途不去了
+        fd.append('quit_prev_id', pick.id);
+        fd.append('prev_end_date', pick.end || '');
+        mergeTxt = `✅ 已新建（之前 #${pick.id} 没有发票，没合并，#${pick.id} 标中途不去了）`;
+      } else if (pick) {
         fd.append('merge_type', pick.type);
         fd.append('prev_end_date', pick.end || '');
         url = `/api/acct/referrals/${pick.id}/merge`;
