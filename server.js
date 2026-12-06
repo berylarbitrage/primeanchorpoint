@@ -49622,7 +49622,7 @@ function _payRows(invs) {
         status: s ? s.status : noPay ? 'skip' : reason ? 'blocked' : 'ready',
         payout: s ? { id: s.id, status: s.status, pay_text: byRate && text && /改时薪\$/.test(s.pay_text || '') && Math.abs((Number(s.amount) || 0) - amount) < 0.015 ? text : s.pay_text, amount: s.amount, actual_amount: s.actual_amount, pay_method: s.pay_method,
           // 分几笔付的: [{pid, amount, full, by, at, files}], 加起来多少
-          payments: (pp => pp.list)(_payPayments(s)), paid_sum: _payPayments(s).total,
+          payments: _payWithAi(_payPayments(s).list), paid_sum: _payPayments(s).total,
           generated_at: s.generated_at, generated_by: s.generated_by, paid_at: s.paid_at, paid_by: s.paid_by, proofs, note: s.note || '', check_no: s.check_no || '' } : null,
         // 生成之后付款信息又改了 (换了账号 / 改了工时), 还没付的提示重新生成
         // (只是多了 / 少了 Gusto 收款人那几行不算改了: 已经生成的直接上传付款截图就行)
@@ -49741,7 +49741,80 @@ app.post('/api/acct/payouts/:id/proof', requireAdmin, requirePayout, (req, res) 
     if (pay.isNew) _wobLog(s.name_key, by, pay.full ? (pp.list.length > 1 ? '付清（最后一笔）' : '已付款（全部付清）') : '部分付款',
       `${s.invoice_number} · ${String(s.pay_method || '').split('+').map(x => wpay.METHOD_LABEL[x] || x).join(' + ')} · 这笔 $${wpay.num(pay.amount)} · 一共付了 $${wpay.num(pp.total)} / 应付 $${wpay.num(s.amount)}${checkNo ? ' · 支票号 ' + checkNo : ''}`);
     else _wobLog(s.name_key, by, '补传付款截图', `${s.invoice_number} · 第 ${pp.list.findIndex(p => p.pid === pay.pid) + 1} 笔 $${wpay.num(pay.amount)}`);
-    res.json({ ok: true, file, pid: pay.pid, status: pp.full ? 'paid' : 'partial', total: pp.total });
+    res.json({ ok: true, file, pid: pay.pid, status: pp.full ? 'paid' : 'partial', total: pp.total, ai: _proofAiOn() ? 'pending' : '' });
+    // 传完马上让 AI 读这张截图: 收款人、金额、日期 (后台跑, 不耽误上传)
+    if (_proofAiOn()) setImmediate(() => _proofAiRun(file, s.id).catch(() => {}));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 每笔付款的截图带上 AI 读到的东西; 几张截图上的金额加起来跟这笔记的一样不一样
+function _payWithAi(list) {
+  return list.map(pay => {
+    const files = pay.files.map(f => { const a = _proofAiOf(f.file);
+      return { ...f, ai: a ? { status: a.status, payee: a.payee, amount: a.amount, date: a.date, method: a.method, ref: a.ref, success: a.success, name_match: a.name_match, note: a.note, error: a.error } : null }; });
+    const done = files.filter(f => f.ai && f.ai.status === 'done');
+    const amts = done.map(f => f.ai.amount).filter(v => v != null);
+    const ai_sum = amts.length ? Math.round(amts.reduce((t, v) => t + v, 0) * 100) / 100 : null;
+    // 全部识别完、都读到金额才判断
+    const ai_ok = done.length === files.length && amts.length === files.length ? Math.abs(ai_sum - pay.amount) < 0.015 : null;
+    return { ...pay, files, ai_sum, ai_ok };
+  });
+}
+// ---- 每张付款截图 AI 读一遍: 截图上的收款人 / 金额 / 日期, 名字对不对 (金额对不对在页面上按这笔的金额比) ----
+db.exec(`CREATE TABLE IF NOT EXISTS payout_proof_ai (
+  file TEXT PRIMARY KEY, payout_id INTEGER, status TEXT DEFAULT 'pending', payee TEXT DEFAULT '', amount REAL, date TEXT DEFAULT '',
+  method TEXT DEFAULT '', ref TEXT DEFAULT '', success TEXT DEFAULT '', name_match TEXT DEFAULT '', note TEXT DEFAULT '', error TEXT DEFAULT '', model TEXT DEFAULT '', at TEXT DEFAULT ''
+)`);
+const _proofAiOn = () => !!process.env.ANTHROPIC_API_KEY;
+const _proofAiOf = file => db.prepare('SELECT * FROM payout_proof_ai WHERE file=?').get(file) || null;
+async function _proofAiRun(file, payoutId) {
+  if (!_payProofOk(file) || !_proofAiOn()) return;
+  const s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(payoutId);
+  if (!s) return;
+  const model = process.env.ANTHROPIC_CHECK_MODEL || process.env.ANTHROPIC_VISION_MODEL || 'claude-sonnet-5-5';
+  const now = () => new Date().toISOString();
+  db.prepare(`INSERT INTO payout_proof_ai (file, payout_id, status, model, at) VALUES (?,?,?,?,?)
+    ON CONFLICT(file) DO UPDATE SET status='pending', error='', model=excluded.model, at=excluded.at`).run(file, s.id, 'pending', model, now());
+  try {
+    const buf = fs.readFileSync(path.join(_payProofDir, file));
+    const mt = /\.pdf$/.test(file) ? 'application/pdf' : /\.png$/.test(file) ? 'image/png' : 'image/jpeg';
+    const prompt = `这是一张给员工发工资的付款凭证（截图 / 照片 / PDF）。只输出 JSON，不要别的内容：
+{"payee":"收款人名字（英文原样照抄）","amount":付款金额数字（没有就 null）,"date":"付款日期 YYYY-MM-DD（看不到就空）","method":"Zelle / 支票 / Cash App / 银行转账 / Gusto / 其他","ref":"支票号 / 交易号 / 账号尾号","success":"yes|no|unclear（是不是付款成功的凭证，不是待处理、取消、失败或只是收款信息页面）","name_match":"yes|no|unclear（收款人是不是下面这个员工或者付款信息里写的收款人；拼写差一点、多了中间名算 yes）","note":"有问题就用一句中文写，15 字以内；没问题留空"}
+员工：${s.worker_name}
+付款信息：
+${String(s.pay_text || '').slice(0, 800)}
+看不清就写空，不要猜。金额逐位核对。`;
+    const doc = mt === 'application/pdf' ? { type: 'document', source: { type: 'base64', media_type: mt, data: buf.toString('base64') } }
+      : { type: 'image', source: { type: 'base64', media_type: mt, data: buf.toString('base64') } };
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 120000);
+    let b, r;
+    try {
+      r = await fetch(process.env.ANTHROPIC_API_URL || 'https://api.anthropic.com/v1/messages', { method: 'POST', signal: ctl.signal,
+        headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify({ model, max_tokens: 600, messages: [{ role: 'user', content: [doc, { type: 'text', text: prompt }] }] }) });
+      b = await r.json().catch(() => ({}));
+    } finally { clearTimeout(tm); }
+    if (!r.ok) throw new Error((b.error && b.error.message) || 'HTTP ' + r.status);
+    const text = (b.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+    const j = JSON.parse((text.match(/\{[\s\S]*\}/) || ['{}'])[0]);
+    const amt = j.amount == null || j.amount === '' ? null : Number(String(j.amount).replace(/[$,\s]/g, ''));
+    const yn = v => ['yes', 'no', 'unclear'].includes(String(v)) ? String(v) : 'unclear';
+    db.prepare(`UPDATE payout_proof_ai SET status='done', payee=?, amount=?, date=?, method=?, ref=?, success=?, name_match=?, note=?, error='', at=? WHERE file=?`)
+      .run(String(j.payee || '').slice(0, 120), amt != null && isFinite(amt) ? Math.round(amt * 100) / 100 : null, String(j.date || '').slice(0, 10),
+        String(j.method || '').slice(0, 30), String(j.ref || '').slice(0, 40), yn(j.success), yn(j.name_match), String(j.note || '').slice(0, 60), now(), file);
+  } catch (e) {
+    db.prepare(`UPDATE payout_proof_ai SET status='error', error=?, at=? WHERE file=?`).run(e.name === 'AbortError' ? '超时了' : String(e.message || e).slice(0, 200), now(), file);
+  }
+}
+// 手动 (重新) 识别一张: 以前传的、或者识别失败的
+app.post('/api/acct/payouts/:id/proof-ai', requireAdmin, requirePayout, async (req, res) => {
+  try {
+    const s = db.prepare('SELECT id, proofs FROM worker_payouts WHERE id=?').get(parseInt(req.params.id, 10));
+    if (!s) return res.status(404).json({ error: '找不到这条付款' });
+    const file = String((req.body || {}).file || '');
+    if (!_wobJson(s.proofs, []).some(f => f.file === file)) return res.status(400).json({ error: '这条付款没有这张截图' });
+    if (!_proofAiOn()) return res.status(400).json({ error: '还没配置 ANTHROPIC_API_KEY' });
+    await _proofAiRun(file, s.id);
+    res.json({ ok: true, ai: _proofAiOf(file) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // 删一张付款截图 (admin); 删光了就回到「已生成 · 待付款」
@@ -49930,7 +50003,8 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, a
         // 证据带上是第几笔付款、这笔多少、付清还是部分 (部分付款的也放进去)
         const pays = p.payments || [];
         const proofs = pays.flatMap((pay, i) => pay.files.filter(x => _payProofOk(x.file)).map(x => {
-          const info = { by: x.by, at: x.at, pay_no: i + 1, pay_cnt: pays.length, pay_amount: pay.amount, pay_full: pay.full };
+          const info = { by: x.by, at: x.at, pay_no: i + 1, pay_cnt: pays.length, pay_amount: pay.amount, pay_full: pay.full,
+            shot_cnt: pay.files.length, ai: (pay.files.find(f => f.file === x.file) || {}).ai || null, ai_sum: pay.ai_sum, ai_ok: pay.ai_ok };
           let buf = null; try { buf = fs.readFileSync(path.join(_payProofDir, x.file)); } catch (e) {}
           if (/\.pdf$/.test(x.file)) return { pdf: { buf, pages: 1 }, ...info };
           return buf ? { buf, ...info } : null;
