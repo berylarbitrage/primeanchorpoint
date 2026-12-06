@@ -703,6 +703,7 @@ async function aiRun(eng, force) {
 // 常见的出错翻成人话
 function aiErr(m) {
   m = String(m || '');
+  if (/对方原话|用不了|连不上/.test(m)) return m;   // 服务器已经写清楚了, 原样显示, 不截断
   if (/credit|quota|billing|insufficient/i.test(m)) return '账户里没钱了：到这家的开发者后台 Billing 充值后再点「跑」（' + m.slice(0, 80) + '）';
   if (/model/i.test(m) && /not.*(found|exist)|access/i.test(m)) return '模型名不对，这个 key 也没找到能用的模型（' + m.slice(0, 80) + '）';
   if (/api key|unauthori|invalid.*key|401/i.test(m)) return 'API key 不对或者失效了，到 Railway 换一个（' + m.slice(0, 60) + '）';
@@ -722,6 +723,12 @@ function aiChecks(x) {
   }
   for (const [k] of AI_CK) if (!o[k]) o[k] = { s: x.verdict === 'ok' ? 'ok' : 'na', t: '' };
   return o;
+}
+// 关键词没写原因时: 金额用金额那句, 其他从问题列表里按字找对应的那条
+const AI_KW = { payee: /收款人|名字|payee/i, account: /账号|电话|支票号|account/i, proof: /凭证|截图|成功|proof/i, date: /日期|date/i, dup: /重复|共用|同一|dup/i };
+function aiWhy(x, id) {
+  if (id === 'amount') return x.amount || (x.issues || []).find(i => /金额|多付|少付|\$/.test(i)) || '';
+  return (x.issues || []).find(i => AI_KW[id] && AI_KW[id].test(i)) || '';
 }
 function aiToggle(k) { AI.open = AI.open || new Set(); AI.open.has(k) ? AI.open.delete(k) : AI.open.add(k); aiDraw(); }
 function aiDraw() {
@@ -756,8 +763,9 @@ function aiDraw() {
         const seen = (x.seen || []).map(s => [s.img, s.payee, s.amount != null && s.amount !== '' ? '$' + s.amount : '', s.date, s.method, s.ref].filter(Boolean).join(' · ')).filter(Boolean);
         const ck = aiChecks(x), k = e.id + ':' + p.n, open = AI.open && AI.open.has(k);
         const chips = AI_CK.map(([id, label]) => { const c = ck[id] || { s: 'na', t: '' };
-          // 一行一个: 前面彩色关键词, 后面解释 (没写解释的写 没问题 / 没法查)
-          return `<div class="aiR"><span class="aiC ${c.s}">${label}</span><span class="aiX x-${c.s}">${esc(c.t || { ok: '没问题', warn: '要看一下', bad: '有问题', na: '没法查' }[c.s])}</span></div>`; }).join('');
+          // 一行一个: 前面彩色关键词 (颜色就是结论), 后面只写原因; 没写原因的从 issues / 金额那句里找, 找不到就空着, 不写废话
+          const why = c.t || (c.s === 'warn' || c.s === 'bad' ? aiWhy(x, id) : '');
+          return `<div class="aiR"><span class="aiC ${c.s}">${label}</span><span class="aiX x-${c.s}">${esc(why)}</span></div>`; }).join('');
         const detail = open ? `<div class="aiD">${x.amount ? `<div>💵 ${esc(x.amount)}</div>` : ''}${x.issues.map(i => `<div>• ${esc(i)}</div>`).join('')}${seen.length ? `<div class="muted">截图上：${seen.map(esc).join('<br>')}</div>` : ''}</div>` : '';
         return `<td style="cursor:pointer" onclick="aiToggle('${k}')" title="点一下看详细">${chips}${detail}</td>`;
       }).join('');
