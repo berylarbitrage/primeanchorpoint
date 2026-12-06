@@ -9584,8 +9584,11 @@ function _isCnPayWork(req, p) {
   const m = p.match(/^\/api\/acct\/fee-records\/(\d+)$/);
   return !!(m && db.prepare("SELECT 1 FROM fee_records WHERE id=? AND fee_type='cnpay'").get(Number(m[1])));
 }
-// 这几种账号的改动要 director (admin 账号 + 所有修改需要审批) 审核; admin 也能审, staff 不能
+// 这几种账号的改动由 director (admin 账号 + 所有修改需要审批) 审核; admin 也能审, staff 不能
 const _DIRECTOR_REVIEW_ROLES = ['cs', 'accounting'];
+// 其中这几种不管有没有勾「所有修改需要审批」都强制审核。会计 (accounting) 的修改直接生效,
+// 只有账号上勾了「所有修改需要审批」才进审批 (仍由 director 审核)
+const _FORCED_REVIEW_ROLES = ['cs'];
 const _directorReviewed = userId => { const u = db.prepare('SELECT role FROM admin_users WHERE id=?').get(userId); return !!(u && _DIRECTOR_REVIEW_ROLES.includes(u.role)); };
 async function _queueChange(req, res, session) {
   try {
@@ -9696,8 +9699,9 @@ function requireAdmin(req, res, next) {
   const _u = db.prepare('SELECT assigned_partner_ids, assigned_employee_ids, assigned_job_ids, cs_lead, wob_approver, needs_approval FROM admin_users WHERE id=?').get(session.userId);
   req.csLead = !!(_u && _u.cs_lead);
   req.wobApprover = !!(_u && _u.wob_approver);
-  // 客服 (cs) / 会计 (accounting) 账号: 不管有没有勾「所有修改需要审批」, 所有改动都要 director 审核 (_DIRECTOR_REVIEW_ROLES)
-  req.needsApproval = !!(_u && _u.needs_approval) || _DIRECTOR_REVIEW_ROLES.includes(session.role);
+  // 客服 (cs) 账号: 不管有没有勾「所有修改需要审批」, 所有改动都要 director 审核 (_FORCED_REVIEW_ROLES);
+  // 会计 (accounting) 直接生效, 除非账号上勾了「所有修改需要审批」
+  req.needsApproval = !!(_u && _u.needs_approval) || _FORCED_REVIEW_ROLES.includes(session.role);
   // 「所有修改需要审批」的账号: 修改请求不执行, 存起来等 staff / admin 同意 (同意后按原样重放一次)
   req.isApprovalReplay = _approvalReplayTokens.has(token);   // staff / admin 同意后按原样重放的请求
   req.replayWobApprover = _approvalReplayWob.has(token);
@@ -10136,7 +10140,7 @@ app.get('/api/admin/me', requireAdmin, (req, res) => {
     const names = pids.length ? db.prepare(`SELECT name FROM partners WHERE id IN (${pids.map(() => '?').join(',')})`).all(...pids).map(r => r.name) : [];
     perms.push(names.length ? '负责：' + names.join('、') : '还没分配仓库 / 公司');
   }
-  if (_DIRECTOR_REVIEW_ROLES.includes(user.role)) perms.push('所有修改要 director 审核后才生效');
+  if (_FORCED_REVIEW_ROLES.includes(user.role) || (x.needs_approval && _DIRECTOR_REVIEW_ROLES.includes(user.role))) perms.push('所有修改要 director 审核后才生效');
   else if (x.needs_approval) perms.push('所有修改要 staff / admin 同意后才生效');
   if (x.wob_approver) perms.push('能审核新员工入职的系统匹配');
   if (user.bank_ann_reviewer) perms.push('能审核银行流水批注');
