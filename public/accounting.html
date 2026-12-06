@@ -2929,14 +2929,35 @@ function _refWhHist(r) {
   let h = []; try { h = JSON.parse(r.wh_history || '[]') || []; } catch (e) { h = []; }
   if (!Array.isArray(h) || !h.length) return '';
   const line = (ic, bg, bd, fg, html) => `<div style="margin-top:3px;font-size:.72rem;line-height:1.45;background:${bg};border:1px solid ${bd};color:${fg};border-radius:6px;padding:2px 7px">${ic} ${html}</div>`;
-  return h.map(e => {
-    const by = `<span style="color:var(--g400)">${esc(e.by || '')} ${esc(String(e.at || '').slice(0, 10))}</span>`;
+  // 撤销: admin / 会计都能撤, 客服只能撤自己合并的; 换仓库只能撤最后一次 (后面又换过的先撤后面的)
+  const canAll = ['admin', 'accounting'].includes(USER.role);
+  return h.map((e, i) => {
+    const mine = String(e.by || '').toLowerCase() === String(USER.username || '').toLowerCase() || (USER.display_name && e.by === USER.display_name);
+    const later = e.type === 'transfer' && h.some((x, j) => j > i && x.type === 'transfer');
+    const undo = !(canAll || mine) ? '' : later ? ' <span style="color:var(--g400);font-size:.68rem" title="后面又换过仓库，要先撤销后面那次">（先撤后面的）</span>'
+      : ` <a style="cursor:pointer;color:#dc2626;text-decoration:underline;font-size:.68rem;white-space:nowrap" onclick="refMergeUndo(${r.id},${i},'${esc(String(e.at || ''))}','${e.type}')">↩ 撤销合并</a>`;
+    const by = `<span style="color:var(--g400)">${esc(e.by || '')} ${esc(String(e.at || '').slice(0, 10))}</span>${undo}`;
     if (e.type === 'transfer') {
       const p = e.prev || {};
       return line('🔁', '#fff7ed', '#fed7aa', '#9a3412', `<b>换仓库</b> · 之前 ${esc(p.warehouse_name || '?')}${p.job_title ? ` · ${esc(p.job_title)}` : ''}${p.worker_wage ? ` · ${esc(p.worker_wage)}` : ''} · <b>中途不去了</b>（做到 ${esc(p.end_date || '?')}）→ 换到 ${esc(e.warehouse_name || '?')} · 推荐金接着算 ${by}`);
     }
     return line('➕', '#f0f9ff', '#bae6fd', '#075985', `<b>兼职</b> · ${esc(e.warehouse_name || '?')}${e.job_title ? ` · ${esc(e.job_title)}` : ''}${e.worker_wage ? ` · 💵 ${esc(e.worker_wage)}` : ''}${e.interview_at ? ` · ${esc(String(e.interview_at).replace('T', ' ').slice(0, 16))} 面试` : ''} ${by}`);
   }).join('');
+}
+async function refMergeUndo(id, idx, at, type) {
+  const r = _refList.find(x => x.id === id);
+  let h = []; try { h = JSON.parse((r && r.wh_history) || '[]') || []; } catch (e) { h = []; }
+  const e = h[idx] || {}, p = e.prev || {};
+  const msg = type === 'transfer'
+    ? `撤销这次「换仓库」合并？\n仓库 / 岗位 / 工资改回之前的：${p.warehouse_name || '?'}${p.job_title ? ' · ' + p.job_title : ''}${p.worker_wage ? ' · ' + p.worker_wage : ''}\n（合并时传的凭证文件也会删掉；不会另建一条介绍，要的话请重新新增）`
+    : `撤销这次「兼职」合并？兼职仓库 ${e.warehouse_name || '?'} 会去掉。\n（合并时传的凭证文件也会删掉；不会另建一条介绍，要的话请重新新增）`;
+  if (!await pageConfirm(msg)) return;
+  try {
+    const x = await api(`/api/acct/referrals/${id}/merge-undo`, { method: 'POST', body: JSON.stringify({ idx, at }) });
+    if (x && x.error) throw new Error(x.error);
+    toast('↩ 已撤销合并');
+    loadRefList();
+  } catch (err) { toast(err.message || '撤销失败', true); }
 }
 function _refHrOf(r) {
   // HR 自己招的: 选了哪个 HR 就算谁的; 没选的按提交人 (提交人在 HR 名单里才算)

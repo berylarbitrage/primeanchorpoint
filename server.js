@@ -9570,7 +9570,7 @@ function _isWobGustoWork(req, p) {
 // (每周金额 admin 确认过就锁住改不了, 见 PUT /api/acct/referral-weeks/:id)
 function _isReferralWork(req, p) {
   // transfer = 手机号重复的审核 (是不是换仓库 + 备注), director 审核直接生效
-  if (req.method === 'POST') return p === '/api/acct/referrals' || /^\/api\/acct\/referrals\/\d+\/(interview-status|profile|invoices|start|quit|transfer|merge)$/.test(p);
+  if (req.method === 'POST') return p === '/api/acct/referrals' || /^\/api\/acct\/referrals\/\d+\/(interview-status|profile|invoices|start|quit|transfer|merge|merge-undo)$/.test(p);
   if (req.method === 'PUT') return /^\/api\/acct\/(referrals|referral-weeks)\/\d+$/.test(p);
   return false;
 }
@@ -46272,7 +46272,7 @@ app.post('/api/acct/referrals/:id/merge', requireAdmin, requireRole('accounting'
     interview_at: f.interview_at, description: f.description, foreman_name: f.foreman_name, hr_self: f.hr_self, hr_name: f.hr_name,
   };
   const atts = _claimAtts(cur);
-  (Array.isArray(req.files) ? req.files : []).forEach(fl => atts.push({ path: `/uploads/${fl.filename}`, name: _claimFname(fl) }));
+  (Array.isArray(req.files) ? req.files : []).forEach(fl => { atts.push({ path: `/uploads/${fl.filename}`, name: _claimFname(fl) }); (entry.atts = entry.atts || []).push(`/uploads/${fl.filename}`); });
   if (type === 'transfer') {
     entry.prev = { warehouse_name: cur.warehouse_name || '', warehouse_address: cur.warehouse_address || '', job_id: cur.job_id || null, job_title: cur.job_title || '',
       recruit_job_id: cur.recruit_job_id || null, recruit_shift: cur.recruit_shift || '', worker_wage: cur.worker_wage || '', end_date: end };
@@ -46286,6 +46286,35 @@ app.post('/api/acct/referrals/:id/merge', requireAdmin, requireRole('accounting'
     db.prepare(`UPDATE referrals SET wh_history=?, attachments=?, updated_at=datetime('now') WHERE id=?`).run(JSON.stringify(hist), JSON.stringify(atts), cur.id);
   }
   res.json({ success: true, id: cur.id });
+});
+// 撤销合并: 兼职 = 去掉那个兼职仓库; 换仓库 = 仓库 / 岗位 / 工资改回之前的 (只能撤最后一次换仓库, 后面又换过的先撤后面的)。
+// 合并时一起传的凭证文件也删掉。admin / 会计都能撤; 客服只能撤自己合并的
+app.post('/api/acct/referrals/:id/merge-undo', requireAdmin, requireRole('accounting', 'admin', 'cs'), (req, res) => {
+  const cur = db.prepare('SELECT * FROM referrals WHERE id=?').get(parseInt(req.params.id));
+  if (!cur) return res.status(404).json({ error: '记录不存在' });
+  let hist = []; try { hist = JSON.parse(cur.wh_history || '[]') || []; } catch (e) { hist = []; }
+  if (!Array.isArray(hist)) hist = [];
+  const b = req.body || {}, idx = parseInt(b.idx), e = hist[idx];
+  if (!e || String(e.at || '') !== String(b.at || '')) return res.status(409).json({ error: '这条合并记录已经变了，请刷新页面再试' });
+  if (req.userRole === 'cs' && String(e.by || '').toLowerCase() !== String(req.userName || '').toLowerCase()) return res.status(403).json({ error: '只能撤销自己合并的，别人合并的请找会计 / 管理员' });
+  if (e.type === 'transfer' && hist.some((x, i) => i > idx && x.type === 'transfer')) return res.status(400).json({ error: '后面又换过仓库，要先撤销后面那次换仓库' });
+  hist.splice(idx, 1);
+  let atts = _claimAtts(cur);
+  if (Array.isArray(e.atts) && e.atts.length) {
+    const rm = new Set(e.atts);
+    atts.filter(a => rm.has(a.path)).forEach(a => _claimDeleteFile(a.path));
+    atts = atts.filter(a => !rm.has(a.path));
+  }
+  if (e.type === 'transfer') {
+    const p = e.prev || {};
+    db.prepare(`UPDATE referrals SET warehouse_name=?, warehouse_address=?, job_id=?, job_title=?, recruit_job_id=?, recruit_shift=?, worker_wage=?,
+        wh_history=?, attachments=?, updated_at=datetime('now') WHERE id=?`)
+      .run(p.warehouse_name || '', p.warehouse_address || '', p.job_id || null, p.job_title || '', p.recruit_job_id || null, p.recruit_shift || '', p.worker_wage || '',
+        JSON.stringify(hist), JSON.stringify(atts), cur.id);
+  } else {
+    db.prepare(`UPDATE referrals SET wh_history=?, attachments=?, updated_at=datetime('now') WHERE id=?`).run(JSON.stringify(hist), JSON.stringify(atts), cur.id);
+  }
+  res.json({ success: true });
 });
 
 // 还没审核的手机号重复的介绍 (比之前某条晚录、手机号后 10 位一样), admin / director 右下角弹窗一条一条审
