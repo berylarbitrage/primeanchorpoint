@@ -50256,8 +50256,12 @@ async function _aicRun(eng, facts, imgs) {
       let r = await call(model), b = await r.json().catch(() => ({}));
       // 模型名不对 (比如 Muse 换了版本号): 问一下这个 key 能用哪些模型, 挑一个再试
       const emsg = x => String((x.error && (x.error.message || x.error)) || '');
+      const raw1 = !r.ok ? `HTTP ${r.status} ${emsg(b) || JSON.stringify(b).slice(0, 200)}` : '';
+      if (!r.ok) console.log(`[ai-check] ${eng.id} ${model} 失败:`, raw1);
       if (!r.ok && /model/i.test(emsg(b)) && /not.*(found|exist)|does not exist|invalid model|access/i.test(emsg(b))) {
         const pk = await _aicPickModel(eng, model).catch(e => ({ pick: '', ids: [], err: e.message }));
+        // 列表里明明有这个模型 = 不是名字的问题 (可能是图片 / 参数 / 权限), 不换模型, 直接把对方的原话报出来
+        if (pk.all && pk.all.includes(model)) throw new Error(`${model} 在这个 key 的模型列表里，但调用被拒了。对方原话：${raw1.slice(0, 300)}`);
         if (pk.pick) { model = pk.pick; r = await call(model); b = await r.json().catch(() => ({})); if (r.ok) _aicModel[eng.id] = model; }
         // 还是不行: 写清楚试的哪个、这个 key 实际能用哪些 (方便查是没开通还是名字不对)
         if (!r.ok) {
@@ -50266,11 +50270,11 @@ async function _aicRun(eng, facts, imgs) {
             : !pk.all.length ? '这个 key 一个模型都列不出来：可能还没开通（预览 / 排队 / 没开通计费），到开发者后台看一下'
             : pk.trains.length && !pk.ids.length ? `这个 key 只能用 ${pk.trains.join('、')}（会拿数据去训练），工资截图不能发给它；到后台开通标准版`
             : `这个 key 能用的模型：${pk.all.slice(0, 12).join('、')}${pk.all.length > 12 ? ' 等' : ''}（可以在 Railway 填 ${eng.id === 'muse' ? 'MUSE_MODEL' : 'OPENAI_CHECK_MODEL'}）`;
-          throw new Error(`模型 ${tried} 用不了。${avail}`);
+          throw new Error(`模型 ${tried} 用不了。${avail}。对方原话：${raw1.slice(0, 300)}`);
         }
       }
       usedModel = model;
-      if (!r.ok) throw new Error(emsg(b) || 'HTTP ' + r.status);
+      if (!r.ok) throw new Error(`HTTP ${r.status} ${emsg(b) || JSON.stringify(b).slice(0, 300)}`);
       text = ((((b.choices || [])[0] || {}).message || {}).content) || '';
       if (Array.isArray(text)) text = text.map(c => c.text || '').join('');
     }
