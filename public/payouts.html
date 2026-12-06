@@ -261,7 +261,7 @@ function render() { renderStats(); renderWeeks(); renderBar(); renderList(); aiA
 function aiUnread() {
   const ids = new Set(); let n = 0, busy = 0;
   for (const v of D.invoices) for (const r of v.rows) for (const y of (r.payout && r.payout.payments) || []) for (const f of y.files) {
-    if (!f.ai || f.ai.status === 'error' || (f.ai.status === 'done' && f.ai.amount == null && !f.ai.payee && !f.ai.date)) { ids.add(r.payout.id); n++; } else if (f.ai.status === 'pending') busy++;
+    if (!f.ai || f.ai.status === 'error' || (f.ai.status === 'done' && ((f.ai.amount == null && !f.ai.payee && !f.ai.date) || !(f.ai.names || []).length))) { ids.add(r.payout.id); n++; } else if (f.ai.status === 'pending') busy++;
   }
   return { ids: [...ids], n, busy };
 }
@@ -548,10 +548,12 @@ function shotInfo(p, y, f) {
     const amtBad = one && a.amount != null && Math.abs(a.amount - y.amount) >= 0.015;
     const flags = [
       a.amount == null ? '<span class="aiW">没读到金额</span>' : amtBad ? `<span class="aiB">金额对不上（这笔记的 ${money(y.amount)}）</span>` : one ? '<span class="aiG">金额 ✓</span>' : '',
-      a.name_match === 'no' ? '<span class="aiB">收款人对不上</span>' : a.name_match === 'yes' ? '<span class="aiG">名字 ✓</span>' : '<span class="aiW">名字看不出</span>',
+      a.name_match === 'no' ? '<span class="aiB">收款人对不上</span>' : a.name_match === 'yes' ? `<span class="aiG">名字 ✓${a.name_hit ? ' 对上' + esc(a.name_hit) : ''}</span>` : '<span class="aiW">名字看不出</span>',
       a.success === 'no' ? '<span class="aiB">不像付款成功</span>' : a.success === 'unclear' ? '<span class="aiW">不确定付款成功没</span>' : '',
       a.note ? `<span class="aiW">${esc(a.note)}</span>` : ''].filter(Boolean).join(' ');
     ai = `🤖 截图上：<b>${esc(a.payee || '没读到名字')}</b> · <b class="${amtBad ? 'aiBt' : ''}">${a.amount != null ? money(a.amount) : '—'}</b>${a.date ? ' · ' + esc(a.date) : ''}${a.method ? ' · ' + esc(a.method) : ''}
+      <div class="muted" style="font-size:.72rem">付款方：<b style="color:#334155">${esc(a.payer || '截图上看不到')}</b></div>
+      ${a.name_match === 'yes' ? '' : `<div style="font-size:.72rem;margin-top:.1rem;${a.name_match === 'no' ? 'color:#b91c1c' : 'color:#9a3412'}">登记的名字：${(a.names || []).map(n => `${esc(n.src)} <b>${esc(n.name)}</b>`).join(' · ') || '—'}${(a.names || []).some(n => /员工档案|Gusto/.test(n.src)) ? '' : '<br><span class="muted">新员工入职还没关联员工档案 / Gusto</span>'}</div>`}
       <div style="margin-top:.1rem">${flags} <a href="#" class="muted" style="font-size:.7rem" onclick="proofAi(${p.id},'${esc(f.file)}');return false">重新读</a></div>`;
   }
   return `<div>${head}</div><div class="aiL2">${ai}</div>`;
