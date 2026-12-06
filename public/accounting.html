@@ -738,6 +738,8 @@ input,select,textarea{padding:.4rem .5rem;border:1px solid var(--g300);border-ra
       <div id="refAddHint" style="font-size:.76rem;color:var(--g500);margin-bottom:.7rem"></div>
       <label style="display:flex;align-items:center;gap:.4rem;font-size:.82rem;margin-bottom:.45rem;cursor:pointer;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;padding:.35rem .6rem">
         <input type="checkbox" id="raHrSelf" onchange="raHrSelfSw()"> 🙋 <b>HR 自己招的</b>（没有工头介绍，不用填工头；介绍费照样要填，没有就填 0）</label>
+      <label style="display:flex;align-items:center;gap:.4rem;font-size:.82rem;margin-bottom:.45rem;cursor:pointer;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:.35rem .6rem">
+        <input type="checkbox" id="raTransfer"> 🔁 <b>换仓库</b>（之前介绍过的工人换到这个仓库：HR 奖励没有「过面试 ¥30」和「满 1 周」）</label>
       <div id="raHrWhoWrap" style="display:none;margin:-.2rem 0 .55rem;font-size:.8rem;align-items:center;gap:.5rem;flex-wrap:wrap">
         <span style="color:var(--g500)">哪个 HR 招的 <span style="color:#dc2626">*</span></span>
         <span id="raHrWho"></span></div>
@@ -2766,6 +2768,38 @@ const REF_HR_4W = 4, REF_HR_4W_AMT = 37.5, REF_HR_4W_FROM = 2, REF_HR_4W_TO = RE
 // 管理奖励: 上班第 6 周起, 每周 ¥25 × 工时/40 (满 40 给满), 在岗就一直算 (中途不去了算到最后上班那天)
 const REF_HR_MGMT_FROM = 6, REF_HR_MGMT_AMT = 25;
 const yuan = n => '¥' + (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
+// 手机号一样的被介绍人: 之前的介绍 (比这条早录的)
+const _refPh10 = p => String(p || '').replace(/\D/g, '').slice(-10);
+function _refSamePhone(r, list = _refList) {
+  const p = _refPh10(r.worker_phone);
+  if (p.length < 10) return [];
+  return list.filter(x => x.id !== r.id && _refPh10(x.worker_phone) === p && (r.id == null || x.id < r.id));
+}
+const _refWhName = x => x.warehouse_name || String(x.job_title || '').split(' — ').pop() || '';
+const _refPrevTxt = x => `${x.worker_name || '—'} · ${_refWhName(x) || '?'}${x.work_start_date ? ` · ${x.work_start_date} 上班` : x.interview_at ? ` · ${String(x.interview_at).slice(0, 10)} 面试` : ''}`;
+// 卡片里: 手机号跟之前的介绍一样、还没审核 → 提醒审核是不是换仓库; 已标换仓库 → 显示
+function _refTransferChip(r) {
+  const prev = _refSamePhone(r), canDo = ['accounting', 'admin'].includes(USER.role);
+  const at = r.transfer_by ? ` <span style="font-weight:400;font-size:.68rem;color:var(--g400)">${esc(r.transfer_by)} ${esc(_refAt(r.transfer_at))}</span>` : '';
+  const chg = canDo ? ` <a style="cursor:pointer;color:var(--g400);text-decoration:underline;font-size:.68rem" onclick="refSetTransfer(${r.id}, ${r.transfer ? 0 : 1})">改</a>` : '';
+  if (r.transfer) return `<div style="margin-top:3px"><span style="display:inline-block;font-size:.72rem;font-weight:700;color:#c2410c;background:#fff7ed;border:1px solid #fed7aa;border-radius:999px;padding:1px 8px">🔁 换仓库${prev.length ? ` · 之前：${esc(_refPrevTxt(prev[prev.length - 1]))}` : ''}</span>${at}${chg}</div>`;
+  if (!prev.length) return '';
+  if (r.transfer_by) return `<div style="margin-top:3px;font-size:.7rem;color:var(--g500)">✔ 手机号跟之前的介绍一样，审核过：不是换仓库${at}${chg}</div>`;
+  return `<div style="margin-top:4px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:4px 8px;font-size:.74rem;line-height:1.6">
+    <b style="color:#c2410c">⚠ 手机号跟之前的介绍一样，要审核是不是换仓库</b>
+    ${prev.map(x => `<div style="color:var(--g500)">· <a style="cursor:pointer;color:#1d4ed8" onclick="document.getElementById('refCard${x.id}')?.scrollIntoView({behavior:'smooth',block:'center'})">#${x.id}</a> ${esc(_refPrevTxt(x))}</div>`).join('')}
+    ${canDo ? `<div style="margin-top:2px"><button class="btn btn-sm" style="background:#ea580c;color:#fff;padding:0 7px;font-size:.7rem" onclick="refSetTransfer(${r.id},1)">🔁 是换仓库</button>
+      <button class="btn btn-sm btn-outline" style="padding:0 7px;font-size:.7rem" onclick="refSetTransfer(${r.id},0)">不是，算新招的</button></div>` : '<div style="color:var(--g400)">等会计 / 管理员审核</div>'}</div>`;
+}
+async function refSetTransfer(id, v) {
+  if (!await pageConfirm(v ? '标成「换仓库」？HR 奖励就没有「过面试」和「满 1 周」了。' : '标成「不是换仓库」（算新招的）？')) return;
+  try {
+    const x = await api(`/api/acct/referrals/${id}/transfer`, { method: 'POST', body: JSON.stringify({ transfer: v }) });
+    if (x && x.error) throw new Error(x.error);
+    toast(v ? '🔁 已标换仓库' : '✔ 已标不是换仓库');
+    loadRefList();
+  } catch (e) { toast(e.message || '操作失败', true); }
+}
 function _refHrOf(r) {
   // HR 自己招的: 选了哪个 HR 就算谁的; 没选的按提交人 (提交人在 HR 名单里才算)
   if (r.hr_self) return r.hr_name || (REF_HRS.includes(r.hr_credit) ? r.hr_credit : '');
@@ -2845,7 +2879,9 @@ function _refHrBonus(r) {
       if (w0) x = { ...x, period: _refInvPer(w0) };
     }
     return { ...m, ...x, amount, calc, row: (r.hr_bonus || {})[m.k] || null };
-  });
+  })
+    // 换仓库: 没有过面试 / 满 1 周; 之前已经确认 / 付过的照样列出来 (标红, 好撤销)
+    .flatMap(b => !r.transfer ? [b] : b.row ? [{ ...b, label: `${b.label}（换仓库没有，请撤销）`, undo: true, st: 'done', calc: '' }] : []);
 }
 // 前 4 周奖励: 每张发票 (每周付款表的一行) 一条, 两周的发票算一组; 跨过第 4 周的只算前 4 周里的那几周。
 // 节点 key = m4_<每周付款行 id>; 还没关联发票的周列一条「先关联发票」(不能确认)
@@ -3083,11 +3119,11 @@ function _refHrBonusRow(r) {
   const mgItems = mg.map(line).join('');
   const sub = t => `<tr><td colspan="5" style="padding:.35rem .5rem .2rem;font-size:.74rem;font-weight:800;color:#6d28d9;background:#faf5ff">${t}</td></tr>`;
   return `<div class="ref-row" style="background:#faf5ff;flex-wrap:wrap"><b style="color:#6d28d9;white-space:nowrap">🙋 HR 奖励 · ${esc(hr)}</b>
-      <span style="font-size:.74rem;color:var(--g500)">${r.hr_self ? 'HR 自己招的' : '工头介绍 · HR 提交'}</span><span style="flex:1"></span>
+      <span style="font-size:.74rem;color:var(--g500)">${r.hr_self ? 'HR 自己招的' : '工头介绍 · HR 提交'}</span>${r.transfer ? ' <span style="font-size:.72rem;font-weight:700;color:#c2410c;background:#fff7ed;border:1px solid #fed7aa;border-radius:999px;padding:0 7px" title="换仓库: 没有过面试 / 满 1 周奖励">🔁 换仓库 · 没有过面试 / 满 1 周</span>' : ''}<span style="flex:1"></span>
       ${nBad ? _REF_BAD_TAG(`${nBad} 条金额不对，请撤销重新确认`) : ''}<span style="font-size:.76rem;color:var(--g500);white-space:nowrap">已确认 <b>${yuan(due)}</b> · 已付 <b style="color:#047857">${yuan(paid)}</b></span></div>
     <div class="ref-weeks"><table style="width:100%;border-collapse:collapse;min-width:640px"><thead><tr>
       <th style="${th}">奖励</th><th style="${th}">标准</th><th style="${th}">怎么算</th><th style="${th};text-align:right">金额</th><th style="${th}">确认 / 付款</th></tr></thead><tbody>
-      ${sub('🎯 招工奖励')}${items}
+      ${items ? sub('🎯 招工奖励') + items : ''}
       ${f4.length ? sub(`📆 第 ${m12 ? REF_HR_4W_FROM + 1 : REF_HR_4W_FROM}–${REF_HR_4W_TO} 周 · 每周 ${yuan(REF_HR_4W_AMT)} × 工时/40（跟发票一样 1 周一组或 2 周一组）${f4All}`) + f4Items : ''}
       ${mg.length ? sub(`🧑‍💼 管理奖励 · 第 ${REF_HR_MGMT_FROM} 周起每周 ${yuan(REF_HR_MGMT_AMT)} × 工时/40（跟发票一样 1 周一组或 2 周一组，2 周 ${yuan(REF_HR_MGMT_AMT * 2)} × 工时/80）${mgAll}`) + mgItems : ''}
     </tbody></table></div>`;
@@ -3097,7 +3133,7 @@ function _refHrBonusRow(r) {
 // 存的时候仍是两个节点 (week1 / m4_<行>), 金额按 100 : 37.5 拆; 两边状态不一样 (之前分开确认过) 就不合并
 const _refHrParts = {};
 function _refHrMerge12(r, items, f4) {
-  const w1 = items.find(b => b.k === 'week1'), m = f4[0];
+  const w1 = items.find(b => b.k === 'week1' && !b.undo), m = f4[0];
   const w0 = (_refWeekUnits(r)[0] || {}).w;
   if (!w1 || !m || !w0 || (w0.span_eff || 1) < 2 || m.k !== 'm4_' + w0.id || m.cnt !== 1) return null;
   const a = w1.row, b = m.row;
@@ -4160,7 +4196,7 @@ function renderRefList() {
         <div class="ref-ppl">
           <div>${lbl('工头 · 介绍人')}${r.hr_self ? '<span style="display:inline-block;background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe;border-radius:6px;padding:1px 8px;font-size:.8rem;font-weight:700">🙋 HR 自己招的' + (r.hr_name ? ` · ${esc(r.hr_name)}` : _refHrOf(r) ? ` · ${esc(_refHrOf(r))}<span style="font-weight:400;font-size:.7rem;color:#8b5cf6" title="编辑时没选是哪个 HR，按提交人算">（按提交人）</span>` : '') + '</span>' : person(r.foreman_name, r.foreman_phone, r.foreman_state ? ` · 📍 ${esc(r.foreman_state)}` : '')}${preWork && r.created_by ? `<div style="margin-top:3px">${_refWhoChip(r.created_by, '提交')}</div>` : ''}</div>
           <div class="ref-arrow">➜</div>
-          <div>${lbl('被介绍工人')}${person(r.worker_name, r.worker_phone, (r.worker_wage ? ` · <span style="color:#047857;font-weight:700">💵 ${esc(r.worker_wage)}</span>` : '') + attHtml)}${_refProfileChip(r)}</div>
+          <div>${lbl('被介绍工人')}${person(r.worker_name, r.worker_phone, (r.worker_wage ? ` · <span style="color:#047857;font-weight:700">💵 ${esc(r.worker_wage)}</span>` : '') + attHtml)}${_refProfileChip(r)}${_refTransferChip(r)}</div>
         </div>
         <div>${lbl('工作仓库')}<div style="font-weight:700;font-size:.84rem;color:#0f172a;line-height:1.3">${esc(whMain)}</div>
           ${whSub ? `<div style="font-size:.74rem;color:var(--g500);line-height:1.3">${esc(whSub)}</div>` : ''}${r.job_title ? `<div style="font-size:.72rem;color:#7c3aed;margin-top:2px">📌 ${esc(r.job_title)}</div>` : ''}</div>
@@ -4690,10 +4726,12 @@ async function openRefAdd(id) {
   _raFeeUnitTouched = !!r;
   document.getElementById('raDesc').value = r ? r.description || '' : '';
   document.getElementById('raHrSelf').checked = !!(r && r.hr_self);
+  document.getElementById('raTransfer').checked = !!(r && r.transfer);
   _raHrName = r && r.hr_self ? r.hr_name || '' : '';
   raHrSelfSw();
   document.getElementById('raFiles').value = '';
   document.getElementById('raWorkerHits').innerHTML = '';
+  _raSamePhoneHint(r ? String(r.worker_phone || '').replace(/\D/g, '') : '');
   _raHits = {};
   raRenderOldFiles();
   document.getElementById('refAddModal').style.display = 'flex';
@@ -4978,6 +5016,7 @@ function raPhoneLookup(inputId, boxId, kind) {
   clearTimeout(_raLkT[inputId]);
   const box = document.getElementById(boxId);
   const digits = document.getElementById(inputId).value.replace(/\D/g, '');
+  if (kind === 'worker') _raSamePhoneHint(digits);
   if (digits.length < 4) { box.innerHTML = ''; return; }
   _raLkT[inputId] = setTimeout(async () => {
     let r;
@@ -4991,12 +5030,25 @@ function raPhoneLookup(inputId, boxId, kind) {
       : '';
   }, 350);
 }
+// 新增 / 编辑介绍: 被介绍人手机号跟之前的介绍一样 → 提醒是不是换仓库 (保存后列表里也会提醒审核)
+function _raSamePhoneHint(digits) {
+  let el = document.getElementById('raSamePhone');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'raSamePhone';
+    document.getElementById('raWorkerHits').after(el);
+  }
+  const prev = digits.length >= 10 ? _refList.filter(x => x.id !== _refEditId && _refPh10(x.worker_phone) === digits.slice(-10)) : [];
+  el.innerHTML = prev.length ? `<div style="margin:0 0 .5rem;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:.35rem .6rem;font-size:.76rem;line-height:1.6">
+    <b style="color:#c2410c">⚠ 这个手机号之前介绍过</b>${prev.map(x => `<div style="color:var(--g500)">· #${x.id} ${esc(_refPrevTxt(x))}</div>`).join('')}
+    <div style="color:#9a3412">是换仓库的话勾上上面的「🔁 换仓库」；保存后列表里也会提醒审核。</div></div>` : '';
+}
 function raPickPhoneHit(boxId, i, kind) {
   const m = (_raHits[boxId] || [])[i];
   if (!m) return;
   document.getElementById('raWorkerName').value = m.name || '';
   document.getElementById('raWorkerPhone').value = m.phone || '';
   document.getElementById(boxId).innerHTML = '';
+  _raSamePhoneHint(String(m.phone || '').replace(/\D/g, ''));
 }
 // 选岗位 → 仓库跟着对应上: 岗位的公司/地址能对上仓库名单的直接选中,
 // 对不上的自动切「新仓库」并把公司名/地址填好; 之后仍可手动改。
@@ -5186,6 +5238,7 @@ async function submitRefAdd() {
     fd.append('description', document.getElementById('raDesc').value.trim());
     fd.append('hr_self', hrSelf ? '1' : '0');
     fd.append('hr_name', hrSelf ? _raHrName : '');
+    fd.append('transfer', document.getElementById('raTransfer').checked ? '1' : '0');
     if (_refEditId && _raRemove.size) fd.append('remove_attachments', JSON.stringify([..._raRemove]));
     [...document.getElementById('raFiles').files].forEach(f => fd.append('invoice', f));
     const r = await fetch(_refEditId ? '/api/acct/referrals/' + _refEditId : '/api/acct/referrals',
