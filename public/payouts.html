@@ -52,6 +52,9 @@ input,select,textarea{padding:.38rem .5rem;border:1px solid var(--g300);border-r
 .rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:8px;padding:10px}
 .row{border:1px solid var(--g200);border-left:4px solid var(--g300);border-radius:10px;padding:.55rem .65rem;font-size:.8rem;display:flex;flex-direction:column;gap:.35rem}
 .row.ready{border-left-color:#38bdf8}.row.generated{border-left-color:var(--amber);background:#fffdf5}.row.paid{border-left-color:var(--green);background:#f7fef9}.row.blocked{border-left-color:#fca5a5}.row.skip{opacity:.6}
+.row{position:relative}
+.row .drophint{display:none;position:absolute;inset:0;border:2px dashed var(--blue);border-radius:10px;background:rgba(224,242,254,.92);color:#075985;font-weight:800;font-size:.95rem;align-items:center;justify-content:center;z-index:2;pointer-events:none}
+.row.drop .drophint{display:flex}
 .row .top{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
 .row .nm{font-weight:800;font-size:.88rem}
 .row .amt{margin-left:auto;font-weight:800;color:#0f172a}
@@ -258,11 +261,14 @@ function rowHtml(v, r) {
     const thumbs = (p.proofs || []).map(f => `<span class="th"><img src="/api/acct/payouts/proof/${esc(f.file)}" title="${esc(f.by)} ${esc(fmtTime(f.at))}" onclick="viewImg(this.src)">${D.can_undo ? `<button title="删掉这张（删光了就回到待付款）" onclick="delProof(${p.id},'${esc(f.file)}')">×</button>` : ''}</span>`).join('');
     if (thumbs) body += `<div class="thumbs">${thumbs}</div>`;
     acts = `<button class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-green'} btn-sm" onclick="copyOne(${p.id})">📋 复制</button>
-      <label class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-blue'} btn-sm" style="cursor:pointer">📷 ${r.status === 'paid' ? '补传截图' : '上传付款截图 = 已付'}<input type="file" accept="image/*" multiple style="display:none" onchange="upload(${p.id},this)"></label>
+      <label class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-blue'} btn-sm" style="cursor:pointer">📷 ${r.status === 'paid' ? '补传截图' : '上传付款截图 = 已付'}<span style="font-weight:400;opacity:.85">（可拖进来）</span><input type="file" accept="image/*" multiple style="display:none" onchange="upload(${p.id},this)"></label>
       ${r.status === 'generated' ? `<button class="btn btn-outline btn-sm" onclick="cancelGen(${p.id})">↩ 撤销生成</button>` : ''}
       <input placeholder="备注（会写进 PDF）" value="${esc(p.note)}" style="flex:1;min-width:120px;font-size:.76rem;padding:.2rem .4rem" onchange="saveNote(${p.id},this.value)">`;
   }
-  return `<div class="row ${r.status}">
+  const drop = p && (r.status === 'generated' || r.status === 'paid')
+    ? ` ondragover="dragOn(event,this)" ondragleave="if(!this.contains(event.relatedTarget))dragOff(this)" ondrop="dropOn(event,this,${p.id})"` : '';
+  return `<div class="row ${r.status}"${drop}>
+    ${drop ? '<div class="drophint">📷 松手上传付款截图</div>' : ''}
     <div class="top"><span class="pill ${ST_CLS[r.status]}">${ST_LABEL[r.status]}</span><span class="nm">${esc(r.name)}</span>
       <span class="muted">${esc(D.method_label[p ? p.pay_method : r.method] || (r.method ? r.method : ''))}</span><span class="amt">${money(amt)}</span></div>
     ${body}
@@ -319,6 +325,18 @@ function shrinkImage(file) {
 async function upload(id, input) {
   const files = [...(input.files || [])];
   input.value = '';
+  uploadFiles(id, files);
+}
+// 把付款截图直接拖到卡片上
+function dragOn(ev, el) { if (![...(ev.dataTransfer.types || [])].includes('Files')) return; ev.preventDefault(); el.classList.add('drop'); }
+function dragOff(el) { el.classList.remove('drop'); }
+function dropOn(ev, el, id) {
+  ev.preventDefault(); dragOff(el);
+  const files = [...(ev.dataTransfer.files || [])].filter(f => /^image\//.test(f.type));
+  if (!files.length) return toast('只能拖图片', true);
+  uploadFiles(id, files);
+}
+async function uploadFiles(id, files) {
   if (!files.length) return;
   let n = 0;
   for (const f of files) {
@@ -370,6 +388,9 @@ async function downloadPdf() {
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   } finally { btn.disabled = false; btn.textContent = '📄 下载付款情况 PDF'; }
 }
+// 图片拖到卡片外面松手: 别让浏览器直接打开这张图
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => e.preventDefault());
 load();
 </script>
 </body>

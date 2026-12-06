@@ -9505,6 +9505,8 @@ function _isChangeRequest(req) {
   // 换号申请 / 批准本身就是一道审批, director 批准时不能再被拦去等审批
   if (p === '/api/device-sms/my-line' || p.startsWith('/api/device-sms/line-requests')) return false;
   if (_isWobGustoWork(req, p)) return false;
+  // director 在新员工入职页 (/onboarding、/gusto-mails) 算 admin: 注册审批、谁能看这页、邮箱同步设置、确认邮件也直接生效
+  if (req.userRole === 'admin' && p.startsWith('/api/acct/onboarding')) return false;
   if (_isReferralWork(req, p)) return false;
   if (_isCnPayWork(req, p)) return false;
   // 打开银行交易标注: 这个 POST 是「找到或新建」, 已经有标注时只是读出来、什么都不改 ——
@@ -9543,8 +9545,9 @@ function _isCsSmsSend(req, p) {
   }
   return false;
 }
-// 总监做新员工入职 (/onboarding) 的 Gusto 板块不用审批: 付款方式、关联档案 / Gusto、通过 / 否掉系统匹配、
-// 清单打勾、邮件关联 / 忽略、银行提醒、粘贴邮件都直接生效, 不会卡住下一步。注册审批、权限、邮箱设置仍要审批。
+// 「所有修改需要审批」的账号 (比如客服) 做新员工入职 (/onboarding) 的 Gusto 板块不用审批: 付款方式、关联档案 / Gusto、通过 / 否掉系统匹配、
+// 清单打勾、邮件关联 / 忽略、银行提醒、粘贴邮件都直接生效, 不会卡住下一步 (不是 admin 的要 admin / director 确认)。
+// director 在这一页上什么都直接生效 (见 _isChangeRequest)。
 function _isWobGustoWork(req, p) {
   if (req.method !== 'POST') return false;
   return /^\/api\/acct\/onboarding\/[^/]+$/.test(p)
@@ -10739,7 +10742,11 @@ app.get('/api/approvals', requireAdmin, (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.post('/api/approvals/:id', requireAdmin, async (req, res) => {
-  if (!_approverOk(req)) return res.status(403).json({ error: '只有 staff / admin 能审批' });
+  if (!_approverOk(req)) {
+    // director 能审批新员工入职页 (/onboarding、/gusto-mails) 上的修改, 别的页面的还是 staff / admin
+    const pc = req.userRole === 'admin' ? db.prepare('SELECT path FROM pending_changes WHERE id=?').get(req.params.id) : null;
+    if (!pc || !String(pc.path || '').startsWith('/api/acct/onboarding')) return res.status(403).json({ error: '只有 staff / admin 能审批（director 能审批新员工入职页的修改）' });
+  }
   try {
     // 系统自动当「重复」关掉的, 觉得关错了可以恢复成等审批 (恢复的不会再被自动关)
     if (req.body && req.body.reopen) {
@@ -47831,10 +47838,14 @@ const requireWobView = requireRole('accounting', 'cs', 'admin', 'staff', 'manage
 const requireWobWrite = (req, res, next) => (['accounting', 'cs', 'admin', 'manager', 'onboarding'].includes(req.userRole) || req.wobApprover)
   ? next() : res.status(403).json({ error: 'Permission denied' });
 // 这次审核算不算 admin 审核的: admin 自己点的, 或者 admin 同意了别人提交的修改 → 返回 admin 的名字。
-// director (admin 账号但「所有修改需要审批」) 做入职 Gusto 板块不用审批、直接生效, 但不算 admin 审核, 还要 admin 确认
-const _wobAdminOk = req => req.userRole === 'admin' && !req.needsApproval && !req.isApprovalReplay ? (req.userName || 'admin')
-  : (req.replayDecider && req.replayDecider.role === 'admin' && !req.replayDecider.needs_approval ? req.replayDecider.name || 'admin' : '');
-const _wobCanApprove = req => ['admin', 'manager'].includes(req.userRole) || !!req.wobApprover || !!req.replayWobApprover;
+// director (admin 账号但「所有修改需要审批」) 在新员工入职页算 admin: 自己做的直接算确认过, 也能确认 / 审批这一页上所有别人的修改。
+// (以前 director 做的、还在「等 admin 确认」的不会自动变成确认过, 要 admin / director 点确认)
+const _wobAdminOk = req => req.userRole === 'admin' && !req.isApprovalReplay ? (req.userName || 'admin')
+  : (req.replayDecider && req.replayDecider.role === 'admin' ? req.replayDecider.name || 'admin' : '');
+// 能审核系统匹配 (通过 / 否掉)、关联邮件、处理银行提醒的: admin (含 director)、manager、客服 (cs, 现在是以前 director 的权限: 直接生效, 但要 admin / director 确认)
+const _wobCanApprove = req => ['admin', 'manager', 'cs'].includes(req.userRole) || !!req.wobApprover || !!req.replayWobApprover;
+// 能审批新员工入职页上「所有修改需要审批」账号提交的修改: staff / admin, 加上 director
+const _wobChangeDecider = req => _approverOk(req) || req.userRole === 'admin';
 
 // ── Zelle / Cash App 截图: 登记账号必须上传截图, AI 读出账号和户主名字填上 (避免打错字) ──
 const _wobShotDir = path.join(dataDir, 'onboarding-shots');
@@ -48094,7 +48105,7 @@ app.get('/api/acct/onboarding', requireAdmin, requireWobView, (req, res) => {
   try {
     const { list, unmatched, bank } = _wobScoped(req);
     // admin: 别人 (director / manager) 关联、等你确认的 Gusto 邮件也算「👤 待审核」
-    const canConfirm = req.userRole === 'admin' && !req.needsApproval;
+    const canConfirm = req.userRole === 'admin';   // 含 director
     if (canConfirm) for (const w of list) if (w.email_confirm) { w.pending_review += w.email_confirm; w.review_people += w.email_confirm; }
     if (canConfirm) for (const w of list) if (w.pay_confirm) { w.pending_review++; w.review_people++; }
     if (canConfirm) for (const w of list) if (w.step_confirm) { w.pending_review++; w.review_people++; }
@@ -48193,10 +48204,10 @@ app.get('/api/acct/onboarding', requireAdmin, requireWobView, (req, res) => {
       can_approve: _wobCanApprove(req),
       can_confirm: canConfirm,
       // 「所有修改需要审批」账号提交、还没审批的入职页修改 (审批人和提交人自己看得到); 审批走 /api/approvals/:id
-      pending_changes: (_approverOk(req) || req.needsApproval) ? _wobPendingChanges().filter(c => _approverOk(req) || c.user_id === req.userId) : [],
-      can_decide_changes: _approverOk(req),
+      pending_changes: (_wobChangeDecider(req) || req.needsApproval) ? _wobPendingChanges().filter(c => _wobChangeDecider(req) || c.user_id === req.userId) : [],
+      can_decide_changes: _wobChangeDecider(req),
       // 最近 7 天系统当「重复提交」自动关掉的入职修改 (页面上提一句, 去待审批页能看 / 恢复)
-      dup_closed: _approverOk(req) ? db.prepare(`SELECT COUNT(*) AS n FROM pending_changes WHERE status='duplicate' AND path LIKE '/api/acct/onboarding%' AND decided_at >= ?`).get(new Date(Date.now() - 7 * 86400000).toISOString()).n : 0,
+      dup_closed: _wobChangeDecider(req) ? db.prepare(`SELECT COUNT(*) AS n FROM pending_changes WHERE status='duplicate' AND path LIKE '/api/acct/onboarding%' AND decided_at >= ?`).get(new Date(Date.now() - 7 * 86400000).toISOString()).n : 0,
       needs_approval: !!req.needsApproval,
       warehouse_options: _wobWarehouseOptions(req),
       can_open_invoice: req.userRole !== 'manager',
@@ -49314,7 +49325,7 @@ app.get('/api/acct/onboarding-mails', requireAdmin, requireWobView, (req, res) =
       (sentBy[r.event_id] = sentBy[r.event_id] || []).push({ to: r.to_addr, at: r.at, how: r.how });
     const rows = [];
     // 只有 admin 审核过的才算「已关联」: 记了 admin_ok_by, 或者 (以前的) 审核人本身是 admin 账号
-    // director (admin 账号但「所有修改需要审批」) 不算
+    // (以前 director 关联、还没确认的不自动算; 现在 director 关联的会直接记 admin_ok_by)
     const admins = new Set(db.prepare("SELECT username FROM admin_users WHERE role='admin' AND COALESCE(needs_approval,0)=0").all().map(u => u.username));
     for (const ev of db.prepare(`SELECT id, kind, name, date, subject, worker_key, review_by, review_at, rejected_keys, ignored_by, ignored_at,
         ack_by, ack_at, added_by, created_at, admin_ok_by, admin_ok_at, detail FROM gusto_email_events ORDER BY date DESC, id DESC`).all()) {
@@ -49341,13 +49352,12 @@ app.get('/api/acct/onboarding-mails', requireAdmin, requireWobView, (req, res) =
       .map(m => ({ id: 'm' + m.message_id, kind: 'other', label: '其他 Gusto 邮件', name: '', date: String(m.received_at || '').slice(0, 10), subject: m.subject, status: 'na', sent: [] }));
     const cfg = _mailHookCfg();
     res.json({ rows: rows.concat(other), mail_sync: { last_at: cfg.last_at || '', last_auto_at: cfg.last_auto_at || '', backfill_done_at: cfg.backfill_done_at || '' },
-      forward_to: req.userRole === 'admin' ? (cfg.forward_to || []) : [], is_admin: req.userRole === 'admin', can_confirm: req.userRole === 'admin' && !req.needsApproval });
+      forward_to: req.userRole === 'admin' ? (cfg.forward_to || []) : [], is_admin: req.userRole === 'admin', can_confirm: req.userRole === 'admin' });   // 含 director
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // admin 确认别人 (manager / director) 关联的邮件: ok=true 记上 admin 审核; ok=false 关联错了, 取消关联并记下不是这个人
 app.post('/api/acct/onboarding-mails/:id/confirm', requireAdmin, requireRole('admin'), (req, res) => {
   try {
-    if (req.needsApproval) return res.status(403).json({ error: '要 admin 确认（director 关联的就是等 admin 确认）' });
     const ev = db.prepare('SELECT id, kind, name, date, worker_key, rejected_keys FROM gusto_email_events WHERE id=?').get(parseInt(req.params.id, 10) || 0);
     if (!ev) return res.status(404).json({ error: '找不到这封邮件' });
     if (!ev.worker_key) return res.status(400).json({ error: '这封邮件已经没有关联了，刷新再看' });
