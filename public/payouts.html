@@ -294,7 +294,7 @@ function carHtml(r) {
   if (c.auto && !CAR_EDIT.has(id)) {
     const h = Math.round(c.hours * 100) / 100;
     return `<div class="car ok">🚗 车补 <b>${c.days}</b> 天 × $${c.rate} = <b>${tot(c.days)}</b>
-      <span class="muted">${c.confirmed ? `· ${esc(c.by)} ${esc(fmtTime(c.at))} 手动改的（自动算是 ${c.auto_days} 天）` : `· Elogistek 自动：工时 ${h} ÷ 8 = ${Math.floor(h / 8)} 天${Math.floor(h / 8) > 7 ? '，最多算 7 天' : ''}`}</span>${note}
+      <span class="muted">${c.confirmed ? `· ${esc(c.by)} ${esc(fmtTime(c.at))} 手动改的（自动算是 ${c.auto_days} 天）` : `· Elogistek 自动：工时 ${h} ÷ 8 = ${Math.round(h / 8 * 100) / 100} → 四舍五入 ${Math.round(h / 8)} 天${Math.round(h / 8) > 7 ? '，最多算 7 天' : ''}`}</span>${note}
       ${paid ? '' : `<button class="btn btn-outline btn-sm" onclick="CAR_EDIT.add('${id}');renderList()">改天数</button>${c.confirmed ? `<button class="btn btn-outline btn-sm" onclick="carReset('${esc(r.key)}','${c.week}')">恢复自动</button>` : ''}`}</div>`;
   }
   if (c.days != null && !CAR_EDIT.has(id)) return `<div class="car ok">🚗 车补 这周 <b>${c.days}</b> 天 × $${c.rate} = <b>${tot(c.days)}</b> <span class="muted">· ${esc(c.by)} ${esc(fmtTime(c.at))} 确认</span>${note}

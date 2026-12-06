@@ -47563,8 +47563,12 @@ function _wobPhoneIndex() {
 }
 
 // Zelle 账号列表 (兼容旧的单账号两列)
-// Elogistek 发票的车补天数: (常规 + 加班) / 8 取整, 最多 7 天 (同一张发票的几行合起来)
-function _wobCarHours(lines) {
+// Elogistek 发票的车补天数: (常规 + 加班) / 8 四舍五入, 最多 7 天 (同一张发票的几行合起来);
+// 付款清单 / 入职页手动改过的那一周 (worker_car_weeks) 用改过的天数
+function _wobCarHours(lines, key) {
+  if (!(lines || []).some(l => /elogist/i.test(String(l.company || '')))) return [];
+  const carW = new Map();
+  try { for (const c of db.prepare('SELECT * FROM worker_car_weeks WHERE name_key=?').all(key)) carW.set(c.name_key + '|' + c.week, c); } catch (e) {}
   const by = new Map();
   for (const l of lines || []) {
     if (!/elogist/i.test(String(l.company || ''))) continue;
@@ -47574,7 +47578,11 @@ function _wobCarHours(lines) {
   }
   const r2 = n => Math.round(n * 100) / 100;
   return [...by.values()].sort((a, b) => b.period_end.localeCompare(a.period_end)).slice(0, 4)
-    .map(x => ({ ...x, reg: r2(x.reg), ot: r2(x.ot), hours: r2(x.hours), days: Math.min(7, Math.floor(x.hours / 8)) }));
+    .map(x => {
+      const week = wob.weekStart(x.period_end), auto = Math.min(7, Math.round(x.hours / 8)), c = carW && carW.get(key + '|' + week);
+      return { ...x, reg: r2(x.reg), ot: r2(x.ot), hours: r2(x.hours), week, auto_days: auto, days: c ? c.days : auto, rate: c ? c.rate : 15,
+        manual: c ? { by: c.by || '', at: c.at || '' } : null };
+    });
 }
 function _wobZelle(row) {
   const list = _wobJson(row && row.zelle_accounts, []);
@@ -47732,7 +47740,7 @@ function _wobBuild() {
       pay_method2: s.pay_method && s.pay_method2 ? s.pay_method2 : '', pay_split: s.pay_method && s.pay_method2 ? _wobJson(s.pay_split, null) : null,
       car_allow: _wobJson(s.car_allow, null),
       // Elogistek 的发票车补按工时自动算: 最近 4 张的工时 → 天数, 页面上给人看
-      car_hours: _wobCarHours(p.lines),
+      car_hours: _wobCarHours(p.lines, p.key),
       zelle_accounts: _wobZelle(s).filter(z => !['cashapp', 'ach', 'check'].includes(z.type)), cashapp_accounts: _wobZelle(s).filter(z => z.type === 'cashapp'),
       ach_accounts: _wobZelle(s).filter(z => z.type === 'ach'), check_accounts: _wobZelle(s).filter(z => z.type === 'check'),
       pay_history: _wobJson(s.pay_history, []), pay_since: s.pay_since || '',
@@ -49250,7 +49258,7 @@ function _payRows(invs) {
     if (ca && ca.rate > 0) {
       const wk = weekOf(key, week), c = carWeeks.get(k), el = wk.find(x => _payCarAuto(x.company));
       if (el) {
-        const auto = Math.min(7, Math.floor(el.hours / 8));
+        const auto = Math.min(7, Math.round(el.hours / 8));
         r = { inv_id: el.id, auto: true, auto_days: auto, hours: el.hours, rate: c ? c.rate : _PAY_CAR_RATE, days: c ? c.days : auto, confirmed: !!c };
       } else r = { inv_id: wk[0] ? wk[0].id : null, auto: false, default_days: ca.days, rate: c ? c.rate : ca.rate, days: c ? c.days : null, confirmed: !!c };
       Object.assign(r, { week, by: c ? c.by : '', at: c ? c.at : '', other_invoices: Math.max(0, wk.length - 1) });
