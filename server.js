@@ -49920,6 +49920,138 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, a
   } catch (e) { if (!res.headersSent) res.status(500).json({ error: e.message }); }
 });
 
+// ---- AI 核对付款截图: 同一份资料 (每个人应付 / 记下的付款 / 上传的截图) 给 Claude、ChatGPT、Muse 各看一遍, 找不对的地方 ----
+// ChatGPT: OPENAI_API_KEY (+ OPENAI_CHECK_MODEL); Muse: MUSE_API_KEY (+ MUSE_MODEL, 默认 muse-spark-1.2; MUSE_API_URL 默认 Meta 官方地址)
+db.exec(`CREATE TABLE IF NOT EXISTS payout_ai_check (
+  invoice_id INTEGER NOT NULL, engine TEXT NOT NULL, hash TEXT NOT NULL, result TEXT, at TEXT, by TEXT DEFAULT '',
+  PRIMARY KEY (invoice_id, engine)
+)`);
+const _AIC_ENGINES = [
+  { id: 'claude', label: 'Claude', ok: () => !!process.env.ANTHROPIC_API_KEY, model: () => process.env.ANTHROPIC_CHECK_MODEL || process.env.ANTHROPIC_VISION_MODEL || 'claude-sonnet-5-5' },
+  { id: 'chatgpt', label: 'ChatGPT', ok: () => !!process.env.OPENAI_API_KEY, model: () => process.env.OPENAI_CHECK_MODEL || 'gpt-5',
+    url: () => process.env.OPENAI_API_URL || 'https://api.openai.com/v1/chat/completions', key: () => process.env.OPENAI_API_KEY },
+  // Muse = Meta 的 Muse Spark (Meta Model API, dev.meta.ai 申请 key; OpenAI 兼容)
+  { id: 'muse', label: 'Muse', ok: () => !!process.env.MUSE_API_KEY, model: () => process.env.MUSE_MODEL || 'muse-spark-1.2',
+    url: () => process.env.MUSE_API_URL || 'https://api.meta.ai/v1/chat/completions', key: () => process.env.MUSE_API_KEY },
+];
+function _aicFacts(id) {
+  const v = _payRows(_payInvoices('AND id=?', [id]))[0];
+  if (!v) return null;
+  const imgs = [], people = [];
+  v.rows.forEach((r, ri) => {
+    const p = r.payout || {}, pays = p.payments || [];
+    const person = { n: ri + 1, name: r.name, status: r.status === 'paid' ? '已付清' : pays.length ? '部分付款' : r.status === 'generated' ? '已生成没付' : '还没生成',
+      invoice_amount: r.amount, formula: r.formula || '', due: p.amount != null ? Number(p.amount) : null, actual_recorded: p.actual_amount != null ? Number(p.actual_amount) : null,
+      method: r.method_text || '', account_on_file: r.account || '', check_no: p.check_no || '', paid_at: p.paid_at || '', note: p.note || '',
+      car: r.car && r.car.days > 0 ? `${r.car.days} 天 × $${r.car.rate}` : '', rule: r.rule ? r.rule.note : '',
+      adjusts: (r.adjusts || []).map(a => `${a.amount > 0 ? '+' : ''}${a.amount} ${a.note || ''}`.trim()),
+      payments: pays.map((pay, i) => ({ no: i + 1, amount: pay.amount, full: !!pay.full, by: pay.by, at: String(pay.at || '').slice(0, 16), screenshots: [] })) };
+    pays.forEach((pay, i) => (pay.files || []).forEach(x => {
+      if (!_payProofOk(x.file)) return;
+      let buf = null; try { buf = fs.readFileSync(path.join(_payProofDir, x.file)); } catch (e) {}
+      if (!buf) return;
+      const tag = `图${imgs.length + 1}`;
+      imgs.push({ tag, file: x.file, buf, mt: /\.pdf$/.test(x.file) ? 'application/pdf' : /\.png$/.test(x.file) ? 'image/png' : 'image/jpeg', who: r.name, pay_no: i + 1 });
+      person.payments[i].screenshots.push(tag);
+    }));
+    people.push(person);
+  });
+  const facts = { invoice_number: v.invoice_number, company: v.company, period: `${v.period_start} ~ ${v.period_end}`, people };
+  const hash = require('crypto').createHash('sha256').update(JSON.stringify(facts) + imgs.map(i => i.file).join(',')).digest('hex').slice(0, 24);
+  return { v, facts, imgs, hash };
+}
+function _aicPrompt(facts, imgs) {
+  return `你是工资付款的核对员。下面是一张客户发票上每个员工的工资付款记录（系统里记的），后面附了付款时上传的截图（图1、图2…，每张都写了是谁的第几笔付款）。
+请逐个人核对，只输出 JSON，不要别的内容：
+{"summary":"一两句中文总结：整体对不对、最要紧的问题","rows":[{"n":员工序号,"name":"名字","verdict":"ok|warn|bad","issues":["每条一个具体问题，中文"],"seen":[{"img":"图几","payee":"截图上的收款人","amount":截图上的金额数字,"date":"截图上的日期","method":"Zelle/支票/Cash App/银行转账/其他","ref":"支票号或交易号"}]}]}
+要核对的：
+1. 截图上的收款人是不是这个员工（名字拼写差一点可以，完全不是同一个人就是 bad）；账号 / 电话 / 支票号跟 account_on_file、check_no 对不对得上。
+2. 截图上的金额跟这一笔记下的 amount 一样不一样；全部付款加起来跟 due（应付）/ actual_recorded 差多少；标了「全部付清」但钱不够、或者多付了，要写出来。
+3. 截图是不是付款成功的凭证（不是待处理、取消、失败、只是收款信息页面）；日期在不在这个账期之后的合理时间。
+4. 同一张截图被放到两个人或者两笔付款上、截图看不清、或者付了款却没截图，都写出来。
+5. 发票金额和应付不一样时，看 car（车补）、rule（内部工资规则）、adjusts（调整）能不能解释；解释不了就写出来。
+没问题的人 verdict 写 ok、issues 留空。看不清就说看不清，不要猜。
+资料：
+${JSON.stringify(facts, null, 1)}
+截图列表：
+${imgs.map(i => `${i.tag}：${i.who} 的第 ${i.pay_no} 笔付款`).join('\n') || '（没有截图）'}`;
+}
+async function _aicRun(eng, facts, imgs) {
+  const prompt = _aicPrompt(facts, imgs);
+  const MAX = 4.5 * 1024 * 1024;
+  const use = imgs.filter(i => i.buf.length <= MAX).slice(0, 40);
+  const skipped = imgs.filter(i => !use.includes(i)).map(i => i.tag);
+  let text = '';
+  const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 170000);
+  try {
+    if (eng.id === 'claude') {
+      const content = [];
+      for (const i of use) {
+        content.push({ type: 'text', text: `${i.tag}（${i.who} 第 ${i.pay_no} 笔）：` });
+        content.push(i.mt === 'application/pdf' ? { type: 'document', source: { type: 'base64', media_type: i.mt, data: i.buf.toString('base64') } }
+          : { type: 'image', source: { type: 'base64', media_type: i.mt, data: i.buf.toString('base64') } });
+      }
+      content.push({ type: 'text', text: prompt });
+      const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', signal: ctl.signal,
+        headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify({ model: eng.model(), max_tokens: 8000, messages: [{ role: 'user', content }] }) });
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((b.error && b.error.message) || 'HTTP ' + r.status);
+      text = (b.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+    } else {
+      // OpenAI 兼容格式 (ChatGPT / Muse): PDF 截图这里放不进去, 记下来
+      const content = [];
+      for (const i of use) {
+        if (i.mt === 'application/pdf') { skipped.push(i.tag + '(PDF)'); continue; }
+        content.push({ type: 'text', text: `${i.tag}（${i.who} 第 ${i.pay_no} 笔）：` });
+        content.push({ type: 'image_url', image_url: { url: `data:${i.mt};base64,${i.buf.toString('base64')}` } });
+      }
+      content.push({ type: 'text', text: prompt });
+      const r = await fetch(eng.url(), { method: 'POST', signal: ctl.signal,
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + eng.key() },
+        body: JSON.stringify({ model: eng.model(), messages: [{ role: 'user', content }] }) });
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((b.error && (b.error.message || b.error)) || 'HTTP ' + r.status);
+      text = ((((b.choices || [])[0] || {}).message || {}).content) || '';
+      if (Array.isArray(text)) text = text.map(c => c.text || '').join('');
+    }
+  } finally { clearTimeout(tm); }
+  let j = null; try { j = JSON.parse((String(text).match(/\{[\s\S]*\}/) || ['null'])[0]); } catch (e) {}
+  if (!j || !Array.isArray(j.rows)) return { error: '没按格式回答', raw: String(text).slice(0, 1500), skipped };
+  return { summary: String(j.summary || ''), rows: j.rows.map(x => ({ n: Number(x.n) || 0, name: String(x.name || ''), verdict: ['ok', 'warn', 'bad'].includes(x.verdict) ? x.verdict : 'warn',
+    issues: (Array.isArray(x.issues) ? x.issues : []).map(String).filter(Boolean), seen: Array.isArray(x.seen) ? x.seen.slice(0, 10) : [] })), skipped };
+}
+// GET: 拿上次跑的结果 (资料没变就还能用); POST: 跑 (force=1 不管有没有缓存都重跑)
+app.get('/api/acct/payouts/invoice/:id/ai-check', requireAdmin, requirePayout, (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10), f = _aicFacts(id);
+    if (!f) return res.status(404).json({ error: '找不到这张发票' });
+    const got = new Map(db.prepare('SELECT * FROM payout_ai_check WHERE invoice_id=?').all(id).map(r => [r.engine, r]));
+    res.json({ ok: true, invoice_number: f.v.invoice_number, people: f.facts.people.map(p => ({ n: p.n, name: p.name, status: p.status, due: p.due, invoice_amount: p.invoice_amount, shots: p.payments.reduce((a, x) => a + x.screenshots.length, 0) })),
+      images: f.imgs.length, engines: _AIC_ENGINES.map(e => { const g = got.get(e.id);
+        return { id: e.id, label: e.label, configured: e.ok(), model: e.ok() ? e.model() : '', at: g ? g.at : '', by: g ? g.by : '', stale: g ? g.hash !== f.hash : false, result: g ? _wobJson(g.result, null) : null }; }) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/acct/payouts/invoice/:id/ai-check', requireAdmin, requirePayout, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10), f = _aicFacts(id);
+    if (!f) return res.status(404).json({ error: '找不到这张发票' });
+    const want = String((req.body || {}).engine || '');
+    const eng = _AIC_ENGINES.find(e => e.id === want);
+    if (!eng) return res.status(400).json({ error: '不认识的 AI' });
+    if (!eng.ok()) return res.status(400).json({ error: `${eng.label} 还没配置 API key` });
+    const old = db.prepare('SELECT * FROM payout_ai_check WHERE invoice_id=? AND engine=?').get(id, eng.id);
+    if (old && old.hash === f.hash && !(req.body || {}).force) return res.json({ ok: true, cached: true, at: old.at, by: old.by, result: _wobJson(old.result, null) });
+    let result;
+    try { result = await _aicRun(eng, f.facts, f.imgs); } catch (e) { result = { error: e.name === 'AbortError' ? '超时了（3 分钟）' : e.message }; }
+    result.model = eng.model();
+    const at = new Date().toISOString();
+    if (!result.error) db.prepare(`INSERT INTO payout_ai_check (invoice_id, engine, hash, result, at, by) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(invoice_id, engine) DO UPDATE SET hash=excluded.hash, result=excluded.result, at=excluded.at, by=excluded.by`).run(id, eng.id, f.hash, JSON.stringify(result), at, req.userName || '');
+    res.json({ ok: true, at, by: req.userName || '', result });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.get('/api/acct/onboarding-mailhook', requireAdmin, requireWobView, (req, res) => {
   const cfg = _mailHookCfg();
   const isAdmin = req.userRole === 'admin';
