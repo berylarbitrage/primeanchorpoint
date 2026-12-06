@@ -669,6 +669,7 @@ function card(w, k) {
         <div class="lbl">怎么付${w.pend && w.pend.pay ? ' <span class="tag" style="text-transform:none;background:#fef3c7;color:#92400e">⏳ 等审批，下面可以先接着做</span>' : ''}${w.suggest && !w.pay_method ? ` <span style="text-transform:none;color:#0369a1;font-weight:400">· 建议 ${PM_LABEL[w.suggest.method] || w.suggest.method}（${esc(w.suggest.why)}）</span>` : ''}</div>
         <div class="pm" style="margin-bottom:.45rem">${pm}</div>
         ${splitBox(w, k, pdis)}
+        ${carBox(w, k, pdis)}
         ${payConfirm(w, k)}
         ${hasEmp(w) ? '' : '<div class="muted" style="margin:-.2rem 0 .4rem;color:#b45309">① 先关联员工档案（实在没有就备注特例），再选付款方式</div>'}
         ${zelleLine(w, k)}
@@ -990,7 +991,44 @@ function accBlock(w, k, m) {
   }
 }
 // 付款方式全称: 分两种方式付的写成「现金 + Zelle（Zelle 每周固定 $300，剩下的走现金）」
-function pmFull(w) { return (PM_LABEL[w.pay_method] || w.pay_method || '') + (w.pay_method2 ? ` + ${PM_SHORT[w.pay_method2] || w.pay_method2}（${splitDesc(w.pay_method, w.pay_method2, w.pay_split)}）` : ''); }
+function pmFull(w) { return (PM_LABEL[w.pay_method] || w.pay_method || '') + (w.pay_method2 ? ` + ${PM_SHORT[w.pay_method2] || w.pay_method2}（${splitDesc(w.pay_method, w.pay_method2, w.pay_split)}）` : '') + (w.car_allow ? ` · 🚗 ${carDesc(w.car_allow)}` : ''); }
+// 车补: 每周几天 × 每天多少钱 (付款清单每周还要确认那一周几天)
+function carDesc(c) { return c ? `车补 每周 ${c.days} 天 × $${c.rate}/天 = $${Math.round(c.days * c.rate * 100) / 100}/周` : ''; }
+const CAR = {};   // 正在编辑的车补: key → {days, rate}
+function carBox(w, k, pdis) {
+  const ed = CAR[w.key];
+  if (ed) {
+    const C = `CAR[D.rows[${k}].key]`;
+    const tot = Math.round((Number(ed.days) || 0) * (Number(ed.rate) || 0) * 100) / 100;
+    return `<div class="zbox" style="border-color:#fcd34d;background:#fffbeb">
+      <div style="font-size:.8rem;font-weight:800;color:#92400e;margin-bottom:.35rem">🚗 车补</div>
+      <div class="row" style="margin:0 0 .35rem;gap:.35rem;align-items:center;font-size:.85rem">每周
+        <input type="number" min="1" max="7" step="1" style="width:64px" value="${esc(ed.days)}" oninput="${C}.days=this.value" onchange="renderList()"> 天 ×
+        $<input type="number" min="0" step="0.01" style="width:80px" value="${esc(ed.rate)}" oninput="${C}.rate=this.value" onchange="renderList()"> /天
+        <b style="color:#92400e">${tot ? '= $' + tot + ' / 周' : ''}</b></div>
+      <div class="muted" style="margin-bottom:.35rem">付款清单每周自动加上车补（一周几张发票的只加在第一张）。每周都要在付款清单确认这周几天，默认是这里填的天数，可以改。</div>
+      <div class="row" style="margin:0;justify-content:flex-end;gap:.3rem">
+        <button class="btn btn-outline btn-sm" onclick="delete ${C};renderList()">取消</button>
+        <button class="btn btn-blue btn-sm" onclick="carSave(${k})">保存</button></div></div>`;
+  }
+  if (!w.pay_method || w.pay_method === 'skip') return '';
+  if (w.car_allow) return `<div class="row" style="margin:0 0 .4rem;gap:.3rem;align-items:center"><span class="tag" style="background:#fef3c7;color:#92400e">🚗 ${esc(carDesc(w.car_allow))}</span>
+    ${pdis ? '' : `<button class="btn btn-outline btn-sm" onclick="carEdit(${k})">修改</button><button class="btn btn-outline btn-sm" onclick="carOff(${k})">不要车补</button>`}</div>`;
+  return pdis ? '' : `<button class="btn btn-outline btn-sm" style="margin:0 0 .4rem" onclick="carEdit(${k})">＋ 车补</button>`;
+}
+function carEdit(k) { const w = D.rows[k], c = w.car_allow || {}; CAR[w.key] = { days: c.days || 5, rate: c.rate || '' }; EXP.add(w.key); renderList(); }
+function carOff(k) {
+  const w = D.rows[k];
+  confirmBox('不要车补了？', `<div style="font-size:.88rem"><b>${esc(w.name)}</b> 以后不加车补（原来：${esc(carDesc(w.car_allow))}）。已经确认过的周不变。</div>`, () => save(k, { car_allow: null }));
+}
+async function carSave(k) {
+  const w = D.rows[k], ed = CAR[w.key];
+  const days = Number(ed.days), rate = Math.round(Number(ed.rate) * 100) / 100;
+  if (!(days > 0 && days <= 7)) return toast('每周几天要填 1–7', true);
+  if (!(rate > 0)) return toast('填每天多少钱', true);
+  const ok = await save(k, { car_allow: { days, rate } });
+  if (ok) { delete CAR[w.key]; renderList(); }
+}
 // 两部分各叫什么: 同一种方式的带上账号
 function partName(m1, m2, sp, part) {
   const m = part === 2 ? m2 : m1;

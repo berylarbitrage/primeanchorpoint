@@ -65,6 +65,9 @@ pre.txt.dim{color:var(--g400)}
 .th{position:relative}
 .th img{width:52px;height:52px;object-fit:cover;border-radius:6px;border:1px solid #86efac;display:block;cursor:zoom-in}
 .th button{position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;border:none;background:#dc2626;color:#fff;font-size:.75rem;line-height:1;cursor:pointer;padding:0}
+.car{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem;background:#fffbeb;border:1px solid #fcd34d;color:#92400e;border-radius:6px;padding:.25rem .45rem;font-size:.78rem;margin:.15rem 0 .3rem}
+.car.ok{background:#fefce8;border-color:#fde68a}
+.car input{font-size:.78rem;padding:.1rem .3rem}
 .warn{background:#fff7ed;color:#9a3412;border:1px solid #fdba74;border-radius:6px;padding:.2rem .45rem;font-size:.74rem}
 .empty{text-align:center;color:var(--g500);padding:2rem}
 .modal{position:fixed;inset:0;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center;z-index:2000;padding:16px}
@@ -250,7 +253,7 @@ function rowHtml(v, r) {
   const p = r.payout;
   const amt = p ? p.amount : r.amount;
   let body = '', acts = '';
-  if (r.status === 'blocked') body = `<div class="muted" style="color:#991b1b">⛔ ${esc(r.reason)}</div><div class="muted">${esc(r.formula)}=${esc(String(r.amount))} · 去 <a href="/onboarding" target="_blank">新员工入职</a> 把付款方式定下来</div>`;
+  if (r.status === 'blocked') body = `<div class="muted" style="color:#991b1b">⛔ ${esc(r.reason)}</div><div class="muted">${esc(r.formula)}=${esc(String(r.amount))}${/^车补/.test(r.reason) ? ' · 在上面确认这周车补几天就能生成' : ` · 去 <a href="/onboarding" target="_blank">新员工入职</a> 把付款方式定下来`}</div>`;
   else if (r.status === 'skip') body = `<div class="muted">${esc(r.reason)}</div>`;
   else if (r.status === 'ready') body = `<pre class="txt dim">${esc(r.text)}</pre><div class="muted">生成后才能复制</div>`;
   else {
@@ -268,6 +271,7 @@ function rowHtml(v, r) {
       ${r.status === 'generated' ? `<button class="btn btn-outline btn-sm" onclick="cancelGen(${p.id})">↩ 撤销生成</button>` : ''}
       <input placeholder="备注（会写进 PDF）" value="${esc(p.note)}" style="flex:1;min-width:120px;font-size:.76rem;padding:.2rem .4rem" onchange="saveNote(${p.id},this.value)">`;
   }
+  if (r.car) body = carHtml(r) + body;
   const drop = p && (r.status === 'generated' || r.status === 'paid')
     ? ` ondragover="dragOn(event,this)" ondragleave="if(!this.contains(event.relatedTarget))dragOff(this)" ondrop="dropOn(event,this,${p.id})"` : '';
   return `<div class="row ${r.status}"${drop}>
@@ -279,6 +283,28 @@ function rowHtml(v, r) {
   </div>`;
 }
 
+// 车补: 每周确认这周几天 (默认入职页填的每周天数; 0 = 这周没有)
+function carHtml(r) {
+  const c = r.car, paid = r.status === 'paid';
+  const id = 'car_' + r.key.replace(/\W/g, '_') + c.week;
+  const days = c.days != null ? c.days : c.default_days;
+  const tot = v => '$' + (Math.round(v * c.rate * 100) / 100);
+  const note = c.other_invoices ? `<span class="muted">（这周还有 ${c.other_invoices} 张发票，车补只加在这张）</span>` : '';
+  if (c.days != null && !CAR_EDIT.has(id)) return `<div class="car ok">🚗 车补 这周 <b>${c.days}</b> 天 × $${c.rate} = <b>${tot(c.days)}</b> <span class="muted">· ${esc(c.by)} ${esc(fmtTime(c.at))} 确认</span>${note}
+    ${paid ? '' : `<button class="btn btn-outline btn-sm" onclick="CAR_EDIT.add('${id}');renderList()">改天数</button>`}</div>`;
+  return `<div class="car">🚗 车补 这周 <input id="${id}" type="number" min="0" max="7" step="1" value="${esc(days)}" style="width:56px"> 天 × $${c.rate}
+    <span class="muted">（默认每周 ${c.default_days} 天，这周不一样就改；没有就填 0）</span>${note}
+    <button class="btn btn-blue btn-sm" onclick="carConfirm('${esc(r.key)}','${c.week}','${id}')">✓ 确认这周</button>
+    ${c.days != null ? `<button class="btn btn-outline btn-sm" onclick="CAR_EDIT.delete('${id}');renderList()">取消</button>` : ''}</div>`;
+}
+const CAR_EDIT = new Set();
+async function carConfirm(key, week, id) {
+  const v = document.getElementById(id).value;
+  const j = await api('/api/acct/payouts/car', { method: 'POST', body: { key, week, days: v } });
+  if (j.error) return toast(j.error, true);
+  CAR_EDIT.delete(id);
+  toast('✓ 车补这周确认好了'); load();
+}
 function findPayout(id) { for (const v of D.invoices) for (const r of v.rows) if (r.payout && r.payout.id === id) return r; return null; }
 async function copyText(t) {
   try { await navigator.clipboard.writeText(t); return true; }
