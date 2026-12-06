@@ -48226,7 +48226,7 @@ function _wobBuild() {
     });
   }
   // 邮件事件按名字对到人也只是建议: 通过后 (worker_key) 才进清单; 否掉的人记在 rejected_keys
-  const events = db.prepare("SELECT id, kind, name, date, subject, worker_key, rejected_keys, review_by, ack_by, ack_at, ignored_by, ignored_at, added_by, created_at, detail, admin_ok_by, shared_keys FROM gusto_email_events ORDER BY date, id").all();
+  const events = db.prepare("SELECT id, kind, name, date, subject, worker_key, rejected_keys, review_by, ack_by, ack_at, ignored_by, ignored_at, added_by, created_at, detail, admin_ok_by, shared_keys, COALESCE(box,'') AS box FROM gusto_email_events ORDER BY date, id").all();
   // 跟 /gusto-mails 一样: admin 审核过的才算数 (记了 admin_ok_by, 或者以前审核人本身是 admin 账号); director / manager 关联的要 admin 再确认
   const okAdmins = new Set(db.prepare("SELECT username FROM admin_users WHERE role='admin' AND COALESCE(needs_approval,0)=0").all().map(u => u.username));
   // 每封发给过谁; 记录是后来才有的, 之前「邮箱自动同步」收到的新邮件当时自动转发过 (发给当时的转发名单, 具体是谁没记)
@@ -48240,7 +48240,7 @@ function _wobBuild() {
   const unmatched = [], bank = [];
   for (const ev of events) {
     const e = { id: ev.id, kind: ev.kind, name: ev.name, date: ev.date, subject: ev.subject, label: wob.EMAIL_KIND_LABEL[ev.kind] || ev.kind,
-      detail: _wobJson(ev.detail, null),
+      detail: _wobJson(ev.detail, null), box: ev.box, tax: ev.box === 'w2' ? 'W2' : '1099',
       sent: sentBy[ev.id] || (ev.added_by === '邮箱自动同步' ? [{ to: '转发名单', at: ev.created_at, guess: true }] : []) };
     // 银行信息邮件: 不进清单, 做成提醒 (对到人就标在那个人身上; 对不上的也照样提醒)
     if (ev.kind === 'bank_bad' || ev.kind === 'bank_updated') {
@@ -49386,9 +49386,9 @@ async function _wobNotifyBank() {
         return db.prepare(`SELECT name FROM partners WHERE id IN (${pids.map(() => '?').join(',')})`).all(...pids).some(p => companies.has(_canonCompanyName(p.name)));
       }).map(u => u.email);
       const who = w ? w.name : b.name;
-      const subject = `${_WOB_FWD_TAG} ⚠ 工人银行信息${b.kind === 'bank_bad' ? '有误' : '已被更新'}: ${who}`;
+      const subject = `${_wobFwdTag(b.box)} ⚠ 工人银行信息${b.kind === 'bank_bad' ? '有误' : '已被更新'}: ${who}`;
       const clears = b.clears && b.clears.length ? `之前还有 ${b.clears.length} 条「银行信息有误」提醒没处理，请到页面上确认要不要一起消除。\n` : '';
-      const text = `${_WOB_FWD_NOTE}${who} — ${b.label}（Gusto 邮件 ${b.date}）\n${b.subject}\n${_wobDetailText(b.detail) ? _wobDetailText(b.detail) + '\n' : ''}\n${clears}${w ? '' : '系统里没对上是哪个工人，请到页面上看。\n'}请到新员工入职页处理: ${base}/onboarding`;
+      const text = `${_wobFwdNote(b.box)}${who} — ${b.label}（Gusto 邮件 ${b.date}）\n${b.subject}\n${_wobDetailText(b.detail) ? _wobDetailText(b.detail) + '\n' : ''}\n${clears}${w ? '' : '系统里没对上是哪个工人，请到页面上看。\n'}请到新员工入职页处理: ${base}/onboarding`;
       for (const addr of [...new Set(to)]) { try { await sendEmail(addr, subject, text); } catch (e) { console.log('[onboarding] 提醒邮件失败:', e.message); } }
     }
   } catch (e) { console.log('[onboarding] 银行提醒失败:', e.message); }
@@ -49536,15 +49536,29 @@ db.exec(`CREATE TABLE IF NOT EXISTS gusto_mail_sends (
 try { db.exec(`CREATE INDEX IF NOT EXISTS idx_gusto_mail_sends_ev ON gusto_mail_sends(event_id, to_addr)`); } catch (e) {}
 const _wobSendMark = (eventId, to, how) => { try { if (eventId) db.prepare('INSERT INTO gusto_mail_sends (event_id, to_addr, how) VALUES (?,?,?)').run(eventId, String(to).toLowerCase(), how); } catch (e) {} };
 const _wobSentTo = db.prepare("SELECT 1 FROM gusto_mail_sends WHERE event_id=? AND to_addr=? LIMIT 1");
-function _mailHookCfg() {
-  try { const r = db.prepare("SELECT value FROM app_settings WHERE key='gusto_mail_hook'").get(); return r ? (JSON.parse(r.value) || {}) : {}; }
+// 邮箱同步可以有两个邮箱: '' = 1099 的 (原来那个), 'w2' = W2 的; 各自一个脚本链接 (token) 和状态,
+// 转发名单共用 1099 那个的设置。每封邮件记下是哪个邮箱来的 (box)
+const _MAIL_BOXES = ['', 'w2'];
+const _mailBoxKey = box => box === 'w2' ? 'gusto_mail_hook_w2' : 'gusto_mail_hook';
+function _mailHookCfg(box = '') {
+  try { const r = db.prepare("SELECT value FROM app_settings WHERE key=?").get(_mailBoxKey(box)); return r ? (JSON.parse(r.value) || {}) : {}; }
   catch (e) { return {}; }
 }
-function _mailHookSave(patch) {
-  const cfg = { ..._mailHookCfg(), ...patch };
-  db.prepare("INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES ('gusto_mail_hook', ?, CURRENT_TIMESTAMP)").run(JSON.stringify(cfg));
+function _mailHookSave(patch, box = '') {
+  const cfg = { ..._mailHookCfg(box), ...patch };
+  db.prepare("INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)").run(_mailBoxKey(box), JSON.stringify(cfg));
   return cfg;
 }
+// 这个邮箱的: 1099 / W2、公司名 (转发邮件里写)
+function _mailBoxInfo(box = '') {
+  const c = _mailHookCfg(box);
+  return box === 'w2' ? { tax: 'W2', company: c.company || '' } : { tax: '1099', company: c.company || 'Prime Anchor Point LLC' };
+}
+// 转发 Gusto 邮件都带上: 1099 / W2 + 公司名 (标题前缀 + 正文第一行)
+function _wobFwdTag(box) { const i = _mailBoxInfo(box); return `[入职 · ${i.tax}${i.company ? ' · ' + i.company : ''}]`; }
+function _wobFwdNote(box) { const i = _mailBoxInfo(box); return `备注：${i.tax} ${i.tax === 'W2' ? '员工' : '合同工'}${i.company ? ' · 公司：' + i.company : ''}\n\n`; }
+try { db.exec("ALTER TABLE gusto_email_events ADD COLUMN box TEXT DEFAULT ''"); } catch (e) {}
+try { db.exec("ALTER TABLE gusto_mail_seen ADD COLUMN box TEXT DEFAULT ''"); } catch (e) {}
 function _mailHookUrl(req, token) {
   const proto = req.headers['x-forwarded-proto'] || req.protocol;
   const base = (process.env.BASE_URL || '').replace(/\/$/, '') || `${proto}://${req.get('host')}`;
@@ -49552,32 +49566,36 @@ function _mailHookUrl(req, token) {
 }
 
 app.post('/api/hooks/gusto-mail', (req, res) => {
-  const cfg = _mailHookCfg();
+  // 按密钥认是哪个邮箱 (1099 / W2)
   const got = Buffer.from(String(req.query.t || req.get('x-hook-token') || ''));
-  const want = Buffer.from(String(cfg.token || ''));
-  if (!cfg.token || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(401).json({ error: 'bad token' });
+  const box = _MAIL_BOXES.find(bx => { const t = _mailHookCfg(bx).token; const want = Buffer.from(String(t || ''));
+    return t && got.length === want.length && crypto.timingSafeEqual(got, want); });
+  if (box === undefined) return res.status(401).json({ error: 'bad token' });
+  const cfg = _mailHookCfg();   // 转发名单用 1099 那个的
+  const save = p => _mailHookSave(p, box);   // 状态记在这个邮箱自己的设置里
   try {
     const msgs = (Array.isArray(req.body && req.body.messages) ? req.body.messages : []).slice(0, 200);
     // backfill = 脚本第一次把邮箱里以前的 Gusto 邮件全读一遍: 只记进系统, 不转发、不发提醒邮件;
     // 两周以前的银行信息邮件直接算已处理 (早就过去了), 两周内的照样在页面上提醒
     const backfill = !!(req.body && req.body.backfill);
     // 脚本读完以前所有邮件时会发一次 backfill_done (页面上显示「以前的邮件已全部读完」)
-    if (req.body && req.body.backfill_done) _mailHookSave({ backfill_done_at: new Date().toISOString() });
+    if (req.body && req.body.backfill_done) save({ backfill_done_at: new Date().toISOString() });
     // 脚本版本 (旧版脚本不带, 没新邮件时也不报到) + 脚本自己报上来的出错信息
     const ver = String((req.body && req.body.version) || '').slice(0, 10);
     // 第 5 版起: 有没有装定时器、这次是不是定时器自动跑的
     const trig = req.body && typeof req.body.has_trigger === 'boolean' ? { has_trigger: req.body.has_trigger } : { has_trigger: null };
     if (req.body && req.body.auto) trig.last_auto_at = new Date().toISOString();
     if (req.body && req.body.error) {
-      _mailHookSave({ script_version: ver, ...trig, last_error: String(req.body.error).slice(0, 500), last_error_at: new Date().toISOString() });
+      save({ script_version: ver, ...trig, last_error: String(req.body.error).slice(0, 500), last_error_at: new Date().toISOString() });
       return res.json({ ok: true });
     }
-    _mailHookSave({ script_version: ver, ...trig, last_error: '', last_error_at: '' });
+    save({ script_version: ver, ...trig, last_error: '', last_error_at: '' });
     const oldCut = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
     // rescan = 第 6 版脚本第一次把以前「正文里才有名字」的银行有误邮件带正文重读一遍: 和 backfill 一样只记不转发
     const quiet = backfill || !!(req.body && req.body.rescan);
     const seen = db.prepare('SELECT kind FROM gusto_mail_seen WHERE message_id=?');
-    const mark = db.prepare('INSERT OR IGNORE INTO gusto_mail_seen (message_id, kind, name, subject, received_at) VALUES (?, ?, ?, ?, ?)');
+    const mark = db.prepare('INSERT OR IGNORE INTO gusto_mail_seen (message_id, kind, name, subject, received_at, box) VALUES (?, ?, ?, ?, ?, ?)');
+    const setBox = db.prepare('UPDATE gusto_email_events SET box=? WHERE kind=? AND name=? AND date=?');
     const remark = db.prepare('UPDATE gusto_mail_seen SET kind=?, name=? WHERE message_id=?');
     const ins = _wobEvIns(), upd = _wobEvDetail();
     const results = [];
@@ -49603,12 +49621,13 @@ app.post('/api/hooks/gusto-mail', (req, res) => {
           const n = ins.run(ev.kind, ev.name, ev.date, ev.subject, quiet ? '邮箱同步（历史邮件）' : '邮箱自动同步',
             quiet ? 'backfill' : '', oldBank ? '历史邮件（自动）' : '', oldBank ? new Date().toISOString() : '', det).changes;
           if (!n && det) upd.run(det, ev.kind, ev.name, ev.date);
+          if (n && box) setBox.run(box, ev.kind, ev.name, ev.date);
           inserted += n;
         }
         added += inserted;
         const ev = evs[0] || null;
         if (was) remark.run(ev.kind, evs.map(e => e.name).join(', ').slice(0, 200), id);
-        else mark.run(id, ev ? ev.kind : '', ev ? evs.map(e => e.name).join(', ').slice(0, 200) : '', subject, String(m.date || ''));
+        else mark.run(id, ev ? ev.kind : '', ev ? evs.map(e => e.name).join(', ').slice(0, 200) : '', subject, String(m.date || ''), box);
         // 同一天同一个人同一种邮件已经记过了 (Gusto 重复发 / 同一封在别的线程里) = 重复: 不再转发、不再算新的
         // 一封银行有误邮件里可能有好几个人: 每个人一条 (转发时每人一封)
         const fw = !!ev && !quiet && inserted > 0;
@@ -49618,39 +49637,36 @@ app.post('/api/hooks/gusto-mail', (req, res) => {
       }
     })();
     const newCount = results.filter(r => r.new).length;
-    _mailHookSave({ last_at: new Date().toISOString(), last_received: newCount, last_added: added,
+    save({ last_at: new Date().toISOString(), last_received: newCount, last_added: added,
       ...(newCount ? { last_new_at: new Date().toISOString() } : {}),
-      ...(backfill ? { backfill_at: new Date().toISOString(), backfill_total: (_mailHookCfg().backfill_total || 0) + results.filter(r => r.new).length } : {}) });
+      ...(backfill ? { backfill_at: new Date().toISOString(), backfill_total: (_mailHookCfg(box).backfill_total || 0) + results.filter(r => r.new).length } : {}) });
     if (added) setImmediate(_wobNotifyBank);
     const forwardList = [...new Set([...(cfg.forward_to || []), ..._wobSubscribers()])];
     // 第 4 版脚本起由系统直接发邮件给经理 (Gmail 转发占 Gmail 每天的发信额度, 收件人一多就被停);
     // 旧版脚本还是自己用 Gmail 转发, 系统只告诉它发给谁
     const serverSends = Number(ver) >= 4;
     const fwd = results.filter(r => r.forward);
-    if (serverSends && fwd.length && forwardList.length) setImmediate(() => _wobForwardMail(fwd, forwardList));
+    if (serverSends && fwd.length && forwardList.length) setImmediate(() => _wobForwardMail(fwd, forwardList, box));
     res.json({ ok: true, results: results.map(({ _subject, _date, _body, ...r }) => r), forward_to: serverSends ? '' : forwardList.join(','), added });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// 转发 Gusto 邮件都带上: 1099 合同工, 公司 Prime Anchor Point LLC (标题前缀 + 正文第一行)
-const _WOB_FWD_TAG = '[入职 · 1099 · Prime Anchor Point LLC]';
-const _WOB_FWD_NOTE = '备注：1099 合同工 · 公司：Prime Anchor Point LLC\n\n';
-// 入职相关的 Gusto 邮件 → 系统发给转发名单 (每封邮件一封, 带原邮件正文)
-async function _wobForwardMail(list, to) {
+// 入职相关的 Gusto 邮件 → 系统发给转发名单 (每封邮件一封, 带原邮件正文); box = 哪个邮箱来的 (1099 / W2)
+async function _wobForwardMail(list, to, box = '') {
   const base = (process.env.BASE_URL || '').replace(/\/$/, '');
   let ok = 0, fail = '';
   const evId = db.prepare('SELECT id FROM gusto_email_events WHERE kind=? AND name=? AND date=?');
   for (const r of list) {
     const ev = evId.get(r.kind, r.name, r._date) || {};
-    const subject = `${_WOB_FWD_TAG} ${r.label} · ${r.name} — ${r._subject}`.slice(0, 250);
-    const text = `${_WOB_FWD_NOTE}Gusto 邮件 ${r._date}: ${r._subject}\n\n${r._body ? r._body.trim() + '\n\n' : ''}— 到新员工入职页查看 / 处理: ${base}/onboarding`;
+    const subject = `${_wobFwdTag(box)} ${r.label} · ${r.name} — ${r._subject}`.slice(0, 250);
+    const text = `${_wobFwdNote(box)}Gusto 邮件 ${r._date}: ${r._subject}\n\n${r._body ? r._body.trim() + '\n\n' : ''}— 到新员工入职页查看 / 处理: ${base}/onboarding`;
     for (const addr of to) {
       let d; try { d = await sendEmailWithDetail(addr, subject, text); } catch (e) { d = { ok: false, error: e.message }; }
       if (d && d.ok) { ok++; _wobSendMark(ev.id, addr, 'auto'); }
       else { fail = `${addr}: ${(d && d.error) || '发送失败'}`; console.log('[onboarding] 转发 Gusto 邮件失败:', fail); }
     }
   }
-  _mailHookSave({ last_forward_at: new Date().toISOString(), last_forward_ok: ok, last_forward_error: fail.slice(0, 300) });
+  _mailHookSave({ last_forward_at: new Date().toISOString(), last_forward_ok: ok, last_forward_error: fail.slice(0, 300) }, box);
 }
 
 // 设置: 所有能看页面的人都能看状态; 生成/换 token、改转发地址只有 admin (token 也只给 admin 看)
@@ -50667,12 +50683,17 @@ app.post('/api/acct/payouts/invoice/:id/ai-check', requireAdmin, requirePayout, 
 });
 
 app.get('/api/acct/onboarding-mailhook', requireAdmin, requireWobView, (req, res) => {
-  const cfg = _mailHookCfg();
+  const box = req.query.box === 'w2' ? 'w2' : '';
+  const cfg = _mailHookCfg(box), main = _mailHookCfg();
   const isAdmin = req.userRole === 'admin';
   // 同一天同一个人同一种邮件只列一次 (重复的邮件不再列出来)
   const recent = db.prepare(`SELECT kind, name, MAX(subject) AS subject, MAX(received_at) AS received_at, MAX(created_at) AS created_at FROM gusto_mail_seen
-    WHERE kind!='' GROUP BY kind, LOWER(name), substr(received_at, 1, 10) ORDER BY MAX(created_at) DESC LIMIT 15`).all();
-  res.json({ configured: !!cfg.token, is_admin: isAdmin, forward_to: cfg.forward_to || [], subscribers: isAdmin ? _wobSubscribers() : [],
+    WHERE kind!='' AND COALESCE(box,'')=? GROUP BY kind, LOWER(name), substr(received_at, 1, 10) ORDER BY MAX(created_at) DESC LIMIT 15`).all(box);
+  // 两个邮箱各自的概况 (窗口上面的切换按钮用)
+  const boxes = _MAIL_BOXES.map(bx => { const c = _mailHookCfg(bx), i = _mailBoxInfo(bx); return { box: bx, tax: i.tax, company: i.company, configured: !!c.token, last_at: c.last_at || '' }; });
+  const info = _mailBoxInfo(box);
+  res.json({ box, tax: info.tax, company: info.company, boxes,
+    configured: !!cfg.token, is_admin: isAdmin, forward_to: main.forward_to || [], subscribers: isAdmin ? _wobSubscribers() : [],
     hook_url: isAdmin && cfg.token ? _mailHookUrl(req, cfg.token) : '',
     last_at: cfg.last_at || '', last_received: cfg.last_received || 0, last_added: cfg.last_added || 0,
     backfill_at: cfg.backfill_at || '', backfill_total: cfg.backfill_total || 0, last_new_at: cfg.last_new_at || '',
@@ -50680,7 +50701,7 @@ app.get('/api/acct/onboarding-mailhook', requireAdmin, requireWobView, (req, res
     script_version: cfg.script_version || '', last_error: cfg.last_error || '', last_error_at: cfg.last_error_at || '',
     has_trigger: cfg.has_trigger == null ? null : !!cfg.has_trigger, last_auto_at: cfg.last_auto_at || '',
     last_forward_at: cfg.last_forward_at || '', last_forward_ok: cfg.last_forward_ok || 0, last_forward_error: cfg.last_forward_error || '',
-    total_seen: db.prepare('SELECT COUNT(*) AS n FROM gusto_mail_seen').get().n, recent });
+    total_seen: db.prepare("SELECT COUNT(*) AS n FROM gusto_mail_seen WHERE COALESCE(box,'')=?").get(box).n, recent });
 });
 // 全部 Gusto 邮件 (单独页面 /gusto-mails 用): 每封的分类、有没有对上人 (关联)、发给过谁。
 // 入职相关的 (接受邀请 / 可以付款 / 银行) 带关联状态; 其他 Gusto 邮件 (工资单、通知…) 只列标题。
@@ -50704,7 +50725,7 @@ app.get('/api/acct/onboarding-mails', requireAdmin, requireWobView, (req, res) =
     // (以前 director 关联、还没确认的不自动算; 现在 director 关联的会直接记 admin_ok_by)
     const admins = new Set(db.prepare("SELECT username FROM admin_users WHERE role='admin' AND COALESCE(needs_approval,0)=0").all().map(u => u.username));
     for (const ev of db.prepare(`SELECT id, kind, name, date, subject, worker_key, review_by, review_at, rejected_keys, ignored_by, ignored_at,
-        ack_by, ack_at, added_by, created_at, admin_ok_by, admin_ok_at, detail, shared_keys FROM gusto_email_events ORDER BY date DESC, id DESC`).all()) {
+        ack_by, ack_at, added_by, created_at, admin_ok_by, admin_ok_at, detail, shared_keys, COALESCE(box,'') AS box FROM gusto_email_events ORDER BY date DESC, id DESC`).all()) {
       let status = 'none', worker = '', key = '', by = '', candidates = [];
       const adminOk = ev.admin_ok_by || (admins.has(ev.review_by) ? ev.review_by : '');
       const lk = () => adminOk ? 'linked' : 'confirm';
@@ -50719,13 +50740,13 @@ app.get('/api/acct/onboarding-mails', requireAdmin, requireWobView, (req, res) =
       else { status = 'unmatched'; candidates = ((um[ev.id] && um[ev.id].candidates) || []).map(c => c.name); }
       // manager 只看自己仓库的人 (对不上人的不给)
       if (scoped && !(key && nameOf[key])) continue;
-      rows.push({ id: ev.id, kind: ev.kind, label: wob.EMAIL_KIND_LABEL[ev.kind] || ev.kind, name: ev.name, date: ev.date, subject: ev.subject,
+      rows.push({ id: ev.id, tax: ev.box === 'w2' ? 'W2' : '1099', kind: ev.kind, label: wob.EMAIL_KIND_LABEL[ev.kind] || ev.kind, name: ev.name, date: ev.date, subject: ev.subject,
         detail: _wobJson(ev.detail, null), status, key, worker, by, shared: _wobShared(ev).map(x => nameOf[x.key] || x.key), admin_ok: ev.worker_key ? adminOk : '', admin_ok_at: ev.worker_key && adminOk ? (ev.admin_ok_at || ev.review_at || '') : '', candidates, ignored_by: ev.ignored_by || '', ack_by: ev.ack_by || '', ack_at: ev.ack_at || '',
         source: ev.added_by || '', sent: sentBy[ev.id] || (ev.added_by === '邮箱自动同步' ? [{ to: '转发名单', at: ev.created_at, guess: true }] : []) });
     }
     // 其他 Gusto 邮件 (不是入职相关的): 只有标题
-    const other = scoped ? [] : db.prepare(`SELECT message_id, subject, received_at FROM gusto_mail_seen WHERE COALESCE(kind,'')='' ORDER BY received_at DESC LIMIT 2000`).all()
-      .map(m => ({ id: 'm' + m.message_id, kind: 'other', label: '其他 Gusto 邮件', name: '', date: String(m.received_at || '').slice(0, 10), subject: m.subject, status: 'na', sent: [] }));
+    const other = scoped ? [] : db.prepare(`SELECT message_id, subject, received_at, COALESCE(box,'') AS box FROM gusto_mail_seen WHERE COALESCE(kind,'')='' ORDER BY received_at DESC LIMIT 2000`).all()
+      .map(m => ({ id: 'm' + m.message_id, tax: m.box === 'w2' ? 'W2' : '1099', kind: 'other', label: '其他 Gusto 邮件', name: '', date: String(m.received_at || '').slice(0, 10), subject: m.subject, status: 'na', sent: [] }));
     const cfg = _mailHookCfg();
     res.json({ rows: rows.concat(other), mail_sync: { last_at: cfg.last_at || '', last_auto_at: cfg.last_auto_at || '', backfill_done_at: cfg.backfill_done_at || '' },
       forward_to: req.userRole === 'admin' ? (cfg.forward_to || []) : [], is_admin: req.userRole === 'admin', can_confirm: req.userRole === 'admin' });   // 含 director
@@ -50777,7 +50798,7 @@ app.post('/api/acct/onboarding-mails/forward', requireAdmin, requireRole('admin'
     if (!to.length) return res.status(400).json({ error: '还没有转发名单：先在入职页「邮箱自动同步」里填转发给谁' });
     const ids = Array.isArray((req.body || {}).ids) ? new Set(req.body.ids.map(Number).filter(Boolean)) : null;
     const anySent = db.prepare('SELECT 1 FROM gusto_mail_sends WHERE event_id=? LIMIT 1');
-    const evs = db.prepare(`SELECT id, kind, name, date, subject, added_by, detail FROM gusto_email_events
+    const evs = db.prepare(`SELECT id, kind, name, date, subject, added_by, detail, COALESCE(box,'') AS box FROM gusto_email_events
       WHERE kind IN ('accepted','ready','bank_bad','bank_updated') AND COALESCE(ignored_at,'')='' ORDER BY date, id`).all()
       .filter(e => (!ids || ids.has(e.id)) && !anySent.get(e.id) && e.added_by !== '邮箱自动同步');   // 「邮箱自动同步」收到的当时已经自动转发过
     if ((req.body || {}).count_only) return res.json({ ok: true, count: evs.length, to });
@@ -50788,8 +50809,8 @@ app.post('/api/acct/onboarding-mails/forward', requireAdmin, requireRole('admin'
       const label = wob.EMAIL_KIND_LABEL[e.kind] || e.kind;
       for (const addr of to) {
         if (_wobSentTo.get(e.id, addr)) continue;
-        const d = await sendEmailWithDetail(addr, `${_WOB_FWD_TAG} ${label} · ${e.name} — ${e.subject}`.slice(0, 250),
-          `${_WOB_FWD_NOTE}Gusto 邮件 ${e.date}: ${e.subject}\n${_wobDetailText(_wobJson(e.detail, null)) ? '\n' + _wobDetailText(_wobJson(e.detail, null)) + '\n' : ''}\n（补发：系统只存了邮件标题，没有原邮件正文）\n\n— 新员工入职页: ${base}/onboarding\n— 全部 Gusto 邮件: ${base}/gusto-mails`).catch(err => ({ ok: false, error: err.message }));
+        const d = await sendEmailWithDetail(addr, `${_wobFwdTag(e.box)} ${label} · ${e.name} — ${e.subject}`.slice(0, 250),
+          `${_wobFwdNote(e.box)}Gusto 邮件 ${e.date}: ${e.subject}\n${_wobDetailText(_wobJson(e.detail, null)) ? '\n' + _wobDetailText(_wobJson(e.detail, null)) + '\n' : ''}\n（补发：系统只存了邮件标题，没有原邮件正文）\n\n— 新员工入职页: ${base}/onboarding\n— 全部 Gusto 邮件: ${base}/gusto-mails`).catch(err => ({ ok: false, error: err.message }));
         if (d && d.ok) { sent++; _wobSendMark(e.id, addr, 'resend'); } else fail = `${addr}: ${(d && d.error) || '发送失败'}`;
       }
     }
@@ -50825,7 +50846,7 @@ app.post('/api/acct/onboarding-mailhook/resend', requireAdmin, requireRole('admi
     const day = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '';
     const from = day((req.body || {}).from), until = day((req.body || {}).to_date);
     if (from && until && from > until) return res.status(400).json({ error: '开始日期不能晚于结束日期' });
-    const all = db.prepare(`SELECT id, kind, name, date, subject FROM gusto_email_events WHERE kind IN ('accepted','ready','bank_bad','bank_updated')
+    const all = db.prepare(`SELECT id, kind, name, date, subject, COALESCE(box,'') AS box FROM gusto_email_events WHERE kind IN ('accepted','ready','bank_bad','bank_updated')
       AND (? = '' OR date >= ?) AND (? = '' OR date <= ?) ORDER BY date DESC, id DESC`).all(from, from, until, until);
     // 已经发给过这个人的 (自动转发或者以前补发过) 跳过, 除非勾了「重复的也发」
     const force = !!(req.body && req.body.force);
@@ -50835,16 +50856,20 @@ app.post('/api/acct/onboarding-mailhook/resend', requireAdmin, requireRole('admi
     if (!rows.length) return res.status(400).json({ error: from || until ? '这个时间段没有入职相关的 Gusto 邮件' : '还没有入职相关的 Gusto 邮件' });
     const range = from || until ? `（${from || '最早'} ~ ${until || '现在'}）` : '';
     const base = (process.env.BASE_URL || '').replace(/\/$/, '');
-    const line = r => `${r.date} · ${wob.EMAIL_KIND_LABEL[r.kind] || r.kind} · ${r.name}\n    ${r.subject}`;
+    // 两个邮箱的混在一起汇总时, 每行前面写 1099 / W2
+    const boxes = [...new Set(rows.map(r => r.box || ''))], oneBox = boxes.length === 1 ? boxes[0] : null;
+    const line = r => `${oneBox === null ? `[${_mailBoxInfo(r.box).tax}] ` : ''}${r.date} · ${wob.EMAIL_KIND_LABEL[r.kind] || r.kind} · ${r.name}\n    ${r.subject}`;
+    const digTag = oneBox !== null ? _wobFwdTag(oneBox) : `[入职 · ${_MAIL_BOXES.map(bx => { const i = _mailBoxInfo(bx); return i.tax + (i.company ? ' ' + i.company : ''); }).join(' / ')}]`;
+    const digNote = oneBox !== null ? _wobFwdNote(oneBox) : `备注：${_MAIL_BOXES.map(bx => { const i = _mailBoxInfo(bx); return `${i.tax}${i.company ? ' = ' + i.company : ''}`; }).join('；')}（每行前面写了是哪个）\n\n`;
     let ok = 0, fail = '';
     const send = async (subject, text, ids) => { const d = await sendEmailWithDetail(to, subject, text).catch(e => ({ ok: false, error: e.message }));
       if (d && d.ok) { ok++; ids.forEach(id => _wobSendMark(id, to, mode === 'digest' ? 'resend-digest' : 'resend')); } else fail = (d && d.error) || '发送失败'; };
     if (mode === 'digest') {
-      await send(`${_WOB_FWD_TAG} Gusto 入职邮件汇总${range}（${rows.length} 封）`,
-        `${_WOB_FWD_NOTE}以下是系统里记下的所有入职相关 Gusto 邮件（新的在前）。系统只存了邮件标题，没有原邮件正文。\n\n${rows.map(line).join('\n\n')}\n\n— 新员工入职页: ${base}/onboarding`, rows.map(r => r.id));
+      await send(`${digTag} Gusto 入职邮件汇总${range}（${rows.length} 封）`,
+        `${digNote}以下是系统里记下的所有入职相关 Gusto 邮件（新的在前）。系统只存了邮件标题，没有原邮件正文。\n\n${rows.map(line).join('\n\n')}\n\n— 新员工入职页: ${base}/onboarding`, rows.map(r => r.id));
     } else {
-      for (const r of rows.slice(0, 300)) await send(`${_WOB_FWD_TAG} ${wob.EMAIL_KIND_LABEL[r.kind] || r.kind} · ${r.name} — ${r.subject}`.slice(0, 250),
-        `${_WOB_FWD_NOTE}Gusto 邮件 ${r.date}: ${r.subject}\n\n（补发：系统只存了邮件标题，没有原邮件正文）\n\n— 新员工入职页: ${base}/onboarding`, [r.id]);
+      for (const r of rows.slice(0, 300)) await send(`${_wobFwdTag(r.box)} ${wob.EMAIL_KIND_LABEL[r.kind] || r.kind} · ${r.name} — ${r.subject}`.slice(0, 250),
+        `${_wobFwdNote(r.box)}Gusto 邮件 ${r.date}: ${r.subject}\n\n（补发：系统只存了邮件标题，没有原邮件正文）\n\n— 新员工入职页: ${base}/onboarding`, [r.id]);
     }
     auditLog('gusto_mail_resend', req, { targetType: 'app_settings', targetId: 'gusto_mail_hook', details: { to, mode, from, until, count: rows.length, ok, fail } });
     if (!ok) return res.status(502).json({ error: '发送失败：' + fail });
@@ -50853,6 +50878,19 @@ app.post('/api/acct/onboarding-mailhook/resend', requireAdmin, requireRole('admi
 });
 app.post('/api/acct/onboarding-mailhook', requireAdmin, requireRole('admin'), (req, res) => {
   const b = req.body || {};
+  const box = b.box === 'w2' ? 'w2' : '';
+  // 公司名 (转发邮件里写): 两个邮箱各自填; W2 的生成链接前要先填
+  if (b.company !== undefined) {
+    const co = String(b.company || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (box === 'w2' && !co) return res.status(400).json({ error: '先填 W2 那边的公司名（转发邮件里会写）' });
+    _mailHookSave({ company: co }, box);
+  } else if (box === 'w2' && !_mailHookCfg('w2').company) return res.status(400).json({ error: '先填 W2 那边的公司名（转发邮件里会写）' });
+  if (box === 'w2') {
+    if (b.regenerate || !_mailHookCfg('w2').token) _mailHookSave({ token: crypto.randomBytes(24).toString('hex') }, 'w2');
+    const c = _mailHookCfg('w2');
+    auditLog('gusto_mail_hook_save', req, { targetType: 'app_settings', targetId: 'gusto_mail_hook_w2', details: { company: c.company, regenerated: !!b.regenerate } });
+    return res.json({ ok: true, hook_url: _mailHookUrl(req, c.token), company: c.company });
+  }
   const patch = {};
   if (b.forward_to !== undefined) {
     const list = String(Array.isArray(b.forward_to) ? b.forward_to.join(',') : b.forward_to).split(/[\s,;]+/).map(s => s.trim()).filter(Boolean);
