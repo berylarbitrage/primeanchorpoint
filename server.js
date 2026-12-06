@@ -49690,7 +49690,9 @@ function _payPayments(s) {
   const by = new Map();
   for (const f of _wobJson(s.proofs, [])) {
     const pid = f.pid || '_old';
-    if (!by.has(pid)) by.set(pid, { pid, amount: f.pid ? Number(f.amount) || 0 : (s.actual_amount != null ? Number(s.actual_amount) : Number(s.amount) || 0), full: f.pid ? !!f.full : true, by: f.by, at: f.at, files: [] });
+    // group = 几周一起付的一笔: total 是一起付的合计 (截图上的金额跟它比), main 是在哪条上传的
+    if (!by.has(pid)) by.set(pid, { pid, amount: f.pid ? Number(f.amount) || 0 : (s.actual_amount != null ? Number(s.actual_amount) : Number(s.amount) || 0), full: f.pid ? !!f.full : true, by: f.by, at: f.at, files: [],
+      group_total: f.group ? Number(f.group.total) || 0 : null, group_main: f.group ? Number(f.group.main) || null : null });
     by.get(pid).files.push(f);
   }
   const list = [...by.values()];
@@ -49706,6 +49708,40 @@ function _paySyncPaid(id, by) {
   return pp;
 }
 const _payActual = v => { const n = Math.round(Number(String(v == null ? '' : v).replace(/[$,\s]/g, '')) * 100) / 100; return String(v == null ? '' : v).trim() !== '' && n > 0 && n < 100000 ? n : null; };
+// 两周 (几周) 一起付: 主条 (一般是这周的) combine_with = [之前没付的那几条 id], 那几条 combined_into = 主条 id。
+// 在主条上传一次付款截图 = 一起付的这一笔: 之前那几条先按各自还差的付满, 剩下的算主条的;
+// 每条都记这张截图 (group = {main, total}), AI 读到的金额跟合计 total 比
+try { db.exec("ALTER TABLE worker_payouts ADD COLUMN combine_with TEXT DEFAULT '[]'"); } catch (e) {}
+try { db.exec('ALTER TABLE worker_payouts ADD COLUMN combined_into INTEGER'); } catch (e) {}
+const _payR2 = n => Math.round((Number(n) || 0) * 100) / 100;
+const _payBrief = o => o ? { id: o.id, invoice_id: o.invoice_id, invoice_number: o.invoice_number || '', company: o.company || '', period_start: o.period_start || '', period_end: o.period_end || '',
+  amount: Number(o.amount) || 0, paid_sum: _payPayments(o).total, status: o.status, has_proofs: _wobJson(o.proofs, []).length > 0 } : null;
+const _payGroupIds = s => (_wobJson(s && s.combine_with, []) || []).map(Number).filter(n => n > 0);
+const _payGroupOthers = s => _payGroupIds(s).map(id => db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(id)).filter(Boolean);
+// 一起付的一笔 total 分给每条 (不算 pid 这一笔自己以前分的): 之前那几条按顺序付满各自还差的, 剩下的给主条
+function _payGroupAlloc(others, total, full, pid) {
+  let left = _payR2(total);
+  const out = others.map(o => {
+    const paid = _payPayments(o).list.filter(p => p.pid !== pid).reduce((t, p) => t + p.amount, 0);
+    const due = Math.max(0, _payR2(Number(o.amount) - paid));
+    const a = _payR2(Math.min(left, due));
+    left = _payR2(left - a);
+    return { o, amount: a, full: !!full || (due > 0 && a >= due - 0.005) };
+  });
+  return { others: out, main: left };
+}
+// 一起付的这一笔 (pid) 重新分到之前那几条: 先删掉它们这一笔的记录, 分到钱的照主条这一笔的截图重新记上
+function _payGroupSpread(s, pid, total, full) {
+  const files = _wobJson(s.proofs, []).filter(f => f.pid === pid);
+  const al = _payGroupAlloc(_payGroupOthers(s), total, full, pid);
+  for (const x of al.others) {
+    const proofs = _wobJson(x.o.proofs, []).filter(f => f.pid !== pid);
+    for (const f of (x.amount > 0 ? files : [])) proofs.push({ file: f.file, by: f.by, at: f.at, pid, amount: x.amount, full: x.full, group: { main: s.id, total: _payR2(total) } });
+    db.prepare('UPDATE worker_payouts SET proofs=? WHERE id=?').run(JSON.stringify(proofs), x.o.id);
+    _paySyncPaid(x.o.id, files[0] ? files[0].by : '');
+  }
+  return al;
+}
 // 车补: Elogistek 的发票自动按工时算天数 ((常规 + 加班) / 8 取整, 最多 7 天), 一天 $15
 const _payCarAuto = company => /elogist/i.test(String(company || ''));
 const _PAY_CAR_RATE = 15;
@@ -49906,7 +49942,9 @@ function _payRows(invs) {
         payout: s ? { id: s.id, status: s.status, pay_text: byRate && text && /改时薪\$/.test(s.pay_text || '') && Math.abs((Number(s.amount) || 0) - amount) < 0.015 ? text : s.pay_text, amount: s.amount, actual_amount: s.actual_amount, pay_method: s.pay_method,
           // 分几笔付的: [{pid, amount, full, by, at, files}], 加起来多少
           payments: _payWithAi(_payPayments(s).list), paid_sum: _payPayments(s).total,
-          generated_at: s.generated_at, generated_by: s.generated_by, paid_at: s.paid_at, paid_by: s.paid_by, proofs, note: s.note || '', check_no: s.check_no || '' } : null,
+          generated_at: s.generated_at, generated_by: s.generated_by, paid_at: s.paid_at, paid_by: s.paid_by, proofs, note: s.note || '', check_no: s.check_no || '',
+          // 几周一起付: group = 跟这条一起付的之前那几条; into = 这条跟哪条一起付
+          group: _payGroupOthers(s).map(_payBrief), into: s.combined_into ? _payBrief(db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(s.combined_into)) : null } : null,
         // 生成之后付款信息又改了 (换了账号 / 改了工时), 还没付的提示重新生成
         // (只是多了 / 少了 Gusto 收款人那几行不算改了: 已经生成的直接上传付款截图就行)
         stale: !!(s && s.status !== 'paid' && text && _payTextCore(s.pay_text) !== _payTextCore(text)) };
@@ -50001,6 +50039,7 @@ app.post('/api/acct/payouts/:id/proof', requireAdmin, requirePayout, (req, res) 
   try {
     const s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(parseInt(req.params.id, 10));
     if (!s) return res.status(404).json({ error: '找不到这条付款' });
+    if (s.combined_into) { const mm = db.prepare('SELECT invoice_number FROM worker_payouts WHERE id=?').get(s.combined_into); return res.status(400).json({ error: `这条跟 ${mm ? mm.invoice_number : '另一条'} 一起付，请在那条上传付款截图` }); }
     const m = String((req.body || {}).data || '').match(/^data:(?:image\/(png|jpeg)|application\/(pdf));base64,(.+)$/);
     if (!m) return res.status(400).json({ error: '只支持 PNG / JPG 图片或 PDF' });
     // 付支票的: 要先填这次的支票号, 上传的是支票照片
@@ -50035,8 +50074,18 @@ app.post('/api/acct/payouts/:id/proof', requireAdmin, requirePayout, (req, res) 
     const proofs = _wobJson(s.proofs, []);
     // 以前没有 pid 的证据先补上 (这样算账不会变)
     for (const f of proofs) if (!f.pid) Object.assign(f, { pid: '_old', amount: s.actual_amount != null ? s.actual_amount : s.amount, full: true });
-    proofs.push({ file, by, at: now, pid: pay.pid, amount: pay.amount, full: !!pay.full });
+    let entry = { file, by, at: now, pid: pay.pid, amount: pay.amount, full: !!pay.full };
+    const others = _payGroupOthers(s);
+    if (others.length) {
+      // 几周一起付: 新的一笔填的是合计; 同一笔多传一张照这一笔原来的合计分
+      const total = pay.isNew ? pay.amount : (pay.group_total != null ? pay.group_total : pay.amount);
+      const al = _payGroupAlloc(others, total, !!pay.full, pay.pid);
+      entry = { ...entry, amount: pay.isNew ? al.main : pay.amount, group: { main: s.id, total: _payR2(total) } };
+    }
+    proofs.push(entry);
     db.prepare('UPDATE worker_payouts SET proofs=? WHERE id=?').run(JSON.stringify(proofs), s.id);
+    if (others.length) _payGroupSpread({ ...s, proofs: JSON.stringify(proofs) }, pay.pid, entry.group.total, !!pay.full);
+    if (others.length && pay.isNew) pay.amount = entry.amount;
     const pp = _paySyncPaid(s.id, by);
     if (pay.isNew) _wobLog(s.name_key, by, pay.full ? (pp.list.length > 1 ? '付清（最后一笔）' : '已付款（全部付清）') : '部分付款',
       `${s.invoice_number} · ${String(s.pay_method || '').split('+').map(x => wpay.METHOD_LABEL[x] || x).join(' + ')} · 这笔 $${wpay.num(pay.amount)} · 一共付了 $${wpay.num(pp.total)} / 应付 $${wpay.num(s.amount)}${checkNo ? ' · 支票号 ' + checkNo : ''}`);
@@ -50056,7 +50105,9 @@ function _payWithAi(list) {
     const amts = done.map(f => f.ai.amount).filter(v => v != null);
     const ai_sum = amts.length ? Math.round(amts.reduce((t, v) => t + v, 0) * 100) / 100 : null;
     // 全部识别完、都读到金额才判断
-    const ai_ok = done.length === files.length && amts.length === files.length ? Math.abs(ai_sum - pay.amount) < 0.015 : null;
+    // 几周一起付的: 截图金额跟一起付的合计比
+    const target = pay.group_total != null ? pay.group_total : pay.amount;
+    const ai_ok = done.length === files.length && amts.length === files.length ? Math.abs(ai_sum - target) < 0.015 : null;
     return { ...pay, files, ai_sum, ai_ok };
   });
 }
@@ -50200,6 +50251,17 @@ app.post('/api/acct/payouts/:id/proof-delete', requireAdmin, requirePayout, (req
     if (!_payCanDelProof(req, f)) return res.status(403).json({ error: '只能删自己 24 小时内传的；别人传的或者更早的要 admin 删' });
     const proofs = all.filter(p => p.file !== file);
     if (_payProofOk(file)) { try { fs.unlinkSync(path.join(_payProofDir, file)); } catch (e) {} }
+    // 几周一起付的截图: 一起付的每一条都记了这张, 一起删掉
+    if (f.group && f.group.main) {
+      const mainRow = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(Number(f.group.main));
+      for (const o of mainRow ? [mainRow, ..._payGroupOthers(mainRow)] : []) {
+        if (o.id === s.id) continue;
+        const ps = _wobJson(o.proofs, []);
+        if (!ps.some(p => p.file === file)) continue;
+        db.prepare('UPDATE worker_payouts SET proofs=? WHERE id=?').run(JSON.stringify(ps.filter(p => p.file !== file)), o.id);
+        _paySyncPaid(o.id, o.paid_by);
+      }
+    }
     // 删掉的是一笔的最后一张: 这一笔就没了 (实发跟着少; 删了结清那一笔就回到没付清)
     const legacy = s.actual_amount != null ? s.actual_amount : s.amount;
     for (const p of proofs) if (!p.pid) Object.assign(p, { pid: '_old', amount: legacy, full: true });
@@ -50216,6 +50278,7 @@ app.post('/api/acct/payouts/:id/cancel', requireAdmin, requirePayout, (req, res)
     if (!s) return res.status(404).json({ error: '找不到这条付款' });
     if (s.status === 'paid') return res.status(400).json({ error: '已经付款了，先让 admin 撤销已付款' });
     if (_wobJson(s.proofs, []).length) return res.status(400).json({ error: '已经付了一部分（有付款证据），不能撤销生成；传错了先把证据删掉' });
+    if (s.combined_into || _payGroupIds(s).length) return res.status(400).json({ error: '这条是几周一起付的，先「取消一起付」再撤销生成' });
     db.prepare('DELETE FROM worker_payouts WHERE id=?').run(s.id);
     _wobLog(s.name_key, req.userName, '撤销生成付款信息', `${s.invoice_number} · $${wpay.num(s.amount)}`);
     res.json({ ok: true });
@@ -50281,15 +50344,96 @@ app.post('/api/acct/payouts/:id/payment', requireAdmin, requirePayout, (req, res
     for (const f of proofs) if (!f.pid) Object.assign(f, { pid: '_old', amount: legacy, full: true });
     const mine = proofs.filter(f => f.pid === pid);
     if (!mine.length) return res.status(404).json({ error: '找不到这一笔付款' });
+    const grp = mine[0].group;
+    if (grp && Number(grp.main) !== s.id) return res.status(400).json({ error: '这一笔是几周一起付的，请在一起付的那条（上传截图的那条）上改' });
     const old = { amount: Number(mine[0].amount) || 0, full: !!mine[0].full };
     let amt = old.amount;
     if (b.amount != null) { amt = _payActual(b.amount); if (amt == null) return res.status(400).json({ error: '金额要填对（大于 0）' }); }
     const full = b.full != null ? !!b.full : old.full;
-    for (const f of mine) Object.assign(f, { amount: amt, full });
-    db.prepare('UPDATE worker_payouts SET proofs=? WHERE id=?').run(JSON.stringify(proofs), s.id);
+    if (grp) {
+      // 几周一起付: 改的金额是一起付的合计, 重新分给每一条
+      const total = b.amount != null ? amt : Number(grp.total) || 0;
+      const al = _payGroupAlloc(_payGroupOthers(s), total, full, pid);
+      for (const f of mine) Object.assign(f, { amount: al.main, full, group: { main: s.id, total: _payR2(total) } });
+      db.prepare('UPDATE worker_payouts SET proofs=? WHERE id=?').run(JSON.stringify(proofs), s.id);
+      _payGroupSpread({ ...s, proofs: JSON.stringify(proofs) }, pid, total, full);
+      amt = al.main;
+    } else {
+      for (const f of mine) Object.assign(f, { amount: amt, full });
+      db.prepare('UPDATE worker_payouts SET proofs=? WHERE id=?').run(JSON.stringify(proofs), s.id);
+    }
     const pp = _paySyncPaid(s.id, req.userName);
     _wobLog(s.name_key, req.userName, '改付款金额', `${s.invoice_number} · 第 ${pp.list.findIndex(p => p.pid === pid) + 1} 笔 $${wpay.num(old.amount)}${old.full ? '（付清）' : '（部分）'} → $${wpay.num(amt)}${full ? '（付清）' : '（部分）'} · 一共 $${wpay.num(pp.total)} / 应付 $${wpay.num(s.amount)}`);
     res.json({ ok: true, status: pp.full ? 'paid' : 'partial', total: pp.total });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// ---- 几周一起付 (例: 两周发一次工资, 把上周的也加进这周一起付) ----
+// 能加进来的: 同一个人、之前 5 周内、还没付 (没有付款证据)、没跟别的一起付的 (还没生成的也列, 加进来时自动生成)
+function _payCombineCands(s) {
+  const wk = wob.weekStart(s.period_end);
+  const out = [];
+  for (const v of _payRows(_payInvoices(_payWeekWhere, [wob.addDays(wk, -35), wob.addDays(wk, 6)]))) {
+    if (v.id === s.invoice_id) continue;
+    for (const r of v.rows) {
+      if (r.key !== s.name_key) continue;
+      const p = r.payout;
+      if (p && (p.status === 'paid' || (p.proofs || []).length || p.into || (p.group || []).length)) continue;
+      if (!p && r.status !== 'ready') { if (r.status === 'blocked') out.push({ invoice_id: v.id, invoice_number: v.invoice_number, company: v.company, period_start: v.period_start, period_end: v.period_end, amount: r.amount, blocked: r.reason }); continue; }
+      out.push({ invoice_id: v.id, invoice_number: v.invoice_number, company: v.company, period_start: v.period_start, period_end: v.period_end, amount: p ? p.amount : r.amount, payout_id: p ? p.id : null, generated: !!p });
+    }
+  }
+  return out.sort((a, b) => String(b.period_end).localeCompare(String(a.period_end)));
+}
+app.get('/api/acct/payouts/:id/combine-candidates', requireAdmin, requirePayout, (req, res) => {
+  try {
+    const s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(parseInt(req.params.id, 10));
+    if (!s) return res.status(404).json({ error: '找不到这条付款' });
+    res.json({ ok: true, items: _payCombineCands(s) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 加进来一起付: { invoice_id } (那张发票上这个人的付款; 还没生成的先生成)
+app.post('/api/acct/payouts/:id/combine', requireAdmin, requirePayout, (req, res) => {
+  try {
+    const s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(parseInt(req.params.id, 10));
+    if (!s) return res.status(404).json({ error: '找不到这条付款' });
+    if (s.status === 'paid' || _wobJson(s.proofs, []).length) return res.status(400).json({ error: '这条已经传了付款证据，不能再加别的周进来（先删掉证据）' });
+    if (s.combined_into) return res.status(400).json({ error: '这条已经跟别的一起付了' });
+    const invId = parseInt((req.body || {}).invoice_id, 10);
+    const c = _payCombineCands(s).find(x => x.invoice_id === invId);
+    if (!c) return res.status(400).json({ error: '这一周不能加进来（已经付了 / 已经跟别的一起付了 / 不是这个人的）' });
+    if (c.blocked) return res.status(400).json({ error: `那一周还不能付：${c.blocked}` });
+    let oid = c.payout_id;
+    const by = req.userName || '', now = new Date().toISOString();
+    if (!oid) {
+      // 还没生成: 照「生成」一样存一份付款信息
+      const v = _payRows(_payInvoices('AND id = ?', [invId]))[0], r = v && v.rows.find(x => x.key === s.name_key && x.status === 'ready');
+      if (!r) return res.status(400).json({ error: '那一周的付款信息生成不了，去那一周看看' });
+      oid = db.prepare(`INSERT INTO worker_payouts (invoice_id, name_key, worker_name, invoice_number, company, period_start, period_end, pay_method, amount, formula, pay_text, status, generated_at, generated_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?, 'generated', ?, ?)`).run(v.id, r.key, r.name, v.invoice_number, v.company, v.period_start, v.period_end, r.method, r.amount, r.formula, r.text, now, by).lastInsertRowid;
+      _wobLog(r.key, by, '生成付款信息', `${v.invoice_number} · ${r.method_text || r.method} · ${r.formula}=${wpay.num(r.amount)}（加进 ${s.invoice_number} 一起付）`);
+    }
+    const ids = [...new Set([..._payGroupIds(s), Number(oid)])];
+    db.prepare('UPDATE worker_payouts SET combine_with=? WHERE id=?').run(JSON.stringify(ids), s.id);
+    db.prepare('UPDATE worker_payouts SET combined_into=? WHERE id=?').run(s.id, oid);
+    const o = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(oid);
+    _wobLog(s.name_key, by, '几周一起付', `${o.invoice_number}（${wpay.mmdd(o.period_start)}–${wpay.mmdd(o.period_end)}）$${wpay.num(o.amount)} 加进 ${s.invoice_number} $${wpay.num(s.amount)} 一起付`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 取消一起付: { with_id } (可以在主条或那一条上点); 已经传了付款证据的要先删证据
+app.post('/api/acct/payouts/:id/uncombine', requireAdmin, requirePayout, (req, res) => {
+  try {
+    let s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(parseInt(req.params.id, 10));
+    if (!s) return res.status(404).json({ error: '找不到这条付款' });
+    let oid = parseInt((req.body || {}).with_id, 10);
+    if (s.combined_into) { oid = s.id; s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(s.combined_into); }
+    const o = oid && db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(oid);
+    if (!s || !o || !_payGroupIds(s).includes(o.id)) return res.status(400).json({ error: '这两条没有一起付' });
+    if (_wobJson(s.proofs, []).some(f => f.group) || _wobJson(o.proofs, []).some(f => f.group)) return res.status(400).json({ error: '已经传了一起付的付款截图，先删掉截图再取消' });
+    db.prepare('UPDATE worker_payouts SET combine_with=? WHERE id=?').run(JSON.stringify(_payGroupIds(s).filter(x => x !== o.id)), s.id);
+    db.prepare('UPDATE worker_payouts SET combined_into=NULL WHERE id=?').run(o.id);
+    _wobLog(s.name_key, req.userName, '取消几周一起付', `${o.invoice_number} 不跟 ${s.invoice_number} 一起付了`);
+    res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // 付款备注 (PDF 里会带上)

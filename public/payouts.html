@@ -87,6 +87,9 @@ pre.txt.dim{color:var(--g400)}
 .si{font-size:.76rem;line-height:1.4;min-width:0;flex:1}.aiL2{margin-top:.15rem;color:#334155}
 .aiG,.aiB,.aiW{display:inline-block;border-radius:5px;padding:0 .3rem;font-size:.7rem;font-weight:700;margin-right:.15rem}
 .aiG{background:#dcfce7;color:#166534}.aiB{background:#fee2e2;color:#991b1b}.aiW{background:#fef3c7;color:#92400e}.aiBt{color:#b91c1c}
+.grp{margin-top:.35rem;font-size:.8rem;color:#1e3a8a;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:.35rem .55rem;line-height:1.6}
+.grp.into{color:#1d4ed8}
+.grp a{color:#dc2626;text-decoration:none;font-weight:700}
 .aiBad{margin-top:.3rem;font-size:.8rem;font-weight:800;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;padding:.2rem .4rem}
 .aiOk{margin-top:.3rem;font-size:.78rem;font-weight:700;color:#166534}
 .aiC{display:inline-flex;align-items:center;gap:.2rem;border-radius:6px;padding:.05rem .4rem;margin:.1rem .2rem .1rem 0;font-size:.74rem;font-weight:600;border:1px solid transparent}
@@ -367,6 +370,7 @@ function rowHtml(v, r) {
   else {
     body = `<pre class="txt">${esc(p.pay_text)}</pre>`;
     if (r.stale) body += `<div class="warn">⚠ 生成之后付款信息改了（账号 / 工时），点上面「⚡ 生成这张」更新<pre class="txt" style="margin-top:.3rem;background:#fff">${esc(r.text)}</pre></div>`;
+    body += groupHtml({ ...r, invoice_number: v.invoice_number, period_start: v.period_start, period_end: v.period_end });
     if (r.status === 'paid') body += `<div class="muted" style="color:#166534">✓ ${esc(p.paid_by)} ${esc(fmtTime(p.paid_at))} 确认已付${p.check_no ? ` · 支票号 <b>${esc(p.check_no)}</b>` : ''}</div>`;
     else body += `<div class="muted">生成：${esc(p.generated_by)} ${esc(fmtTime(p.generated_at))}${COPIED.has(p.id) ? ' · <b style="color:#0369a1">已复制</b>' : ''}</div>`;
     const thumb = f => `<span class="th">${/\.pdf$/.test(f.file)
@@ -375,12 +379,13 @@ function rowHtml(v, r) {
     if (pays.length) body += `<div class="pays">${pays.map((y, i) => `<div class="pay">
         <div class="ph"><b>第 ${i + 1} 笔</b> <b style="font-size:.95rem">${money(y.amount)}</b> <span class="tag ${y.full ? 'full' : 'part'}">${y.full ? '全部付清' : '部分付款'}</span>
           <div class="muted" style="font-size:.74rem">${esc(y.by || '')} ${esc(fmtTime(y.at))}
-            · <a href="#" onclick="editPay(${p.id},'${esc(y.pid)}');return false">改金额</a>
-            ${!y.full ? ` · <a href="#" onclick="markFull(${p.id},'${esc(y.pid)}');return false">这笔算付清</a>` : pays.length > 1 || r.status === 'paid' ? ` · <a href="#" onclick="markFull(${p.id},'${esc(y.pid)}',false);return false">改成部分</a>` : ''}</div></div>
+            ${y.group_total != null && y.group_main !== p.id ? '· <span style="color:#1d4ed8">几周一起付，在上传截图的那条改</span>' : `· <a href="#" onclick="editPay(${p.id},'${esc(y.pid)}');return false">改金额${y.group_total != null ? '（合计）' : ''}</a>`}
+            ${y.group_total != null && y.group_main !== p.id ? '' : !y.full ? ` · <a href="#" onclick="markFull(${p.id},'${esc(y.pid)}');return false">这笔算付清</a>` : pays.length > 1 || r.status === 'paid' ? ` · <a href="#" onclick="markFull(${p.id},'${esc(y.pid)}',false);return false">改成部分</a>` : ''}</div></div>
         <div class="shots">${y.files.map(f => `<div class="shot">${thumb(f)}<div class="si">${shotInfo(p, y, f)}</div></div>`).join('')}</div>
-        ${y.ai_ok === false ? `<div class="aiBad">✗ ${y.files.length > 1 ? `${y.files.length} 张截图加起来` : '截图上'} ${money(y.ai_sum)}，跟这笔记的 ${money(y.amount)} 差 ${money(Math.abs(y.ai_sum - y.amount))}</div>${y.shared ? (y.shared.ok
+        ${y.ai_ok === false ? `<div class="aiBad">✗ ${y.files.length > 1 ? `${y.files.length} 张截图加起来` : '截图上'} ${money(y.ai_sum)}，跟${y.group_total != null ? '一起付的合计' : '这笔记的'} ${money(y.group_total != null ? y.group_total : y.amount)} 差 ${money(Math.abs(y.ai_sum - (y.group_total != null ? y.group_total : y.amount)))}</div>${y.shared ? (y.shared.ok
             ? `<div class="aiOk">✓ 但跟共用收款人 ${esc(y.shared.payee)} 的 ${y.shared.names.map(n => `${esc(n.name)}（${money(n.amount)}）`).join('、')} 加起来 ${money(y.shared.sum)}，对得上（一张截图一起付的）</div>`
             : `<div class="aiBad">✗ 跟共用收款人的 ${y.shared.names.map(n => `${esc(n.name)}（${money(n.amount)}）`).join('、')} 加起来 ${money(y.shared.sum)}，也对不上</div>`) : ''}`
+          : y.ai_ok && y.group_total != null ? `<div class="aiOk">✓ 截图${y.files.length > 1 ? `（${y.files.length} 张加起来）` : '上'} ${money(y.ai_sum)}，跟几周一起付的合计对得上</div>`
           : y.ai_ok && y.files.length > 1 ? `<div class="aiOk">✓ ${y.files.length} 张截图加起来 ${money(y.ai_sum)}，跟这笔对得上</div>` : ''}</div>`).join('')}
       ${p.note ? `<div class="muted" style="font-size:.78rem">备注：${esc(p.note)}</div>` : ''}
       ${partial ? `<div style="font-size:.82rem;color:#9a3412;font-weight:700">已付 ${money(paidSum)} / 应付 ${money(amt)} · ${left > 0 ? `还差 ${money(left)}` : '已经够了，最后一笔标「全部付清」才算完结'}</div>` : ''}</div>`;
@@ -388,14 +393,15 @@ function rowHtml(v, r) {
     const chk = hasCheck(p.pay_method);
     acts = `<button class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-green'} btn-sm" onclick="copyOne(${p.id})">📋 复制</button>
       ${chk ? `<span style="display:inline-flex;align-items:center;gap:.2rem;font-size:.78rem;font-weight:700;color:#92400e">支票号<input id="ck${p.id}" inputmode="numeric" placeholder="必填" value="${esc(p.check_no || '')}" style="width:110px;font-size:.78rem;padding:.2rem .4rem;${p.check_no ? '' : 'border-color:#f59e0b'}" onchange="saveCheckNo(${p.id},this.value)"></span>` : ''}
-      ${r.status === 'paid' ? '' : `<span style="display:inline-flex;align-items:center;gap:.25rem;font-size:.78rem;font-weight:700;color:#065f46;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:.15rem .4rem" title="这次实际付了多少钱；分几次付的每次传一笔">这次付了 $<input id="pa${p.id}" inputmode="decimal" placeholder="必填" value="${pays.length ? '' : esc(String(amt))}" style="width:86px;font-size:.78rem;padding:.15rem .35rem;border-color:#f59e0b" oninput="payTypeAuto(${p.id})">
+      ${r.status === 'paid' || p.into ? '' : `<span style="display:inline-flex;align-items:center;gap:.25rem;font-size:.78rem;font-weight:700;color:#065f46;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:.15rem .4rem" title="这次实际付了多少钱；分几次付的每次传一笔${(p.group || []).length ? '；几周一起付的填合计' : ''}">这次付了${(p.group || []).length ? '（合计）' : ''} $<input id="pa${p.id}" inputmode="decimal" placeholder="必填" value="${pays.length ? '' : esc(String((p.group || []).length ? groupDue(p) : amt))}" style="width:86px;font-size:.78rem;padding:.15rem .35rem;border-color:#f59e0b" oninput="payTypeAuto(${p.id})">
         <select id="pf${p.id}" style="font-size:.78rem;padding:.1rem .2rem"><option value="full">全部付清</option><option value="part">部分付款</option></select></span>`}
-      <label class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-blue'} btn-sm" style="cursor:pointer">📷 ${r.status === 'paid' ? '补传' + (chk ? '照片' : '截图') + '（算最后一笔）' : `上传这笔的${chk ? '支票照片' : '付款截图'}`}<span style="font-weight:400;opacity:.85">（图片 / PDF，可拖进来）</span><input type="file" accept="image/*,application/pdf,.pdf" multiple style="display:none" onchange="upload(${p.id},this)"></label>
-      ${r.status === 'generated' && !pays.length ? `<button class="btn btn-outline btn-sm" onclick="cancelGen(${p.id})">↩ 撤销生成</button>` : ''}
+      ${p.into ? '' : `<label class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-blue'} btn-sm" style="cursor:pointer">📷 ${r.status === 'paid' ? '补传' + (chk ? '照片' : '截图') + '（算最后一笔）' : `上传这笔的${chk ? '支票照片' : '付款截图'}`}<span style="font-weight:400;opacity:.85">（图片 / PDF，可拖进来）</span><input type="file" accept="image/*,application/pdf,.pdf" multiple style="display:none" onchange="upload(${p.id},this)"></label>`}
+      ${r.status === 'generated' && !pays.length && !p.into ? `<button class="btn btn-outline btn-sm" title="两周（几周）发一次工资的：把之前没付的加进来，传一次截图一起付" onclick="combineOpen(${p.id})">➕ 加上之前没付的一起付</button>` : ''}
+      ${r.status === 'generated' && !pays.length && !p.into && !(p.group || []).length ? `<button class="btn btn-outline btn-sm" onclick="cancelGen(${p.id})">↩ 撤销生成</button>` : ''}
       <input placeholder="备注（会写进 PDF）" value="${esc(p.note)}" style="flex:1;min-width:120px;font-size:.76rem;padding:.2rem .4rem" onchange="saveNote(${p.id},this.value)">`;
   }
   if (r.car) body = carHtml(r) + body;
-  const drop = p && (r.status === 'generated' || r.status === 'paid')
+  const drop = p && !p.into && (r.status === 'generated' || r.status === 'paid')
     ? ` ondragover="dragOn(event,this)" ondragleave="if(!this.contains(event.relatedTarget))dragOff(this)" ondrop="dropOn(event,this,${p.id})"` : '';
   return `<div class="row ${r.status}"${drop}>
     ${drop ? `<div class="drophint">📷 松手上传${hasCheck(p.pay_method) ? '支票照片' : '付款截图'}</div>` : ''}
@@ -441,6 +447,56 @@ async function carConfirm(key, week, id) {
   CAR_EDIT.delete(id);
   toast('✓ 车补这周确认好了'); load();
 }
+// 几周一起付: 这条 + 加进来的之前那几条, 一共还要付多少 (没加别的周 = 这条自己还差的)
+function groupDue(p) {
+  const own = Math.max(0, (Number(p.amount) || 0) - (Number(p.paid_sum) || 0));
+  return Math.round(((p.group || []).reduce((t, o) => t + Math.max(0, o.amount - (o.paid_sum || 0)), 0) + own) * 100) / 100;
+}
+const groupTotal = p => Math.round(((p.group || []).reduce((t, o) => t + o.amount, 0) + (Number(p.amount) || 0)) * 100) / 100;
+function groupHtml(r) {
+  const p = r.payout, g = p.group || [], canUn = !(p.payments || []).some(y => y.group_total != null);
+  if (p.into) return `<div class="grp into">🔗 <b>跟 ${esc(p.into.invoice_number)}（${md(p.into.period_start)}–${md(p.into.period_end)}）那条一起付</b>，在那条上传付款截图
+    ${!(p.payments || []).some(y => y.group_total != null) ? ` · <a href="#" onclick="uncombine(${p.id},${p.id});return false">取消一起付</a>` : ''}</div>`;
+  if (!g.length) return '';
+  const line = (o, me) => `<div style="display:flex;gap:.4rem;align-items:center"><span>${me ? '这条' : '加进来'}：${esc(o.invoice_number)} · ${md(o.period_start)}–${md(o.period_end)}</span><b style="margin-left:auto">${money(o.amount)}</b>${!me && canUn ? ` <a href="#" title="不跟这条一起付了" onclick="uncombine(${p.id},${o.id});return false">✕</a>` : !me ? '<span style="width:.8rem"></span>' : '<span style="width:.8rem"></span>'}</div>`;
+  return `<div class="grp">🔗 <b>${g.length + 1} 周一起付</b>（传一次付款截图，按合计核对，几条一起标已付）
+    ${g.map(o => line(o, false)).join('')}${line({ invoice_number: r.invoice_number || '', period_start: r.period_start, period_end: r.period_end, amount: p.amount }, true)}
+    <div style="display:flex;border-top:1px dashed #93c5fd;margin-top:.15rem;padding-top:.15rem"><b>合计</b><b style="margin-left:auto;font-size:.95rem">${money(groupTotal(p))}</b><span style="width:.8rem"></span></div></div>`;
+}
+async function combineOpen(id) {
+  const r = findPayout(id);
+  if (!r) return;
+  const j = await api(`/api/acct/payouts/${id}/combine-candidates`);
+  if (j.error) return toast(j.error, true);
+  const items = j.items || [];
+  const ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:90;display:flex;align-items:center;justify-content:center;padding:16px';
+  ov.innerHTML = `<div class="card" style="max-width:480px;width:100%;padding:1rem 1.1rem;max-height:90vh;overflow:auto">
+    <b>➕ ${esc(r.name)}：把之前没付的加进来一起付</b>
+    <div class="muted" style="font-size:.78rem;margin:.2rem 0 .6rem">两周（几周）发一次工资的：加进来以后在这条传一次付款截图，按合计核对，几条一起标已付。</div>
+    ${items.length ? items.map(x => `<div style="display:flex;gap:.5rem;align-items:center;border:1px solid #e5e7eb;border-radius:8px;padding:.4rem .55rem;margin-bottom:.35rem;font-size:.82rem">
+      <div><b>${md(x.period_start)}–${md(x.period_end)}</b> · ${esc(x.company)}<div class="muted" style="font-size:.74rem">📄 ${esc(x.invoice_number)}${x.generated ? '' : x.blocked ? '' : ' · 还没生成（加进来时自动生成）'}</div>
+        ${x.blocked ? `<div style="color:#991b1b;font-size:.74rem">⛔ ${esc(x.blocked)}</div>` : ''}</div>
+      <b style="margin-left:auto">${money(x.amount)}</b>
+      ${x.blocked ? '' : `<button class="btn btn-blue btn-sm" onclick="combineAdd(${id},${x.invoice_id},this)">加进来</button>`}</div>`).join('')
+      : '<div class="muted">之前 5 周没有这个人还没付的工资</div>'}
+    <div style="text-align:right;margin-top:.6rem"><button class="btn btn-outline btn-sm" onclick="this.closest('[style*=fixed]').remove()">关闭</button></div></div>`;
+  ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
+  document.body.appendChild(ov);
+}
+async function combineAdd(id, invoiceId, btn) {
+  btn.disabled = true;
+  const j = await api(`/api/acct/payouts/${id}/combine`, { method: 'POST', body: { invoice_id: invoiceId } });
+  if (j.error) { btn.disabled = false; return toast(j.error, true); }
+  btn.closest('[style*=fixed]').remove();
+  toast('🔗 加进来了，在这条传付款截图就行'); load();
+}
+async function uncombine(id, withId) {
+  if (!await pageConfirm('不跟这条一起付了？分开以后各自传付款截图。', '取消一起付')) return;
+  const j = await api(`/api/acct/payouts/${id}/uncombine`, { method: 'POST', body: { with_id: withId } });
+  if (j.error) return toast(j.error, true);
+  toast('已取消一起付'); load();
+}
 function findPayout(id) { for (const v of D.invoices) for (const r of v.rows) if (r.payout && r.payout.id === id) return r; return null; }
 async function copyText(t) {
   try { await navigator.clipboard.writeText(t); return true; }
@@ -451,15 +507,22 @@ async function copyText(t) {
     ta.remove(); return ok;
   }
 }
+// 复制的文字: 几周一起付的, 后面写上加进来的那几周和合计
+function payText(r) {
+  const p = r.payout, g = p.group || [];
+  if (!g.length) return p.pay_text;
+  const v = D.invoices.find(x => x.rows.includes(r)) || {};
+  return `${p.pay_text}\n\n${g.length + 1} 周一起付：\n${g.map(o => `${o.invoice_number} ${md(o.period_start)}-${md(o.period_end)} $${o.amount.toFixed(2)}`).join('\n')}\n${v.invoice_number || ''} ${md(v.period_start)}-${md(v.period_end)} $${Number(p.amount).toFixed(2)}\n合计 $${groupTotal(p).toFixed(2)}`;
+}
 async function copyOne(id) {
   const r = findPayout(id);
   if (!r) return;
-  if (await copyText(r.payout.pay_text)) { COPIED.add(id); toast(`已复制 ${r.name}`); renderList(); } else toast('复制失败，手动选中文字复制', true);
+  if (await copyText(payText(r))) { COPIED.add(id); toast(`已复制 ${r.name}`); renderList(); } else toast('复制失败，手动选中文字复制', true);
 }
 async function copyAll() {
   const rows = pendingRows();
   if (!rows.length) return;
-  if (await copyText(rows.map(r => r.payout.pay_text).join('\n\n\n'))) { rows.forEach(r => COPIED.add(r.payout.id)); toast(`已复制 ${rows.length} 个人的付款信息`); renderList(); }
+  if (await copyText(rows.filter(r => !r.payout.into).map(payText).join('\n\n\n'))) { rows.forEach(r => COPIED.add(r.payout.id)); toast(`已复制 ${rows.length} 个人的付款信息`); renderList(); }
   else toast('复制失败', true);
 }
 async function generate(ids) {
@@ -536,7 +599,8 @@ async function rulesSave() {
 function payTypeAuto(id) {
   const r = findPayout(id), v = Number(document.getElementById('pa' + id).value.replace(/[$,\s]/g, ''));
   if (!r || !(v > 0)) return;
-  document.getElementById('pf' + id).value = (r.payout.paid_sum || 0) + v >= r.payout.amount - 0.005 ? 'full' : 'part';
+  document.getElementById('pf' + id).value = (r.payout.group || []).length ? (v >= groupDue(r.payout) - 0.005 ? 'full' : 'part')
+    : (r.payout.paid_sum || 0) + v >= r.payout.amount - 0.005 ? 'full' : 'part';
 }
 // 每张截图: 全部 / 部分、这笔多少、AI 读到的收款人 / 金额 / 日期, 对不上标红
 // 截图上的名字: 一行跟发票比, 一行跟新员工入职登记的 (付款信息收款人 / 员工档案 / Gusto) 比
@@ -554,15 +618,16 @@ function nameLines(a) {
 }
 function shotInfo(p, y, f) {
   const a = f.ai, one = y.files.length === 1;
-  const head = `<span class="tag ${y.full ? 'full' : 'part'}">${y.full ? '全部付清' : '部分付款'}</span> 这笔 <b>${money(y.amount)}</b>${one ? '' : `（${y.files.length} 张）`}`;
+  const gt = y.group_total != null ? y.group_total : null, target = gt != null ? gt : y.amount;
+  const head = `<span class="tag ${y.full ? 'full' : 'part'}">${y.full ? '全部付清' : '部分付款'}</span> 这笔 <b>${money(y.amount)}</b>${gt != null ? ` <span style="color:#1d4ed8">（几周一起付，合计 <b>${money(gt)}</b>）</span>` : ''}${one ? '' : `（${y.files.length} 张）`}`;
   let ai;
   if (!a) ai = `<a href="#" onclick="proofAi(${p.id},'${esc(f.file)}');return false">🤖 让 AI 读这张</a>`;
   else if (a.status === 'pending') ai = '<span class="muted">🤖 AI 识别中…</span>';
   else if (a.status === 'error') ai = `<span style="color:#b91c1c">🤖 识别失败：${esc(a.error)}</span> <a href="#" onclick="proofAi(${p.id},'${esc(f.file)}');return false">重试</a>`;
   else {
-    const amtBad = one && a.amount != null && Math.abs(a.amount - y.amount) >= 0.015;
+    const amtBad = one && a.amount != null && Math.abs(a.amount - target) >= 0.015;
     const flags = [
-      a.amount == null ? '<span class="aiW">没读到金额</span>' : amtBad ? `<span class="aiB">金额对不上（这笔记的 ${money(y.amount)}）</span>` : one ? '<span class="aiG">金额 ✓</span>' : '',
+      a.amount == null ? '<span class="aiW">没读到金额</span>' : amtBad ? `<span class="aiB">金额对不上（${gt != null ? '一起付合计' : '这笔记的'} ${money(target)}）</span>` : one ? '<span class="aiG">金额 ✓</span>' : '',
       a.name_match === 'unclear' || !a.payee ? '<span class="aiW">名字看不出</span>' : '',
       a.success === 'no' ? '<span class="aiB">不像付款成功</span>' : a.success === 'unclear' ? '<span class="aiW">不确定付款成功没</span>' : '',
       a.note ? `<span class="aiW">${esc(a.note)}</span>` : ''].filter(Boolean).join(' ');
@@ -620,7 +685,9 @@ async function uploadFiles(id, files) {
   let full = (document.getElementById('pf' + id) || {}).value !== 'part';
   if (!paidRow) {
     if (!(amount > 0)) { if (ai) { ai.focus(); ai.style.borderColor = '#dc2626'; } return toast('先填「这次付了 $」多少钱，再上传这笔的付款截图', true); }
-    const due = r.payout.amount, sum = Math.round(((r.payout.paid_sum || 0) + amount) * 100) / 100;
+    // 几周一起付: 跟一起付的还差多少比
+    const grp = (r.payout.group || []).length;
+    const due = grp ? Math.round(((r.payout.paid_sum || 0) + groupDue(r.payout)) * 100) / 100 : r.payout.amount, sum = Math.round(((r.payout.paid_sum || 0) + amount) * 100) / 100;
     if (full && Math.abs(sum - due) >= 0.005
       && !await pageConfirm(`${r.name}：金额跟应付的不一样，确定算「全部付清」？\n${(r.payout.payments || []).length ? `前面已付 ${money(r.payout.paid_sum)}，` : ''}这笔 ${money(amount)}，一共 ${money(sum)}；应付 ${money(due)}，${sum > due ? '多' : '少'}了 ${money(Math.abs(sum - due))}。\n取消 = 回去改金额，或者选「部分付款」。`, '算全部付清')) return;
     if (!full && sum >= due - 0.005 && await pageConfirm(`${r.name}：要标成「全部付清」吗？\n一共付了 ${money(sum)}，已经够应付的 ${money(due)} 了。`, '标成全部付清')) full = true;
