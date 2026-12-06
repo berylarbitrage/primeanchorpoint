@@ -217,9 +217,11 @@ function drawReport(doc, F, data, fmtTime) {
 
 // ── PDF: 一张发票上每个人付没付 (绿 = 已付, 红 = 没付), 付款日期, 后面附付款证据 (证据在左, 右边空白写备注) ──
 // data: { company, invoice_number, period_start, period_end, generated, rows: [{ name, amount, formula, method_text, account, status, reason,
-//   paid_at, paid_by, check_no, note, proofs: [{ buf (图片) | pdf: true, by, at }] }] }
+//   paid_at, paid_by, check_no, note, proofs: [{ buf (图片) | pdf: { buf, pages } (PDF 原件), by, at }] }] }
 // fmtDT(iso) → '2026-12-05 9:26 PM' (芝加哥时间)
+// 返回 PDF 证据要放的位置 [{ page, x, y, w, h, buf, pageNo }]: pdfkit 放不了 PDF, 画完以后用 pdf-lib 把原件那一页贴进这个框 (见 server.js)
 function drawInvoicePaid(doc, F, data, fmtDT) {
+  const pdfSlots = [];
   const L = doc.page.margins.left, R = doc.page.width - doc.page.margins.right, W = R - L;
   const bottom = () => doc.page.height - doc.page.margins.bottom - 14;   // 留出页脚
   const money = v => '$' + (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -355,7 +357,8 @@ function drawInvoicePaid(doc, F, data, fmtDT) {
     doc.y += 12;
     const LW = W * 0.62, NX = L + LW + 16, NW = R - NX, BOX = 300;
     for (const r of paid) {
-      const items = r.proofs;
+      // PDF 证据每一页一块 (最多 6 页)
+      const items = r.proofs.flatMap(pf => pf.pdf ? Array.from({ length: Math.min(6, pf.pdf.pages || 1) }, (_, n) => ({ ...pf, pageNo: n, pageCnt: pf.pdf.pages || 1 })) : [pf]);
       items.forEach((pf, i) => {
         if (doc.y + BOX > bottom()) doc.addPage();
         const y = doc.y;
@@ -365,16 +368,18 @@ function drawInvoicePaid(doc, F, data, fmtDT) {
           try { doc.image(pf.buf, L + 6, y + 6, { fit: [LW - 12, BOX - 12], align: 'center', valign: 'center' }); }
           catch (e) { doc.fillColor(C.sub).fontSize(9).text('（这张图片读不了）', L + 12, y + 12); }
         } else {
-          doc.rect(L, y, LW, BOX).fill(C.grayBg);
+          // 先画个底: PDF 原件读不了时看到的是这个; 读得了会被原件那一页盖住
+          doc.rect(L + 0.5, y + 0.5, LW - 1, BOX - 1).fill(C.grayBg);
           doc.fillColor(C.sub).fontSize(11).text('PDF 证据', L, y + BOX / 2 - 18, { width: LW, align: 'center' });
-          doc.fontSize(8).text('（PDF 原件暂时放不进这里，在付款清单里点「PDF」打开）', L + 20, y + BOX / 2 + 2, { width: LW - 40, align: 'center' });
+          doc.fontSize(8).text('（这个 PDF 读不了，在付款清单里点「PDF」打开）', L + 20, y + BOX / 2 + 2, { width: LW - 40, align: 'center' });
+          if (pf.pdf && pf.pdf.buf) pdfSlots.push({ page: doc.bufferedPageRange().start + doc.bufferedPageRange().count - 1, x: L + 4, y: y + 4, w: LW - 8, h: BOX - 8, buf: pf.pdf.buf, pageNo: pf.pageNo || 0 });
         }
         // 右: 备注
         let ny = y + 4;
         doc.fillColor(C.ink).fontSize(12); bold(r.name || '', NX, ny, { width: NW });
         ny = doc.y + 6;
         pill('已付', NX, ny, C.green, 8.5);
-        if (items.length > 1) doc.fillColor(C.sub).fontSize(7.5).text(`证据 ${i + 1} / ${items.length}`, NX + 44, ny + 3);
+        if (items.length > 1) doc.fillColor(C.sub).fontSize(7.5).text(`证据 ${i + 1} / ${items.length}${pf.pageCnt > 1 ? `（PDF 第 ${pf.pageNo + 1} 页，共 ${pf.pageCnt} 页）` : ''}`, NX + 44, ny + 3);
         ny += 26;
         const kv = [
           ['金额', money(r.amount)],
@@ -407,6 +412,30 @@ function drawInvoicePaid(doc, F, data, fmtDT) {
     doc.text(`第 ${i + 1} / ${range.count} 页`, R - 120, fy, { width: 120, align: 'right', lineBreak: false });
     doc.page.margins.bottom = mb;
   }
+  return pdfSlots;
 }
 
-module.exports = { num, mmdd, itemsAmount, splitAmount, buildText, methodLines, METHOD_LABEL, STATUS_LABEL, drawReport, drawInvoicePaid };
+// 把 PDF 证据原件的那一页贴进 drawInvoicePaid 留的框里 (等比缩放、居中); 读不了的 PDF 留着底下的提示
+async function fillPdfSlots(pdfBuf, slots) {
+  if (!slots.length) return pdfBuf;
+  const { PDFDocument, rgb } = require('pdf-lib');
+  const out = await PDFDocument.load(pdfBuf);
+  const cache = new Map();
+  for (const s of slots) {
+    try {
+      let src = cache.get(s.buf);
+      if (!src) { src = await PDFDocument.load(s.buf, { ignoreEncryption: true }); cache.set(s.buf, src); }
+      if (s.pageNo >= src.getPageCount()) continue;
+      const [emb] = await out.embedPdf(src, [s.pageNo]);
+      const page = out.getPage(s.page), ph = page.getHeight();
+      const k = Math.min(s.w / emb.width, s.h / emb.height);
+      const w = emb.width * k, h = emb.height * k;
+      const x = s.x + (s.w - w) / 2, top = s.y + (s.h - h) / 2;   // pdfkit 坐标从上往下, pdf-lib 从下往上
+      page.drawRectangle({ x: s.x - 3, y: ph - s.y - s.h - 3, width: s.w + 6, height: s.h + 6, color: rgb(1, 1, 1) });
+      page.drawPage(emb, { x, y: ph - top - h, width: w, height: h });
+    } catch (e) { /* 读不了就留着提示 */ }
+  }
+  return Buffer.from(await out.save());
+}
+
+module.exports = { num, mmdd, itemsAmount, splitAmount, buildText, methodLines, METHOD_LABEL, STATUS_LABEL, drawReport, drawInvoicePaid, fillPdfSlots };
