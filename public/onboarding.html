@@ -1011,7 +1011,8 @@ function carBox(w, k, pdis) {
         <button class="btn btn-outline btn-sm" onclick="delete ${C};renderList()">取消</button>
         <button class="btn btn-blue btn-sm" onclick="carSave(${k})">保存</button></div></div>`;
   }
-  if (!w.pay_method || w.pay_method === 'skip') return '';
+  // 还没选付款方式也能先加车补; 标了「不用处理」的不用
+  if (w.pay_method === 'skip' && !w.car_allow) return '';
   if (w.car_allow) return `<div class="row" style="margin:0 0 .4rem;gap:.3rem;align-items:center"><span class="tag" style="background:#fef3c7;color:#92400e">🚗 ${esc(carDesc(w.car_allow))}</span>
     ${pdis ? '' : `<button class="btn btn-outline btn-sm" onclick="carEdit(${k})">修改</button><button class="btn btn-outline btn-sm" onclick="carOff(${k})">不要车补</button>`}</div>`;
   return pdis ? '' : `<button class="btn btn-outline btn-sm" style="margin:0 0 .4rem" onclick="carEdit(${k})">＋ 车补</button>`;
