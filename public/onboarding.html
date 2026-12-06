@@ -102,6 +102,9 @@ input,select,textarea{padding:.38rem .5rem;border:1px solid var(--g300);border-r
 .zck{display:flex;flex-wrap:wrap;gap:.25rem;margin:.25rem 0 0}
 .zck span{font-size:.72rem;border-radius:6px;padding:.1rem .4rem}
 .zck .ok{background:#f0fdf4;color:#166534}.zck .warn{background:#fffbeb;color:#92400e}.zck .bad{background:#fef2f2;color:#991b1b;font-weight:700}
+.paylines{margin-top:.35rem;display:flex;flex-direction:column;gap:.3rem}
+.paylines .pl{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:.3rem .45rem;font-size:.78rem;line-height:1.45}
+.paylines .pl-h{font-weight:700;color:#0f4c6b}
 .zbox{background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;padding:.5rem;margin-bottom:.45rem}
 .zhead{display:grid;grid-template-columns:1fr 1fr 28px;gap:.35rem;font-size:.68rem;color:#6d28d9;font-weight:700;margin-bottom:.2rem}
 .w{padding:0;overflow:hidden;border-left:4px solid var(--amber);margin-bottom:10px}
@@ -664,6 +667,7 @@ function card(w, k) {
         ${whSelect(w, k, dis)}
         <div class="lbl">账单</div>
         <div>${invs || '<span class="muted">—</span>'}</div>
+        ${payLinesHtml(w)}
       </div>
       <div>
         <div class="lbl">怎么付${w.pend && w.pend.pay ? ' <span class="tag" style="text-transform:none;background:#fef3c7;color:#92400e">⏳ 等审批，下面可以先接着做</span>' : ''}${w.suggest && !w.pay_method ? ` <span style="text-transform:none;color:#0369a1;font-weight:400">· 建议 ${PM_LABEL[w.suggest.method] || w.suggest.method}（${esc(w.suggest.why)}）</span>` : ''}</div>
@@ -1000,26 +1004,58 @@ function carDesc(c, w) {
 }
 // 有没有 Elogistek 以外公司的发票 (那些车补要按每周天数)
 function carOther(w) { const cs = [...(w.invoices || []).map(l => l.company), ...(w.warehouses || [])].filter(Boolean); return !cs.length || cs.some(c => !/elogist/i.test(c)) || !(w.car_hours || []).length; }
+// 每张发票的工时 / 加班 / 时薪 / 总工资 (最近 4 张)
+function payLinesHtml(w) {
+  const xs = w.pay_lines || [];
+  if (!xs.length) return '';
+  const md = d => d ? d.slice(5).replace('-', '/') : '';
+  return `<div class="paylines">${xs.map(x => `<div class="pl">
+    <div class="pl-h">📄 ${esc(x.invoice_number)} <span class="muted">${esc(md(x.period_start))}-${esc(md(x.period_end))} · ${esc(x.company)}</span></div>
+    <div>工时 <b>${x.reg}h</b>${x.ot ? ` · 加班 <b>${x.ot}h</b>` : ''} · 共 ${x.hours}h</div>
+    ${x.amount != null ? `<div>时薪 ${esc(rateTxt(x.formula))} · 工资 <span class="muted">${esc(x.formula)}</span> = <b>$${x.amount}</b></div>` : ''}
+  </div>`).join('')}</div>`;
+}
+// 「$18.5*40+$27.75*0.07」→「$18.5 / 加班 $27.75」
+function rateTxt(f) { const rs = [...new Set((String(f || '').match(/\$[\d.]+(?=\*)/g) || []))]; return rs.length ? rs[0] + (rs[1] ? ' / 加班 ' + rs.slice(1).join(' / ') : '') : '—'; }
 // Elogistek 每张发票: 常规 + 加班 = 工时 ÷ 8 → 天数 × $15
 // 保存了车补以后, 会计 / admin / staff 可以直接改某一周的天数 (和付款清单里改的是同一个)
 function carHoursHtml(w, k) {
   const hs = w.car_hours || [];
   if (!hs.length) return '';
   const md = d => d ? d.slice(5).replace('-', '/') : '';
-  const canEdit = k != null && w.car_allow && ['admin', 'accounting', 'staff'].includes(D.role);
-  return `<div style="font-size:.78rem;margin:.1rem 0 .35rem"><div style="font-weight:700;color:#92400e">Elogistek 自动算（最近 ${hs.length} 张发票，÷8 四舍五入，最多 7 天）：</div>${hs.map(x => {
+  // 车补写成「天数 × 每天车补 = 金额」, 天数和每天多少钱都能改 (admin / 会计 / staff);
+  // 还没保存车补时在编辑框里改的先记着, 保存车补时一起存
+  const canEdit = k != null && ['admin', 'accounting', 'staff'].includes(D.role);
+  const ed = CAR[w.key];
+  const inp = (x, f, v, wd) => `<input type="number" min="0" ${f === 'days' ? 'max="7" step="1"' : 'step="0.01"'} value="${v}" style="width:${wd}px;font-size:.8rem;padding:.05rem .25rem;font-weight:700" title="${f === 'days' ? '改这一周的车补天数' : '改这一周每天的车补'}" onchange="carWeekSet(${k},'${x.week}','${f}',this.value)">`;
+  return `<div style="font-size:.78rem;margin:.1rem 0 .35rem"><div style="font-weight:700;color:#92400e">Elogistek 车补（最近 ${hs.length} 张发票）：</div>${hs.map(x => {
+    const d = ed && ed.weeks && ed.weeks[x.week] || {};
+    const days = d.days != null ? d.days : x.days, rate = d.rate != null ? d.rate : x.rate;
     const raw = Math.round(x.hours / 8 * 100) / 100;
-    const days = canEdit ? `<input type="number" min="0" max="7" step="1" value="${x.days}" style="width:52px;font-size:.78rem;padding:.05rem .25rem" title="改这一周的车补天数" onchange="carDays(${k},'${x.week}',this.value)">` : `<b>${x.days}</b>`;
-    return `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:.25rem;margin:.1rem 0">📄 ${esc(x.invoice_number)} ${esc(md(x.period_start))}-${esc(md(x.period_end))} · 常规 ${x.reg}h${x.ot ? ` + 加班 ${x.ot}h` : ''} = <b>${x.hours}h</b> ÷ 8 = ${raw} →
-      ${days} 天${!x.manual && Math.round(x.hours / 8) > 7 ? '（最多 7）' : ''} × $${x.rate} = <b>$${Math.round(x.days * x.rate * 100) / 100}</b>
-      ${x.manual ? `<span class="muted">（${esc(x.manual.by)} 改的，自动算是 ${x.auto_days} 天）</span>${canEdit ? `<button class="btn btn-outline btn-sm" style="padding:0 .4rem" onclick="carDays(${k},'${x.week}',null)">恢复自动</button>` : ''}` : ''}</div>`;
+    return `<div style="margin:.15rem 0 .25rem"><div style="display:flex;flex-wrap:wrap;align-items:center;gap:.25rem;font-size:.86rem;color:#92400e">📄 ${esc(x.invoice_number)} ${esc(md(x.period_start))}-${esc(md(x.period_end))}：
+        ${canEdit ? inp(x, 'days', days, 50) : `<b>${days}</b>`} 天 × $${canEdit ? inp(x, 'rate', rate, 62) : `<b>${rate}</b>`} = <b>$${Math.round(days * rate * 100) / 100}</b>
+        ${x.manual ? `<span class="muted" style="font-size:.74rem">（${esc(x.manual.by)} 改的，自动是 ${x.auto_days} 天 × $15）</span>${canEdit && w.car_allow ? `<button class="btn btn-outline btn-sm" style="padding:0 .4rem" onclick="carDays(${k},'${x.week}',null)">恢复自动</button>` : ''}` : ''}</div>
+      <div class="muted">自动算：常规 ${x.reg}h${x.ot ? ` + 加班 ${x.ot}h` : ''} = ${x.hours}h ÷ 8 = ${raw} → 四舍五入 ${Math.min(7, Math.round(x.hours / 8))} 天${Math.round(x.hours / 8) > 7 ? '（最多 7）' : ''}</div></div>`;
   }).join('')}</div>`;
 }
-async function carDays(k, week, v) {
+// 改某一周的车补天数 / 每天多少钱: 已经有车补的马上存; 还在编辑 (没保存车补) 的先记在编辑框里
+function carWeekSet(k, week, f, v) {
+  const w = D.rows[k], ed = CAR[w.key];
+  if (ed || !w.car_allow) {
+    if (!ed) return;
+    const x = (w.car_hours || []).find(h => h.week === week) || {};
+    const cur = (ed.weeks = ed.weeks || {})[week] || { days: x.days, rate: x.rate };
+    cur[f] = Number(v); ed.weeks[week] = cur;
+    return renderList();
+  }
+  const x = (w.car_hours || []).find(h => h.week === week) || {};
+  carDays(k, week, f === 'days' ? v : x.days, f === 'rate' ? v : x.rate);
+}
+async function carDays(k, week, v, rate) {
   const w = D.rows[k];
-  const j = await api('/api/acct/payouts/car', { method: 'POST', body: v == null ? { key: w.key, week, reset: true } : { key: w.key, week, days: v } });
+  const j = await api('/api/acct/payouts/car', { method: 'POST', body: v == null ? { key: w.key, week, reset: true } : { key: w.key, week, days: v, rate } });
   if (j.error) { toast(j.error, true); return load(); }
-  toast(v == null ? '✓ 恢复按工时自动算' : '✓ 车补天数改好了'); load();
+  toast(v == null ? '✓ 恢复按工时自动算' : '✓ 车补改好了'); load();
 }
 const CAR = {};   // 正在编辑的车补: key → {days, rate}
 function carBox(w, k, pdis) {
@@ -1029,7 +1065,7 @@ function carBox(w, k, pdis) {
     const tot = Math.round((Number(ed.days) || 0) * (Number(ed.rate) || 0) * 100) / 100;
     return `<div class="zbox" style="border-color:#fcd34d;background:#fffbeb">
       <div style="font-size:.8rem;font-weight:800;color:#92400e;margin-bottom:.35rem">🚗 车补</div>
-      ${carHoursHtml(w)}
+      ${carHoursHtml(w, k)}
       <div class="row" style="margin:0 0 .35rem;gap:.35rem;align-items:center;font-size:.85rem;${carOther(w) ? '' : 'display:none'}">${(w.car_hours || []).length ? '其他公司：' : ''}每周
         <input type="number" min="1" max="7" step="1" style="width:64px" value="${esc(ed.days)}" oninput="${C}.days=this.value" onchange="renderList()"> 天 ×
         $<input type="number" min="0" step="0.01" style="width:80px" value="${esc(ed.rate)}" oninput="${C}.rate=this.value" onchange="renderList()"> /天
@@ -1056,7 +1092,14 @@ async function carSave(k) {
   if (!(days > 0 && days <= 7)) return toast('每周几天要填 1–7', true);
   if (!(rate > 0)) return toast('填每天多少钱', true);
   const ok = await save(k, { car_allow: { days, rate } });
-  if (ok) { delete CAR[w.key]; renderList(); }
+  if (!ok) return;
+  // 编辑框里改过的那几周的天数 / 每天车补, 车补存好以后一起存
+  for (const [week, x] of Object.entries(ed.weeks || {})) {
+    const j = await api('/api/acct/payouts/car', { method: 'POST', body: { key: w.key, week, days: x.days, rate: x.rate } });
+    if (j.error) toast(j.error, true);
+  }
+  delete CAR[w.key];
+  if (ed.weeks && Object.keys(ed.weeks).length) await load(); else renderList();
 }
 // 两部分各叫什么: 同一种方式的带上账号
 function partName(m1, m2, sp, part) {
