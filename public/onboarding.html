@@ -536,7 +536,8 @@ function renderInvs() {
   el.innerHTML = `<div class="lbl">${wkLabel(WEEK)} 的发票（${D.invoices.length} 张）· 点一张看上面的员工</div><div class="invs">` + D.invoices.map(v => `
     <button class="ic ${v.id === INV ? 'on' : ''} ${v.unsettled || v.progress ? 'left' : 'ok'}" onclick="INV=${v.id};load()">
       <span class="co">${esc(v.company || '—')}</span><b>📄 ${esc(v.invoice_number)}</b>
-      <span>${md(v.period_start)}–${md(v.period_end)} · ${v.workers} 人${v.total != null ? ' · ' + money(v.total) : ''}</span>
+      <span>${md(v.period_start)}–${md(v.period_end)} · ${v.issue ? `🚢 ${v.containers} 个柜子` : `${v.workers} 人`}${v.total != null ? ' · ' + money(v.total) : ''}</span>
+      ${v.issue ? `<span style="color:#b91c1c;font-size:.75rem;font-weight:700;white-space:normal">⚠ ${esc(v.issue)}</span>` : ''}
       <span class="cnt">${v.unsettled ? `<span class="tag" style="background:#fef3c7;color:#92400e" title="还没选付款方式">待定 ${v.unsettled}</span>` : ''}${v.progress ? `<span class="tag" style="background:#dbeafe;color:#1e40af" title="选了付款方式，步骤或审核还没做完">进行中 ${v.progress}</span>` : ''}<span class="tag" style="background:#dcfce7;color:#166534" title="全部做完、都审核过了">已定 ${v.settled}</span>${v.new ? `<span class="tag" style="background:#e0f2fe;color:#075985">🆕 新 ${v.new}</span>` : ''}${v.review_people ? `<span class="tag" style="${RV_PEOPLE}" title="有人选的 / 填的，等你确认">👤 ${v.review_people}</span>` : ''}${v.review_system ? `<span class="tag" style="${RV_SYSTEM}" title="系统匹配的，等你认">🤖 ${v.review_system}</span>` : ''}${v.state_bad ? `<span class="tag" style="background:#dc2626;color:#fff" title="关联的员工档案和发票（${esc(v.state)}）不是一个州">⚠ 州不对 ${v.state_bad}</span>` : ''}</span>
     </button>`).join('') + '</div>';
 }
