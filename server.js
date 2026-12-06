@@ -9570,7 +9570,7 @@ function _isWobGustoWork(req, p) {
 // (每周金额 admin 确认过就锁住改不了, 见 PUT /api/acct/referral-weeks/:id)
 function _isReferralWork(req, p) {
   // transfer = 手机号重复的审核 (是不是换仓库 + 备注), director 审核直接生效
-  if (req.method === 'POST') return p === '/api/acct/referrals' || /^\/api\/acct\/referrals\/\d+\/(interview-status|profile|invoices|start|quit|transfer|merge|merge-undo|merge-outcome)$/.test(p);
+  if (req.method === 'POST') return p === '/api/acct/referrals' || /^\/api\/acct\/referrals\/\d+\/(interview-status|profile|invoices|start|quit|transfer|merge|merge-undo|merge-outcome|merge-card)$/.test(p);
   if (req.method === 'PUT') return /^\/api\/acct\/(referrals|referral-weeks)\/\d+$/.test(p);
   return false;
 }
@@ -46469,6 +46469,14 @@ app.post('/api/acct/referrals/:id/merge-undo', requireAdmin, requireRole('accoun
   if (req.userRole === 'cs' && String(e.by || '').toLowerCase() !== String(req.userName || '').toLowerCase()) return res.status(403).json({ error: '只能撤销自己合并的，别人合并的请找会计 / 管理员' });
   if (e.type === 'transfer' && !_refTrActive(e)) return res.status(400).json({ error: '这次换仓库已经按「没去新仓库」处理过了，不能再撤销' });
   if (e.type === 'transfer' && hist.some((x, i) => i > idx && _refTrActive(x))) return res.status(400).json({ error: '后面又换过仓库，要先撤销后面那次换仓库' });
+  if (e.merged_from) {
+    if (req.userRole === 'cs') return res.status(403).json({ error: '请找会计 / 管理员撤销' });
+    hist.splice(idx, 1);
+    const err = _refUndoMergeCard(cur, e, hist);
+    if (err) return res.status(400).json({ error: err });
+    _refPayLog(cur.id, 'card', 'merge_card_undo', req.userName, null, `#${(e.merged_from.row || {}).id} 恢复成单独一条`);
+    return res.json({ success: true });
+  }
   hist.splice(idx, 1);
   let atts = _claimAtts(cur);
   if (Array.isArray(e.atts) && e.atts.length) {
@@ -46490,6 +46498,7 @@ app.post('/api/acct/referrals/:id/merge-outcome', requireAdmin, requireRole('acc
   const b = req.body || {}, idx = parseInt(b.idx), e = hist[idx], oc = b.outcome;
   if (!e || String(e.at || '') !== String(b.at || '')) return res.status(409).json({ error: '这条合并记录已经变了，请刷新页面再试' });
   if (!_refTrActive(e)) return res.status(400).json({ error: '这条不是还在算的换仓库合并' });
+  if (e.merged_from) return res.status(400).json({ error: '这是把新建那条并进来的，新仓库已经上班有发票了；不对的话请撤销合并' });
   if (!['went', 'back', 'jobless'].includes(oc)) return res.status(400).json({ error: '请选：去了 / 回之前的仓库 / 失业了' });
   if (oc !== 'went' && hist.some((x, i) => i > idx && _refTrActive(x))) return res.status(400).json({ error: '后面又换过仓库，要先处理后面那次' });
   e.outcome = oc; e.outcome_by = req.userName || ''; e.outcome_at = new Date().toISOString();
@@ -46504,6 +46513,107 @@ app.post('/api/acct/referrals/:id/merge-outcome', requireAdmin, requireRole('acc
   }
   res.json({ success: true });
 });
+
+// 换仓库另外新建了一条卡片的 (新仓库也关联了发票): 把这条 (from) 并进原来那条 (:id), 推荐金接着算。
+// 原来那条: 仓库 / 岗位 / 工资改成新仓库的, 加上新仓库那几周的发票 (每周付款行搬过去), 记一条换仓库 (去了);
+// 新建的那条删掉, 整条存进 merged_from, 撤销合并时原样恢复 (id 不变, 每周付款行搬回去)。
+// 新建那条上有确认 / 付款 / 待审核关联发票的, 不能合并 (先撤掉)
+const _refJ = (s, d) => { try { const v = JSON.parse(s || ''); return v == null ? d : v; } catch (e) { return d; } };
+app.get('/api/acct/referrals/:id/merge-card-candidates', requireAdmin, requireRole('accounting', 'admin'), (req, res) => {
+  const cur = db.prepare('SELECT * FROM referrals WHERE id=?').get(parseInt(req.params.id));
+  if (!cur) return res.status(404).json({ error: '记录不存在' });
+  const p10 = s => String(s || '').replace(/\D/g, '').slice(-10);
+  const nm = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const ph = p10(cur.worker_phone), name = nm(cur.worker_name);
+  const nInv = db.prepare("SELECT COUNT(*) AS n FROM referral_weeks WHERE referral_id=? AND COALESCE(kind,'')<>'iv'");
+  const items = db.prepare(`SELECT id, worker_name, worker_phone, warehouse_name, job_title, worker_wage, work_start_date, COALESCE(work_end_date,'') AS work_end_date,
+      foreman_name, hr_self, hr_name FROM referrals WHERE id<>? AND COALESCE(review_status,'')<>'rejected' AND COALESCE(work_start_date,'')<>''`).all(cur.id)
+    .filter(r => (ph.length >= 10 && p10(r.worker_phone) === ph) || (name && nm(r.worker_name) === name))
+    .filter(r => !cur.work_start_date || r.work_start_date <= cur.work_start_date)
+    .map(r => ({ ...r, invoices: nInv.get(r.id).n }));
+  res.json({ items });
+});
+app.post('/api/acct/referrals/:id/merge-card', requireAdmin, requireRole('accounting', 'admin'), (req, res) => {
+  const cur = db.prepare('SELECT * FROM referrals WHERE id=?').get(parseInt(req.params.id));
+  const b = req.body || {};
+  const src = db.prepare('SELECT * FROM referrals WHERE id=?').get(parseInt(b.from_id));
+  if (!cur || !src) return res.status(404).json({ error: '记录不存在' });
+  if (cur.id === src.id) return res.status(400).json({ error: '不能并进自己' });
+  if (!cur.work_start_date || !src.work_start_date) return res.status(400).json({ error: '两条都要已经开始上班才能合并' });
+  if (src.work_start_date < cur.work_start_date) return res.status(400).json({ error: '要把后来新建的那条并进原来那条（原来那条上班更早）' });
+  if (src.invoice_pending) return res.status(400).json({ error: '新建的那条还有待审核的关联发票，先处理掉' });
+  const sw = db.prepare('SELECT * FROM referral_weeks WHERE referral_id=?').all(src.id);
+  const decided = w => w.admin_status || w.pay_req || db.prepare(`SELECT 1 FROM acct_pay_notes WHERE target_type='referralweek' AND target_id=? LIMIT 1`).get(w.id);
+  if (sw.some(decided)) return res.status(400).json({ error: '新建的那条有已经确认 / 付款的周，先撤掉那几周的确认再合并' });
+  const shb = db.prepare('SELECT * FROM referral_hr_bonus WHERE referral_id=?').all(src.id);
+  if (shb.some(x => x.status)) return res.status(400).json({ error: '新建的那条 HR 奖励已经有确认 / 付款的，先撤掉再合并' });
+  if (db.prepare(`SELECT 1 FROM acct_pay_notes WHERE target_type='referral' AND target_id=? LIMIT 1`).get(src.id)) return res.status(400).json({ error: '新建的那条有付款记录，不能合并' });
+  const curInv = new Set(db.prepare('SELECT invoice_id FROM referral_weeks WHERE referral_id=?').all(cur.id).map(w => w.invoice_id));
+  const mv = sw.filter(w => (w.kind || '') !== 'iv');
+  if (mv.some(w => curInv.has(w.invoice_id))) return res.status(400).json({ error: '两条关联了同一张发票，先把新建那条上重复的发票取消关联' });
+  const end = String(b.end_date || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) return res.status(400).json({ error: '请填写原来那个仓库最后上班那天' });
+  if (end < cur.work_start_date) return res.status(400).json({ error: '最后上班那天不能早于原来那条开始上班的日期' });
+  // 发票 / 勾的行并过去
+  const ids = [...new Set([..._refJ(cur.invoice_ids, []), ..._refJ(src.invoice_ids, [])].map(i => parseInt(i)).filter(Boolean))];
+  const lines = { ..._refJ(src.invoice_lines, {}), ..._refJ(cur.invoice_lines, {}) };
+  const hist = Array.isArray(_refJ(cur.wh_history, [])) ? _refJ(cur.wh_history, []) : [];
+  const now = new Date().toISOString();
+  hist.push({
+    type: 'transfer', at: now, by: req.userName || '', from_card: true,
+    warehouse_name: src.warehouse_name || '', warehouse_address: src.warehouse_address || '', job_id: src.job_id || null, job_title: src.job_title || '',
+    recruit_job_id: src.recruit_job_id || null, recruit_shift: src.recruit_shift || '', worker_wage: src.worker_wage || '',
+    interview_at: src.interview_at || '', description: src.description || '', foreman_name: src.foreman_name || '', hr_self: src.hr_self || 0, hr_name: src.hr_name || '',
+    outcome: 'went', outcome_by: req.userName || '', outcome_at: now,
+    prev: { warehouse_name: cur.warehouse_name || '', warehouse_address: cur.warehouse_address || '', job_id: cur.job_id || null, job_title: cur.job_title || '',
+      recruit_job_id: cur.recruit_job_id || null, recruit_shift: cur.recruit_shift || '', worker_wage: cur.worker_wage || '', end_date: end,
+      work_end_date: cur.work_end_date || '', quit_reason: cur.quit_reason || '', quit_by: cur.quit_by || '',
+      invoice_ids: cur.invoice_ids || '[]', invoice_lines: cur.invoice_lines || '{}' },
+    // 新建的那条整条存着, 撤销时恢复
+    merged_from: { row: src, hr_bonus: shb, iv: sw.filter(w => (w.kind || '') === 'iv'), weeks: mv.map(w => w.id) },
+  });
+  db.transaction(() => {
+    db.prepare(`UPDATE referrals SET warehouse_name=?, warehouse_address=?, job_id=?, job_title=?, recruit_job_id=?, recruit_shift=?, worker_wage=?,
+        work_end_date=?, quit_reason=?, quit_by=?, invoice_ids=?, invoice_lines=?, wh_history=?, updated_at=datetime('now') WHERE id=?`)
+      .run(src.warehouse_name || '', src.warehouse_address || '', src.job_id || null, src.job_title || '', src.recruit_job_id || null, src.recruit_shift || '', src.worker_wage || '',
+        src.work_end_date || '', src.work_end_date ? (src.quit_reason || '') : '', src.work_end_date ? (src.quit_by || '') : '',
+        JSON.stringify(ids), JSON.stringify(lines), JSON.stringify(hist), cur.id);
+    if (mv.length) db.prepare(`UPDATE referral_weeks SET referral_id=? WHERE id IN (${mv.map(() => '?').join(',')})`).run(cur.id, ...mv.map(w => w.id));
+    db.prepare("DELETE FROM referral_weeks WHERE referral_id=? AND kind='iv'").run(src.id);
+    db.prepare('DELETE FROM referral_hr_bonus WHERE referral_id=?').run(src.id);
+    db.prepare('DELETE FROM referrals WHERE id=?').run(src.id);
+  })();
+  _refPayLog(cur.id, 'card', 'merge_card', req.userName, null, `把 #${src.id}（${src.warehouse_name || '?'}）并进来`);
+  res.json({ success: true, id: cur.id });
+});
+// 撤销「并进原来那条」: 新建的那条原样恢复, 每周付款行搬回去, 原来那条恢复合并前的仓库 / 发票
+function _refUndoMergeCard(cur, e, hist) {
+  const m = e.merged_from || {}, row = m.row || {}, p = e.prev || {};
+  const moved = (m.weeks || []).map(n => parseInt(n)).filter(Boolean);
+  if (moved.length) {
+    const ws = db.prepare(`SELECT * FROM referral_weeks WHERE id IN (${moved.map(() => '?').join(',')})`).all(...moved);
+    if (ws.some(w => w.admin_status || w.pay_req || db.prepare(`SELECT 1 FROM acct_pay_notes WHERE target_type='referralweek' AND target_id=? LIMIT 1`).get(w.id)))
+      return '并过来的那几周已经确认 / 付款了，先撤掉那几周的确认再撤销合并';
+    if (db.prepare(`SELECT 1 FROM referral_hr_bonus WHERE referral_id=? AND milestone IN (${moved.map(() => '?').join(',')}) LIMIT 1`).get(cur.id, ...moved.map(n => 'm4_' + n)))
+      return '并过来的那几周已经有 HR 奖励的确认，先撤掉再撤销合并';
+  }
+  if (db.prepare('SELECT 1 FROM referrals WHERE id=?').get(row.id)) return '新建的那条 id 已经有记录了，没法恢复';
+  const cols = new Set(db.prepare('PRAGMA table_info(referrals)').all().map(c => c.name));
+  const ks = Object.keys(row).filter(k => cols.has(k));
+  const mvInv = new Set(_refJ(row.invoice_ids, []).map(i => parseInt(i)));
+  db.transaction(() => {
+    db.prepare(`INSERT INTO referrals (${ks.join(',')}) VALUES (${ks.map(() => '?').join(',')})`).run(...ks.map(k => row[k]));
+    if (moved.length) db.prepare(`UPDATE referral_weeks SET referral_id=? WHERE id IN (${moved.map(() => '?').join(',')})`).run(row.id, ...moved);
+    const bcols = new Set(db.prepare('PRAGMA table_info(referral_hr_bonus)').all().map(c => c.name));
+    (m.hr_bonus || []).forEach(x => { const k = Object.keys(x).filter(c => bcols.has(c) && c !== 'id'); db.prepare(`INSERT OR IGNORE INTO referral_hr_bonus (${k.join(',')}) VALUES (${k.map(() => '?').join(',')})`).run(...k.map(c => x[c])); });
+    // 原来那条: 合并前的发票列表 (合并后又关联的新发票留着, 新建那条的发票去掉)
+    const ids = _refJ(cur.invoice_ids, []).map(i => parseInt(i)).filter(n => n && (!mvInv.has(n) || _refJ(p.invoice_ids, []).map(i => parseInt(i)).includes(n)));
+    const lines = _refJ(cur.invoice_lines, {}); Object.keys(lines).forEach(k => { if (!ids.includes(parseInt(k))) delete lines[k]; });
+    db.prepare('UPDATE referrals SET invoice_ids=?, invoice_lines=? WHERE id=?').run(JSON.stringify(ids), JSON.stringify(lines), cur.id);
+    _refRestorePrev(cur, e, hist, _claimAtts(cur), 'keep');
+  })();
+  return '';
+}
 
 // 还没审核的手机号重复的介绍 (比之前某条晚录、手机号后 10 位一样), admin / director 右下角弹窗一条一条审
 app.get('/api/acct/referral-transfer-pending', requireAdmin, requireRole('admin'), (req, res) => {

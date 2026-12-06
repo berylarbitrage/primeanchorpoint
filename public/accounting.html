@@ -2788,10 +2788,13 @@ function _refTransferChip(r) {
   const at = r.transfer_by ? ` <span style="font-weight:400;font-size:.68rem;color:var(--g400)">${esc(r.transfer_by)} ${esc(_refAt(r.transfer_at))}</span>` : '';
   const note = r.transfer_note ? ` <span style="font-size:.7rem;color:#9a3412">📝 ${esc(r.transfer_note)}</span>` : '';
   const chg = isAdmin && (prev.length || r.transfer) ? ` <a style="cursor:pointer;color:var(--g400);text-decoration:underline;font-size:.68rem" onclick="refTransferReview(${r.id})">${r.transfer_by ? '改' : '审核'}</a>` : '';
-  if (r.transfer) return `<div style="margin-top:3px"><span style="display:inline-block;font-size:.72rem;font-weight:700;color:#c2410c;background:#fff7ed;border:1px solid #fed7aa;border-radius:999px;padding:1px 8px">🔁 换仓库${prev.length ? ` · 之前：${esc(_refPrevTxt(prev[prev.length - 1]))}` : ''}</span>${note}${at}${chg}</div>`;
+  // 换仓库另外新建了一条的: 会计 / admin 能把这条并进原来那张卡 (推荐金接着算)
+  const mc = ['admin', 'accounting'].includes(USER.role) && r.work_start_date && (prev.length || r.transfer)
+    ? ` <button class="btn btn-sm" style="padding:0 7px;font-size:.7rem;background:#7c3aed;color:#fff" title="同一个人换仓库后新建了这条：并进原来那张卡，每周发票搬过去，推荐金接着算" onclick="refMergeCardOpen(${r.id})">🔗 并进原来那张卡</button>` : '';
+  if (r.transfer) return `<div style="margin-top:3px"><span style="display:inline-block;font-size:.72rem;font-weight:700;color:#c2410c;background:#fff7ed;border:1px solid #fed7aa;border-radius:999px;padding:1px 8px">🔁 换仓库${prev.length ? ` · 之前：${esc(_refPrevTxt(prev[prev.length - 1]))}` : ''}</span>${note}${at}${chg}${mc}</div>`;
   if (!prev.length) return '';
   if (!r.transfer_by && _refStage(r) === 'noshow') return '';   // 没去 / 没通过的不提醒
-  if (r.transfer_by) return `<div style="margin-top:3px;font-size:.7rem;color:var(--g500)">✔ 手机号跟之前的介绍一样 · 审核过：不是换仓库${note}${at}${chg}</div>`;
+  if (r.transfer_by) return `<div style="margin-top:3px;font-size:.7rem;color:var(--g500)">✔ 手机号跟之前的介绍一样 · 审核过：不是换仓库${note}${at}${chg}${mc}</div>`;
   return `<div style="margin-top:4px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:4px 8px;font-size:.74rem;line-height:1.6">
     <b style="color:#c2410c">⚠ 手机号跟之前的介绍一样，要审核是不是换仓库</b>
     ${prev.map(x => `<div style="color:var(--g500)">· <a style="cursor:pointer;color:#1d4ed8" onclick="document.getElementById('refCard${x.id}')?.scrollIntoView({behavior:'smooth',block:'center'})">#${x.id}</a> ${esc(_refPrevTxt(x))}</div>`).join('')}
@@ -2972,6 +2975,7 @@ function _refWhHist(r) {
       if (e.outcome === 'jobless') return line('🚫', '#f8fafc', '#e2e8f0', '#475569', `${head} · <b>没去新仓库，也没回去，失业了 → 中途不去了</b> ${ob}`);
       const st = e.outcome === 'went' ? `<b style="color:#047857">✅ 去新仓库上班了</b> ${ob}`
         : `<b>⏳ 新仓库去没去？</b>${later ? '' : btn('✅ 去了', 'background:#16a34a;color:#fff', `refMergeOutcome(${r.id},${i},'${at}','went')`) + btn('🚫 没去新仓库', 'background:#fff;color:#dc2626;border:1px solid #fecaca', `refMergeNoShow(${r.id},${i},'${at}')`)}`;
+      if (e.merged_from) return line('🔗', '#f5f3ff', '#ddd6fe', '#5b21b6', `${head} · <b>新建的那条 #${esc(String((e.merged_from.row || {}).id || ''))} 并进来了</b>，新仓库的发票接着算 ${by}`);
       return line('🔁', '#fff7ed', '#fed7aa', '#9a3412', `${head} · 推荐金接着算 ${by}<div>${st}</div>`);
     }
     return line('➕', '#f0f9ff', '#bae6fd', '#075985', `<b>兼职</b> · ${esc(e.warehouse_name || '?')}${e.job_title ? ` · ${esc(e.job_title)}` : ''}${e.worker_wage ? ` · 💵 ${esc(e.worker_wage)}` : ''}${e.interview_at ? ` · ${esc(String(e.interview_at).replace('T', ' ').slice(0, 16))} 面试` : ''} ${by}`);
@@ -3012,11 +3016,50 @@ function refMergeNoShow(id, idx, at) {
     refMergeOutcome(id, idx, at, t, d);
   };
 }
+// 换仓库另外新建了一条: 并进原来那张卡 (这条删掉, 发票周搬过去; 撤销合并能恢复)
+async function refMergeCardOpen(id) {
+  const r = _refList.find(x => x.id === id);
+  if (!r) return;
+  let items = [];
+  try { const j = await api(`/api/acct/referrals/${id}/merge-card-candidates`); if (j && j.error) throw new Error(j.error); items = (j && j.items) || []; }
+  catch (e) { return toast(e.message || '查不到', true); }
+  if (!items.length) return toast('没找到同名 / 同手机号、更早上班的卡片', true);
+  const d = new Date(r.work_start_date + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - 1);
+  const defEnd = d.toISOString().slice(0, 10);
+  const ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:97;display:flex;align-items:center;justify-content:center;padding:16px';
+  ov.innerHTML = `<div class="card" style="max-width:520px;width:100%;padding:1.1rem 1.2rem;max-height:90vh;overflow:auto">
+    <div style="font-weight:800;color:#5b21b6;margin-bottom:.3rem">🔗 并进原来那张卡</div>
+    <div style="font-size:.78rem;color:var(--g500);margin-bottom:.5rem;line-height:1.6">这条（${esc(r.worker_name || '')} · ${esc(_refWhName(r) || '?')} · ${esc(r.work_start_date)} 上班）并进原来那张卡：原来那张改成新仓库，这条的发票周搬过去接着算周数和推荐金（换仓库没有过面试 / 满1周），这条卡片去掉。撤销合并能恢复。</div>
+    ${items.map((x, i) => `<label style="display:block;border:1px solid var(--g200);border-radius:8px;padding:.45rem .6rem;margin-bottom:.35rem;cursor:pointer;font-size:.8rem;line-height:1.55">
+      <input type="radio" name="raMcTo" value="${x.id}" ${i === items.length - 1 ? 'checked' : ''}> <b>#${x.id} ${esc(x.worker_name || '')}</b> · ${esc(_refWhName(x) || '?')} · ${esc(x.work_start_date)} 上班${x.work_end_date ? ` · <span style="color:#b45309">中途不去了 ${esc(x.work_end_date)}</span>` : ''}
+      <div style="color:var(--g500);margin-left:1.3rem">${esc(x.foreman_name || (x.hr_self ? 'HR 自己招的' : ''))}${x.hr_name ? ' · ' + esc(x.hr_name) : ''} · ${x.invoices} 周发票</div></label>`).join('')}
+    <div style="font-size:.8rem;margin-top:.4rem">原来那个仓库最后上班那天 <input type="date" id="raMcEnd" value="${esc(defEnd)}" style="font-size:.78rem;padding:.1rem .3rem"></div>
+    <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:.8rem">
+      <button class="btn btn-outline" id="raMcCancel">取消</button><button class="btn" style="background:#7c3aed;color:#fff" id="raMcOk">合并</button></div></div>`;
+  document.body.appendChild(ov);
+  ov.querySelector('#raMcCancel').onclick = () => ov.remove();
+  ov.querySelector('#raMcOk').onclick = async () => {
+    const to = (ov.querySelector('input[name="raMcTo"]:checked') || {}).value, end = ov.querySelector('#raMcEnd').value;
+    if (!to) return toast('请选原来那张卡', true);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) return toast('请填写原来那个仓库最后上班那天', true);
+    try {
+      const x = await api(`/api/acct/referrals/${to}/merge-card`, { method: 'POST', body: JSON.stringify({ from_id: id, end_date: end }) });
+      if (x && x.error) throw new Error(x.error);
+      ov.remove();
+      toast('🔗 已并进原来那张卡');
+      await loadRefList();
+      document.getElementById('refCard' + to)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } catch (err) { toast(err.message || '合并失败', true); }
+  };
+}
 async function refMergeUndo(id, idx, at, type) {
   const r = _refList.find(x => x.id === id);
   let h = []; try { h = JSON.parse((r && r.wh_history) || '[]') || []; } catch (e) { h = []; }
   const e = h[idx] || {}, p = e.prev || {};
-  const msg = type === 'transfer'
+  const msg = e.merged_from
+    ? `撤销合并？新建的那条 #${(e.merged_from.row || {}).id}（${e.warehouse_name || '?'}）恢复成单独一张卡，并过来的发票周搬回去；\n这条改回之前的：${p.warehouse_name || '?'}${p.job_title ? ' · ' + p.job_title : ''}${p.worker_wage ? ' · ' + p.worker_wage : ''}`
+    : type === 'transfer'
     ? `撤销这次「换仓库」合并？\n仓库 / 岗位 / 工资改回之前的：${p.warehouse_name || '?'}${p.job_title ? ' · ' + p.job_title : ''}${p.worker_wage ? ' · ' + p.worker_wage : ''}\n（合并时传的凭证文件也会删掉；不会另建一条介绍，要的话请重新新增）`
     : `撤销这次「兼职」合并？兼职仓库 ${e.warehouse_name || '?'} 会去掉。\n（合并时传的凭证文件也会删掉；不会另建一条介绍，要的话请重新新增）`;
   if (!await pageConfirm(msg)) return;
