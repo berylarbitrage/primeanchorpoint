@@ -47638,7 +47638,31 @@ db.exec(`CREATE TABLE IF NOT EXISTS worker_pay_adjust (
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_wpa_key ON worker_pay_adjust(name_key, invoice_id)'); } catch (e) {}
 // kind: '' 普通加 / 减; 'rate' 改时薪 (差额); 'car' 车补 — rate / car 每张发票只留一笔, 再改就替换
 try { db.exec("ALTER TABLE worker_pay_adjust ADD COLUMN kind TEXT DEFAULT ''"); } catch (e) {}
-const _payAdjOf = (key, invId) => db.prepare("SELECT id, amount, note, by, at, COALESCE(kind,'') AS kind FROM worker_pay_adjust WHERE name_key=? AND invoice_id=? ORDER BY id").all(key, invId);
+// 改时薪: 记下新时薪 / 新加班时薪, 工资直接按新时薪算 (不是旧时薪 + 差额)
+try { db.exec('ALTER TABLE worker_pay_adjust ADD COLUMN rate_reg REAL'); } catch (e) {}
+try { db.exec('ALTER TABLE worker_pay_adjust ADD COLUMN rate_ot REAL'); } catch (e) {}
+const _payAdjOf = (key, invId) => db.prepare("SELECT id, amount, note, by, at, COALESCE(kind,'') AS kind, rate_reg, rate_ot FROM worker_pay_adjust WHERE name_key=? AND invoice_id=? ORDER BY id").all(key, invId);
+// 新时薪: 存了就用存的; 以前的从备注里读 (「时薪 $17 → $20，加班 $25.5 → $30」)
+function _payRateOf(a) {
+  if (!a || a.kind !== 'rate') return null;
+  if (Number(a.rate_reg) > 0) return { reg: Number(a.rate_reg), ot: Number(a.rate_ot) > 0 ? Number(a.rate_ot) : null };
+  const m = /时薪\s*\$([\d.]+)\s*→\s*\$([\d.]+)(?:[，,]\s*加班\s*\$([\d.]+)\s*→\s*\$([\d.]+))?/.exec(String(a.note || ''));
+  return m ? { reg: Number(m[2]), ot: m[4] ? Number(m[4]) : null } : null;
+}
+// 按新时薪重算: 正班工时 × 新时薪 + 加班工时 × 新加班时薪 (没写加班新时薪 = 跟正班一样)
+function _payRateCalc(items, rt) {
+  let reg = 0, ot = 0;
+  for (const it of items || []) {
+    if (!it || it.container) continue;
+    const rh = Number(it.regHours) || 0, oh = Number(it.otHours) || 0;
+    if (rh || oh) { reg += rh; ot += oh; } else reg += Number(it.hours) || 0;
+  }
+  reg = Math.round(reg * 100) / 100; ot = Math.round(ot * 100) / 100;
+  if (!(reg + ot > 0)) return null;
+  const otr = rt.ot || rt.reg;
+  return { amount: Math.round((reg * rt.reg + ot * otr) * 100) / 100,
+    formula: [reg ? `$${wpay.num(rt.reg)}*${wpay.num(reg)}` : '', ot ? `$${wpay.num(otr)}*${wpay.num(ot)}` : ''].filter(Boolean).join('+') };
+}
 const _PAY_ADJ_WORD = { rate: '改时薪', car: '车补' };
 const _payAdjFmt = a => `${a.amount < 0 ? '-' : '+'}${_PAY_ADJ_WORD[a.kind] || '调整'}$${Math.abs(Math.round(a.amount * 100) / 100)}`;
 const _payAdjPaid = (key, invId) => db.prepare("SELECT 1 FROM worker_payouts WHERE name_key=? AND invoice_id=? AND status='paid'").get(key, invId);
@@ -47668,7 +47692,9 @@ app.post('/api/acct/onboarding-adjust', requireAdmin, requireRole('accounting', 
     let r;
     db.transaction(() => {
       if (kind) db.prepare('DELETE FROM worker_pay_adjust WHERE name_key=? AND invoice_id=? AND kind=?').run(key, invId, kind);
-      r = db.prepare('INSERT INTO worker_pay_adjust (name_key, invoice_id, amount, note, by, at, kind) VALUES (?,?,?,?,?,?,?)').run(key, invId, amount, note, by, now, kind);
+      const rr = kind === 'rate' && Number(b.rate_reg) > 0 ? Math.round(Number(b.rate_reg) * 10000) / 10000 : null;
+      const ro = kind === 'rate' && Number(b.rate_ot) > 0 ? Math.round(Number(b.rate_ot) * 10000) / 10000 : null;
+      r = db.prepare('INSERT INTO worker_pay_adjust (name_key, invoice_id, amount, note, by, at, kind, rate_reg, rate_ot) VALUES (?,?,?,?,?,?,?,?,?)').run(key, invId, amount, note, by, now, kind, rr, ro);
     })();
     _wobLog(key, by, kind === 'rate' ? '改时薪' : kind === 'car' ? '车补' : '调整工资', `${inv.invoice_number} · ${amount < 0 ? '减' : '加'} $${Math.abs(amount)} · ${kind ? '' : '原因：'}${note}`);
     res.json({ ok: true, id: r.lastInsertRowid });
@@ -49502,8 +49528,12 @@ function _payRows(invs) {
     v.rows = v.people.map(p => {
       const w = byKey.get(p.key);
       let { amount, formula } = wpay.itemsAmount(p.items);
+      // 改时薪了: 工资直接按新时薪算 (公式写新时薪), 内部工资规则就不用了
+      const adjusts = _payAdjOf(p.key, v.id);
+      const rateAdj = adjusts.find(a => a.kind === 'rate'), rateNew = rateAdj && _payRateOf(rateAdj), byRate = rateNew && _payRateCalc(p.items, rateNew);
+      if (byRate) { amount = byRate.amount; formula = byRate.formula; rateAdj.in_formula = true; }
       // 内部工资规则 (Looife 发票 $19 实付 $17): 跟发票上的工资差多少
-      const ruled = p.items.filter(it => it.wage_rule);
+      const ruled = byRate ? [] : p.items.filter(it => it.wage_rule);
       const rule = ruled.length ? { note: ruled[0].wage_rule,
         amount: Math.round((amount - wpay.itemsAmount(p.items.map(it => it.wage_rule ? { ...it, wage_rate: 0 } : it)).amount) * 100) / 100 } : null;
       // 车补每周一次 (见上面 carFor)
@@ -49513,9 +49543,8 @@ function _payRows(invs) {
         amount = Math.round((amount + car.days * car.rate) * 100) / 100;
         formula = `${formula}+车补$${wpay.num(car.rate)}*${wpay.num(car.days)}`;
       }
-      // 工资调整 (入职页加 / 减的, 带原因)
-      const adjusts = _payAdjOf(p.key, v.id);
-      for (const a of adjusts) { amount = Math.round((amount + a.amount) * 100) / 100; formula += _payAdjFmt(a); }
+      // 工资调整 (入职页加 / 减的, 带原因); 改时薪已经算进公式里的不再加
+      for (const a of adjusts) { if (a.in_formula) continue; amount = Math.round((amount + a.amount) * 100) / 100; formula += _payAdjFmt(a); }
       const main = w ? (w.pay_method || (w.gusto && w.gusto.link ? 'gusto' : '')) : '';
       const accsOf = m => !w ? [] : m === 'zelle' ? w.zelle_accounts : m === 'cashapp' ? w.cashapp_accounts : m === 'ach' ? w.ach_accounts : m === 'check' ? w.check_accounts : [];
       // 分两种方式付: 按固定金额 (每周) / 比例拆成两段, 每段自己的收款账号
@@ -49557,7 +49586,7 @@ function _payRows(invs) {
         gusto: parts.some(pt => pt.method === 'gusto') ? gusto : null, adjusts,
         account: parts.map(pt => _payAccText(pt.method, pt.accounts.length ? pt.accounts : pt.all)).filter(Boolean).join('\n'),
         status: s ? s.status : noPay ? 'skip' : reason ? 'blocked' : 'ready',
-        payout: s ? { id: s.id, status: s.status, pay_text: s.pay_text, amount: s.amount, actual_amount: s.actual_amount, pay_method: s.pay_method,
+        payout: s ? { id: s.id, status: s.status, pay_text: byRate && text && /改时薪\$/.test(s.pay_text || '') && Math.abs((Number(s.amount) || 0) - amount) < 0.015 ? text : s.pay_text, amount: s.amount, actual_amount: s.actual_amount, pay_method: s.pay_method,
           // 分几笔付的: [{pid, amount, full, by, at, files}], 加起来多少
           payments: (pp => pp.list)(_payPayments(s)), paid_sum: _payPayments(s).total,
           generated_at: s.generated_at, generated_by: s.generated_by, paid_at: s.paid_at, paid_by: s.paid_by, proofs, note: s.note || '', check_no: s.check_no || '' } : null,
