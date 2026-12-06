@@ -49750,7 +49750,8 @@ app.post('/api/acct/payouts/:id/proof', requireAdmin, requirePayout, (req, res) 
 function _payWithAi(list) {
   return list.map(pay => {
     const files = pay.files.map(f => { const a = _proofAiOf(f.file);
-      return { ...f, ai: a ? { status: a.status, payee: a.payee, amount: a.amount, date: a.date, method: a.method, ref: a.ref, success: a.success, name_match: a.name_match, note: a.note, error: a.error } : null }; });
+      return { ...f, ai: a ? { status: a.status, payee: a.payee, amount: a.amount, date: a.date, method: a.method, ref: a.ref, success: a.success, name_match: a.name_match, note: a.note, error: a.error,
+        payer: a.payer || '', name_hit: a.name_hit || '', names: _wobJson(a.names, []) } : null }; });
     const done = files.filter(f => f.ai && f.ai.status === 'done');
     const amts = done.map(f => f.ai.amount).filter(v => v != null);
     const ai_sum = amts.length ? Math.round(amts.reduce((t, v) => t + v, 0) * 100) / 100 : null;
@@ -49764,9 +49765,35 @@ db.exec(`CREATE TABLE IF NOT EXISTS payout_proof_ai (
   file TEXT PRIMARY KEY, payout_id INTEGER, status TEXT DEFAULT 'pending', payee TEXT DEFAULT '', amount REAL, date TEXT DEFAULT '',
   method TEXT DEFAULT '', ref TEXT DEFAULT '', success TEXT DEFAULT '', name_match TEXT DEFAULT '', note TEXT DEFAULT '', error TEXT DEFAULT '', model TEXT DEFAULT '', at TEXT DEFAULT ''
 )`);
+for (const col of ["payer TEXT DEFAULT ''", "name_hit TEXT DEFAULT ''", "names TEXT DEFAULT ''"]) {
+  try { db.exec(`ALTER TABLE payout_proof_ai ADD COLUMN ${col}`); } catch (e) {}
+}
 const _proofAiOn = () => !!process.env.ANTHROPIC_API_KEY;
+// 这个员工在系统里登记过的名字: 发票上的、付款信息的收款人、新员工入职关联的员工档案 / Gusto 联系人 / Gusto 邮件里的
+function _proofNames(s) {
+  const out = [], add = (src, n) => { n = String(n || '').trim(); if (n && !out.some(x => x.src === src && x.name.toLowerCase() === n.toLowerCase())) out.push({ src, name: n }); };
+  add('发票', s.worker_name);
+  const pm = String(s.pay_text || '').match(/收款人[:：]\s*(.+)/);
+  if (pm) add('付款信息收款人', pm[1]);
+  const pc = String(s.pay_text || '').match(/抬头[:：]\s*(.+)/);
+  if (pc) add('支票抬头', pc[1]);
+  try {
+    const o = s.name_key ? db.prepare('SELECT employee_id, gusto_uuid FROM new_hire_onboarding WHERE name_key=?').get(s.name_key) : null;
+    if (o && o.employee_id) {
+      const e = db.prepare('SELECT first_name, middle_name, last_name FROM employees WHERE id=?').get(o.employee_id);
+      if (e) add('员工档案', [e.first_name, e.middle_name, e.last_name].filter(Boolean).join(' '));
+    }
+    if (o && o.gusto_uuid) {
+      const g = db.prepare('SELECT name, business_name FROM gusto_contractors WHERE uuid=?').get(o.gusto_uuid);
+      if (g) { add('Gusto 联系人', g.name); add('Gusto 联系人', g.business_name); }
+    }
+    if (s.name_key) for (const ev of db.prepare("SELECT DISTINCT name FROM gusto_email_events WHERE worker_key=? LIMIT 6").all(s.name_key)) add('Gusto 邮件', ev.name);
+  } catch (e) {}
+  return out;
+}
 // 以前 max_tokens 太小, 有的「读完」了但什么都没读到: 当没读过
-const _proofAiEmpty = a => a.status === 'done' && a.amount == null && !a.payee && !a.date;
+// 旧版读的没有付款方 / 登记名字对比 (names 空): 也当没读过, 一键识别重读
+const _proofAiEmpty = a => a.status === 'done' && ((a.amount == null && !a.payee && !a.date) || !a.names);
 const _proofAiOf = file => db.prepare('SELECT * FROM payout_proof_ai WHERE file=?').get(file) || null;
 async function _proofAiRun(file, payoutId) {
   if (!_payProofOk(file) || !_proofAiOn()) return;
@@ -49779,12 +49806,16 @@ async function _proofAiRun(file, payoutId) {
   try {
     const buf = fs.readFileSync(path.join(_payProofDir, file));
     const mt = /\.pdf$/.test(file) ? 'application/pdf' : /\.png$/.test(file) ? 'image/png' : 'image/jpeg';
+    const names = _proofNames(s);
     const prompt = `这是一张给员工发工资的付款凭证（截图 / 照片 / PDF）。只输出 JSON，不要别的内容：
-{"payee":"收款人名字（英文原样照抄）","amount":付款金额数字（没有就 null）,"date":"付款日期 YYYY-MM-DD（看不到就空）","method":"Zelle / 支票 / Cash App / 银行转账 / Gusto / 其他","ref":"支票号 / 交易号 / 账号尾号","success":"yes|no|unclear（是不是付款成功的凭证，不是待处理、取消、失败或只是收款信息页面）","name_match":"yes|no|unclear（收款人是不是下面这个员工或者付款信息里写的收款人；拼写差一点、多了中间名算 yes）","note":"有问题就用一句中文写，15 字以内；没问题留空"}
-员工：${s.worker_name}
-付款信息：
+{"payee":"收款人名字（英文原样照抄）","payer":"付款方：从哪个公司 / 哪个人的账户付出的（英文原样照抄，看不到就空）","amount":付款金额数字（没有就 null）,"date":"付款日期 YYYY-MM-DD（看不到就空）","method":"Zelle / 支票 / Cash App / 银行转账 / Gusto / 其他","ref":"支票号 / 交易号 / 账号尾号","success":"yes|no|unclear（是不是付款成功的凭证，不是待处理、取消、失败或只是收款信息页面）","name_match":"yes|no|unclear","name_hit":"对上的是下面哪一个来源（例：员工档案）；对不上留空","note":"真有问题才用一句中文写，15 字以内；没问题留空"}
+这个员工在我们系统里登记过的名字（来源：名字）：
+${names.map(n => `- ${n.src}：${n.name}`).join('\n') || '- （没有）'}
+name_match：截图上的收款人跟上面任何一个是同一个人就是 yes（拼写差一点、多了 / 少了中间名、少一个姓、顺序不同都算 yes）；跟上面全都不像才是 no。
+付款信息（给你参考）：
 ${String(s.pay_text || '').slice(0, 800)}
-看不清就写空，不要猜。金额逐位核对。`;
+注意：付款信息第一行的公司（例如 Discovery SCM USA Ltd）是我们的客户 / 仓库，不是付款方；付款方一般是我们自己公司（例如 Prime Anchor），付款方跟它不一样是正常的，不要当问题。
+金额只照抄截图上的，不用核对工时和时薪的算法。看不清就写空，不要猜。金额逐位核对。`;
     const doc = mt === 'application/pdf' ? { type: 'document', source: { type: 'base64', media_type: mt, data: buf.toString('base64') } }
       : { type: 'image', source: { type: 'base64', media_type: mt, data: buf.toString('base64') } };
     const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 120000);
@@ -49803,9 +49834,10 @@ ${String(s.pay_text || '').slice(0, 800)}
     const j = JSON.parse(jm[0]);
     const amt = j.amount == null || j.amount === '' ? null : Number(String(j.amount).replace(/[$,\s]/g, ''));
     const yn = v => ['yes', 'no', 'unclear'].includes(String(v)) ? String(v) : 'unclear';
-    db.prepare(`UPDATE payout_proof_ai SET status='done', payee=?, amount=?, date=?, method=?, ref=?, success=?, name_match=?, note=?, error='', at=? WHERE file=?`)
+    db.prepare(`UPDATE payout_proof_ai SET status='done', payee=?, amount=?, date=?, method=?, ref=?, success=?, name_match=?, note=?, payer=?, name_hit=?, names=?, error='', at=? WHERE file=?`)
       .run(String(j.payee || '').slice(0, 120), amt != null && isFinite(amt) ? Math.round(amt * 100) / 100 : null, String(j.date || '').slice(0, 10),
-        String(j.method || '').slice(0, 30), String(j.ref || '').slice(0, 40), yn(j.success), yn(j.name_match), String(j.note || '').slice(0, 60), now(), file);
+        String(j.method || '').slice(0, 30), String(j.ref || '').slice(0, 40), yn(j.success), yn(j.name_match), String(j.note || '').slice(0, 60),
+        String(j.payer || '').slice(0, 120), String(j.name_hit || '').slice(0, 40), JSON.stringify(names), now(), file);
   } catch (e) {
     db.prepare(`UPDATE payout_proof_ai SET status='error', error=?, at=? WHERE file=?`).run(e.name === 'AbortError' ? '超时了' : String(e.message || e).slice(0, 200), now(), file);
   }
