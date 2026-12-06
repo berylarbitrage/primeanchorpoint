@@ -109,6 +109,7 @@ pre.txt.dim{color:var(--g400)}
       </select>
       <label><input type="checkbox" id="pdfPhotos"> 附截图</label>
       <button class="btn btn-outline btn-sm" id="pdfBtn" onclick="downloadPdf()">📄 下载付款情况 PDF</button>
+      <button class="btn btn-outline btn-sm" onclick="rulesOpen()" title="某个公司发票上的时薪和实际付给员工的不一样（例：Looife 发票 $19，实付 $17）">⚙ 内部工资规则</button>
       <a class="btn btn-outline btn-sm" href="/onboarding">← 新员工入职</a>
     </div>
   </div>
@@ -122,6 +123,18 @@ pre.txt.dim{color:var(--g400)}
   <div id="list"><div class="empty">加载中…</div></div>
 </div>
 
+<div class="modal" id="rulesModal" onclick="if(event.target===this)this.style.display='none'">
+  <div class="card" style="max-width:560px;width:100%">
+    <div style="font-weight:800;margin-bottom:.3rem">⚙ 内部工资规则</div>
+    <div class="muted" style="font-size:.8rem;margin-bottom:.5rem">公司名字里包含这几个字的发票，发票上是这个时薪的，按实付时薪付给员工（加班按倍数跟着变）。发票本身不变；会计页某一行单独填了「实付时薪」的以那个为准。</div>
+    <div id="rulesBody"></div>
+    <div style="display:flex;gap:.4rem;justify-content:space-between;margin-top:.6rem">
+      <button class="btn btn-outline btn-sm" onclick="rulesAdd()">＋ 加一条</button>
+      <span><button class="btn btn-outline" onclick="document.getElementById('rulesModal').style.display='none'">取消</button>
+        <button class="btn btn-blue" onclick="rulesSave()">保存</button></span>
+    </div>
+  </div>
+</div>
 <div class="modal" id="resModal" onclick="if(event.target===this)this.style.display='none'">
   <div class="card"><div id="resBody"></div>
     <div style="text-align:right;margin-top:.6rem"><button class="btn btn-blue" onclick="document.getElementById('resModal').style.display='none'">好的</button></div>
@@ -408,6 +421,29 @@ async function saveCheckNo(id, v) {
   const j = await api(`/api/acct/payouts/${id}/check-no`, { method: 'POST', body: { check_no: v } });
   if (j.error) { toast(j.error, true); return load(); }
   toast('✓ 支票号改好了'); load();
+}
+// 内部工资规则: [{ company, bill_rate, pay_rate }]
+let RULES = [];
+async function rulesOpen() {
+  const j = await api('/api/acct/pay-rate-rules');
+  if (j.error) return toast(j.error, true);
+  RULES = j.rules || [];
+  rulesDraw();
+  document.getElementById('rulesModal').style.display = 'flex';
+}
+function rulesDraw() {
+  const inp = (i, k, w, ph, t) => `<input value="${esc(String(RULES[i][k] ?? ''))}" placeholder="${ph}" ${t ? 'type="number" step="0.01" min="0"' : ''} style="width:${w};font-size:.85rem;padding:.25rem .4rem" oninput="RULES[${i}].${k}=this.value">`;
+  document.getElementById('rulesBody').innerHTML = RULES.length ? RULES.map((r, i) => `<div style="display:flex;gap:.35rem;align-items:center;margin:.25rem 0;flex-wrap:wrap">
+      公司 ${inp(i, 'company', '140px', '例：Looife')} 发票 $${inp(i, 'bill_rate', '70px', '19', 1)} → 实付 $${inp(i, 'pay_rate', '70px', '17', 1)}
+      <button class="btn btn-outline btn-sm" title="删掉这条" onclick="RULES.splice(${i},1);rulesDraw()">✕</button></div>`).join('')
+    : '<div class="muted">还没有规则</div>';
+}
+function rulesAdd() { RULES.push({ company: '', bill_rate: '', pay_rate: '' }); rulesDraw(); }
+async function rulesSave() {
+  const j = await api('/api/acct/pay-rate-rules', { method: 'POST', body: { rules: RULES } });
+  if (j.error) return toast(j.error, !j.pending);
+  document.getElementById('rulesModal').style.display = 'none';
+  toast('✓ 内部工资规则保存好了（已经生成、还没付的会提示「信息有变」，重新生成就按新规则）'); load();
 }
 // 填了金额自动选: 加上以前付的够了 → 全部付清, 不够 → 部分付款
 function payTypeAuto(id) {
