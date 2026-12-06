@@ -50249,13 +50249,13 @@ function _aicFacts(id) {
     people.push(person);
   });
   const facts = { invoice_number: v.invoice_number, company: v.company, period: `${v.period_start} ~ ${v.period_end}`, people };
-  const hash = require('crypto').createHash('sha256').update('v3' + JSON.stringify(facts) + imgs.map(i => i.file).join(',')).digest('hex').slice(0, 24);
+  const hash = require('crypto').createHash('sha256').update('v4' + JSON.stringify(facts) + imgs.map(i => i.file).join(',')).digest('hex').slice(0, 24);
   return { v, facts, imgs, hash };
 }
 function _aicPrompt(facts, imgs) {
   return `你是工资付款的核对员。下面是一张客户发票上每个员工的工资付款记录（系统里记的），后面附了付款时上传的截图（图1、图2…，每张都写了是谁的第几笔付款）。
 请逐个人核对，只输出 JSON，不要别的内容：
-{"summary":"一句话，30 字以内","rows":[{"n":员工序号,"name":"名字","verdict":"ok|warn|bad","checks":{"amount":{"s":"ok|warn|bad|na","t":"10 字以内"},"payee":{"s":"..","t":".."},"account":{"s":"..","t":".."},"proof":{"s":"..","t":".."},"date":{"s":"..","t":".."},"dup":{"s":"..","t":".."}},"amount_ok":true或false或null,"amount":"金额对不对，一句话 25 字以内，例如：截图 $1,468.10，记的 $1,247.89，多付 $220.21；对得上就写：$1,235.39 对得上；没截图写 null","issues":["除了金额以外的问题，每条一句话，20 字以内"],"seen":[{"img":"图几","payee":"截图上的收款人","amount":截图上的金额数字,"date":"截图上的日期","method":"Zelle/支票/Cash App/银行转账/其他","ref":"支票号或交易号"}]}]}
+{"summary":"一句话，30 字以内","rows":[{"n":员工序号,"name":"名字","verdict":"ok|warn|bad","checks":{"amount":{"s":"ok|warn|bad|na","t":"ok / na 留空；warn / bad 必须写具体原因，15 字以内，例如：截图 $1,468.10 记的 $1,247.89"},"payee":{"s":"..","t":".."},"account":{"s":"..","t":".."},"proof":{"s":"..","t":".."},"date":{"s":"..","t":".."},"dup":{"s":"..","t":".."}},"amount_ok":true或false或null,"amount":"金额对不对，一句话 25 字以内，例如：截图 $1,468.10，记的 $1,247.89，多付 $220.21；对得上就写：$1,235.39 对得上；没截图写 null","issues":["除了金额以外的问题，每条一句话，20 字以内"],"seen":[{"img":"图几","payee":"截图上的收款人","amount":截图上的金额数字,"date":"截图上的日期","method":"Zelle/支票/Cash App/银行转账/其他","ref":"支票号或交易号"}]}]}
 要核对的：
 1. 截图上的收款人是不是这个员工（名字拼写差一点可以，完全不是同一个人就是 bad）；账号 / 电话 / 支票号跟 account_on_file、check_no 对不对得上。
 2. 截图上的金额跟这一笔记下的 amount 一样不一样；全部付款加起来跟 due（应付）/ actual_recorded 差多少；标了「全部付清」但钱不够、或者多付了，要写出来。
@@ -50310,9 +50310,12 @@ async function _aicRun(eng, facts, imgs) {
         content.push({ type: 'image_url', image_url: { url: `data:${i.mt};base64,${i.buf.toString('base64')}` } });
       }
       content.push({ type: 'text', text: prompt });
+      // fetch failed = 网络层连不上 (DNS / 断开 / 超时 / 包太大被掐): 把底层原因带出来
       const call = model => fetch(eng.url(), { method: 'POST', signal: ctl.signal,
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + eng.key() },
-        body: JSON.stringify({ model, messages: [{ role: 'user', content }] }) });
+        body: JSON.stringify({ model, messages: [{ role: 'user', content }] }) })
+        .catch(e => { if (e.name === 'AbortError') throw e; const c = e.cause || {};
+          throw new Error(`连不上 ${new URL(eng.url()).host}：${[c.code, c.message].filter(Boolean).join(' ') || e.message}（发了 ${use.length} 张截图，约 ${Math.round(JSON.stringify(content).length / 1048576 * 10) / 10} MB）`); });
       // ChatGPT 没指定模型: 用这个账号能用的最新 GPT (gpt-5 太旧了)
       let model = _aicModel[eng.id] || (eng.id === 'chatgpt' && !process.env.OPENAI_CHECK_MODEL ? await _aicBestGpt(eng).catch(() => '') : '') || eng.model();
       if (_aicTrains(model)) throw new Error(`${model} 会把数据拿去训练，工资截图不能发给它；Railway 里的模型名换成不带 Contributor 的`);
@@ -50330,7 +50333,7 @@ async function _aicRun(eng, facts, imgs) {
         if (!r.ok) {
           const tried = [...new Set([eng.model(), model])].join('、');
           const avail = pk.err ? `查模型列表也失败：${pk.err}`
-            : !pk.all.length ? '这个 key 一个模型都列不出来：可能还没开通（预览 / 排队 / 没开通计费），到开发者后台看一下'
+            : !pk.all.length ? `这个 key 一个模型都列不出来（模型列表接口回的：${pk.raw || '—'}）`
             : pk.trains.length && !pk.ids.length ? `这个 key 只能用 ${pk.trains.join('、')}（会拿数据去训练），工资截图不能发给它；到后台开通标准版`
             : `这个 key 能用的模型：${pk.all.slice(0, 12).join('、')}${pk.all.length > 12 ? ' 等' : ''}（可以在 Railway 填 ${eng.id === 'muse' ? 'MUSE_MODEL' : 'OPENAI_CHECK_MODEL'}）`;
           throw new Error(`模型 ${tried} 用不了。${avail}。对方原话：${raw1.slice(0, 300)}`);
@@ -50361,7 +50364,9 @@ async function _aicModels(eng) {
   const r = await fetch(u, { headers: { authorization: 'Bearer ' + eng.key() } });
   const b = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(String((b.error && (b.error.message || b.error)) || 'HTTP ' + r.status).slice(0, 160));
-  return (b.data || b.models || []).map(m => typeof m === 'string' ? m : m && (m.id || m.name)).filter(Boolean);
+  const out = (b.data || b.models || []).map(m => typeof m === 'string' ? m : m && (m.id || m.name)).filter(Boolean);
+  out.raw = `HTTP ${r.status} ${JSON.stringify(b).slice(0, 200)}`;
+  return out;
 }
 async function _aicPickModel(eng, bad) {
   const all = await _aicModels(eng);
@@ -50370,7 +50375,7 @@ async function _aicPickModel(eng, bad) {
   const want = eng.id === 'muse' ? [/muse.*spark/i, /muse/i] : [/^gpt-\d/i];
   let pick = '';
   for (const re of want) { const hit = ids.filter(x => re.test(x)).sort().reverse()[0]; if (hit) { pick = hit; break; } }
-  return { pick, ids, all, trains };
+  return { pick, ids, all, trains, raw: all.raw };
 }
 // 最新的 GPT: gpt-数字 开头, 去掉 mini / nano / 写代码 / 语音 / 图片 / 带日期的快照这些, 版本号最大的
 async function _aicBestGpt(eng) {
