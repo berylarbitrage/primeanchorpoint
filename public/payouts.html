@@ -261,7 +261,7 @@ function render() { renderStats(); renderWeeks(); renderBar(); renderList(); aiA
 function aiUnread() {
   const ids = new Set(); let n = 0, busy = 0;
   for (const v of D.invoices) for (const r of v.rows) for (const y of (r.payout && r.payout.payments) || []) for (const f of y.files) {
-    if (!f.ai || f.ai.status === 'error' || (f.ai.status === 'done' && ((f.ai.amount == null && !f.ai.payee && !f.ai.date) || !(f.ai.names || []).length))) { ids.add(r.payout.id); n++; } else if (f.ai.status === 'pending') busy++;
+    if (!f.ai || f.ai.status === 'error' || (f.ai.status === 'done' && f.ai.old)) { ids.add(r.payout.id); n++; } else if (f.ai.status === 'pending') busy++;
   }
   return { ids: [...ids], n, busy };
 }
@@ -378,7 +378,9 @@ function rowHtml(v, r) {
             · <a href="#" onclick="editPay(${p.id},'${esc(y.pid)}');return false">改金额</a>
             ${!y.full ? ` · <a href="#" onclick="markFull(${p.id},'${esc(y.pid)}');return false">这笔算付清</a>` : pays.length > 1 || r.status === 'paid' ? ` · <a href="#" onclick="markFull(${p.id},'${esc(y.pid)}',false);return false">改成部分</a>` : ''}</div></div>
         <div class="shots">${y.files.map(f => `<div class="shot">${thumb(f)}<div class="si">${shotInfo(p, y, f)}</div></div>`).join('')}</div>
-        ${y.ai_ok === false ? `<div class="aiBad">✗ ${y.files.length > 1 ? `${y.files.length} 张截图加起来` : '截图上'} ${money(y.ai_sum)}，跟这笔记的 ${money(y.amount)} 差 ${money(Math.abs(y.ai_sum - y.amount))}</div>`
+        ${y.ai_ok === false ? `<div class="aiBad">✗ ${y.files.length > 1 ? `${y.files.length} 张截图加起来` : '截图上'} ${money(y.ai_sum)}，跟这笔记的 ${money(y.amount)} 差 ${money(Math.abs(y.ai_sum - y.amount))}</div>${y.shared ? (y.shared.ok
+            ? `<div class="aiOk">✓ 但跟共用收款人 ${esc(y.shared.payee)} 的 ${y.shared.names.map(n => `${esc(n.name)}（${money(n.amount)}）`).join('、')} 加起来 ${money(y.shared.sum)}，对得上（一张截图一起付的）</div>`
+            : `<div class="aiBad">✗ 跟共用收款人的 ${y.shared.names.map(n => `${esc(n.name)}（${money(n.amount)}）`).join('、')} 加起来 ${money(y.shared.sum)}，也对不上</div>`) : ''}`
           : y.ai_ok && y.files.length > 1 ? `<div class="aiOk">✓ ${y.files.length} 张截图加起来 ${money(y.ai_sum)}，跟这笔对得上</div>` : ''}</div>`).join('')}
       ${p.note ? `<div class="muted" style="font-size:.78rem">备注：${esc(p.note)}</div>` : ''}
       ${partial ? `<div style="font-size:.82rem;color:#9a3412;font-weight:700">已付 ${money(paidSum)} / 应付 ${money(amt)} · ${left > 0 ? `还差 ${money(left)}` : '已经够了，最后一笔标「全部付清」才算完结'}</div>` : ''}</div>`;
@@ -537,6 +539,19 @@ function payTypeAuto(id) {
   document.getElementById('pf' + id).value = (r.payout.paid_sum || 0) + v >= r.payout.amount - 0.005 ? 'full' : 'part';
 }
 // 每张截图: 全部 / 部分、这笔多少、AI 读到的收款人 / 金额 / 日期, 对不上标红
+// 截图上的名字: 一行跟发票比, 一行跟新员工入职登记的 (付款信息收款人 / 员工档案 / Gusto) 比
+function nameLines(a) {
+  const hits = String(a.name_hit || '').split(/[、,，;；]\s*/).map(x => x.trim()).filter(Boolean);
+  const names = a.names || [], inv = names.find(n => n.src === '发票');
+  const reg = names.filter(n => n.src !== '发票'), regHit = reg.filter(n => hits.some(h => h === n.src || n.src.includes(h) || h.includes(n.src)));
+  const L = (ok, warn, t) => `<div style="font-size:.72rem;margin-top:.1rem;color:${ok ? '#15803d' : warn ? '#c2410c' : '#b91c1c'}">${t}</div>`;
+  const srcs = arr => [...new Set(arr.map(n => n.src))].join('、');
+  const invOk = hits.includes('发票');
+  return L(invOk, true, invOk ? '✓ 跟发票名字一样' : `⚠ 跟发票名字不一样（发票：<b>${esc(inv ? inv.name : '—')}</b>）`)
+    + (!reg.length ? L(false, true, '⚠ 新员工入职还没登记收款人 / 员工档案 / Gusto，没法核对')
+      : regHit.length ? L(true, false, `✓ 跟新员工入职登记的一致（${esc(srcs(regHit))}）`)
+      : L(false, false, `✗ 跟新员工入职登记的不一致（登记的：${reg.map(n => `${esc(n.src)} <b>${esc(n.name)}</b>`).join(' · ')}）`));
+}
 function shotInfo(p, y, f) {
   const a = f.ai, one = y.files.length === 1;
   const head = `<span class="tag ${y.full ? 'full' : 'part'}">${y.full ? '全部付清' : '部分付款'}</span> 这笔 <b>${money(y.amount)}</b>${one ? '' : `（${y.files.length} 张）`}`;
@@ -548,12 +563,12 @@ function shotInfo(p, y, f) {
     const amtBad = one && a.amount != null && Math.abs(a.amount - y.amount) >= 0.015;
     const flags = [
       a.amount == null ? '<span class="aiW">没读到金额</span>' : amtBad ? `<span class="aiB">金额对不上（这笔记的 ${money(y.amount)}）</span>` : one ? '<span class="aiG">金额 ✓</span>' : '',
-      a.name_match === 'no' ? '<span class="aiB">收款人对不上</span>' : a.name_match === 'yes' ? `<span class="aiG">名字 ✓${a.name_hit ? ' 对上' + esc(a.name_hit) : ''}</span>` : '<span class="aiW">名字看不出</span>',
+      a.name_match === 'unclear' || !a.payee ? '<span class="aiW">名字看不出</span>' : '',
       a.success === 'no' ? '<span class="aiB">不像付款成功</span>' : a.success === 'unclear' ? '<span class="aiW">不确定付款成功没</span>' : '',
       a.note ? `<span class="aiW">${esc(a.note)}</span>` : ''].filter(Boolean).join(' ');
     ai = `🤖 截图上：<b>${esc(a.payee || '没读到名字')}</b> · <b class="${amtBad ? 'aiBt' : ''}">${a.amount != null ? money(a.amount) : '—'}</b>${a.date ? ' · ' + esc(a.date) : ''}${a.method ? ' · ' + esc(a.method) : ''}
       <div class="muted" style="font-size:.72rem">付款方：<b style="color:#334155">${esc(a.payer || '截图上看不到')}</b></div>
-      ${a.name_match === 'yes' ? '' : `<div style="font-size:.72rem;margin-top:.1rem;${a.name_match === 'no' ? 'color:#b91c1c' : 'color:#9a3412'}">登记的名字：${(a.names || []).map(n => `${esc(n.src)} <b>${esc(n.name)}</b>`).join(' · ') || '—'}${(a.names || []).some(n => /员工档案|Gusto/.test(n.src)) ? '' : '<br><span class="muted">新员工入职还没关联员工档案 / Gusto</span>'}</div>`}
+      ${a.payee && a.name_match !== 'unclear' ? nameLines(a) : ''}
       <div style="margin-top:.1rem">${flags} <a href="#" class="muted" style="font-size:.7rem" onclick="proofAi(${p.id},'${esc(f.file)}');return false">重新读</a></div>`;
   }
   return `<div>${head}</div><div class="aiL2">${ai}</div>`;

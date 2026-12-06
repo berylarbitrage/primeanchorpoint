@@ -360,6 +360,19 @@ function drawInvoicePaid(doc, F, data, fmtDT) {
 }
 
 // 付款证据页 (每份证据一块: 证据在左, 右边空白写备注) + 每页页脚; 返回 PDF 证据要贴的位置
+// 截图上的名字: 跟发票比一行, 跟新员工入职登记的比一行
+function _nameRows(a) {
+  const C = { green: '#15803d', orange: '#c2410c', red: '#dc2626' };
+  const hits = String(a.name_hit || '').split(/[、,，;；]\s*/).map(x => x.trim()).filter(Boolean);
+  const names = a.names || [], inv = names.find(n => n.src === '发票');
+  const reg = names.filter(n => n.src !== '发票'), regHit = reg.filter(n => hits.some(h => h === n.src || n.src.includes(h) || h.includes(n.src)));
+  const invOk = hits.includes('发票');
+  return [
+    ['跟发票名字', invOk ? '一样 ✓' : `不一样（发票：${inv ? inv.name : '—'}）`, invOk ? C.green : C.orange],
+    ['跟新员工入职登记', !reg.length ? '还没登记收款人 / 员工档案 / Gusto' : regHit.length ? `一致 ✓（${[...new Set(regHit.map(n => n.src))].join('、')}）`
+      : `不一致（登记的：${reg.map(n => `${n.src} ${n.name}`).join(' · ')}）`, !reg.length ? C.orange : regHit.length ? C.green : C.red],
+  ];
+}
 function _drawEvidence(doc, F, rows, data, fmtDT) {
   const pdfSlots = [];
   const L = doc.page.margins.left, R = doc.page.width - doc.page.margins.right, W = R - L;
@@ -416,10 +429,11 @@ function _drawEvidence(doc, F, rows, data, fmtDT) {
           ...(pf.ai && pf.ai.status === 'done' ? [['这张截图上（AI 读的）', [pf.ai.payee, pf.ai.amount != null ? money(pf.ai.amount) : '', pf.ai.date].filter(Boolean).join(' · ') || '没读到',
               pf.ai.name_match === 'no' || pf.ai.success === 'no' ? C.red : null]] : []),
           ...(pf.ai && pf.ai.status === 'done' && pf.ai.payer ? [['付款方（截图上）', pf.ai.payer]] : []),
-          ...(pf.ai && pf.ai.status === 'done' && pf.ai.name_match === 'yes' && pf.ai.name_hit ? [['名字对上的', pf.ai.name_hit, C.green]] : []),
-          ...(pf.ai && pf.ai.status === 'done' && pf.ai.name_match === 'no' && (pf.ai.names || []).length ? [['系统里登记的名字', pf.ai.names.map(n => `${n.src} ${n.name}`).join(' · '), C.red]] : []),
+          ...(pf.ai && pf.ai.status === 'done' && pf.ai.payee && pf.ai.name_match !== 'unclear' ? _nameRows(pf.ai) : []),
           ...(pf.ai && pf.ai.status === 'done' && (pf.ai.name_match === 'no' || pf.ai.success === 'no' || pf.ai.note) ? [['AI 提醒', [pf.ai.name_match === 'no' ? '收款人跟员工对不上' : '', pf.ai.success === 'no' ? '不像付款成功的凭证' : '', pf.ai.note].filter(Boolean).join('；'), C.red]] : []),
           ...(pf.ai_ok != null ? [[pf.shot_cnt > 1 ? `这笔 ${pf.shot_cnt} 张截图加起来` : '截图金额 vs 这笔', pf.ai_ok ? `${money(pf.ai_sum)}，跟这笔对得上 ✓` : `${money(pf.ai_sum)}，跟这笔 ${money(pf.pay_amount)} 差 ${money(Math.abs(pf.ai_sum - pf.pay_amount))}`, pf.ai_ok ? C.green : C.red]] : []),
+          // 共用收款人一起付的: 对不上照样标红 (上一行), 加起来对得上另外标绿
+          ...(pf.shared ? [['共用收款人加起来', `${pf.shared.payee ? pf.shared.payee + '：' : ''}这笔 ${money(pf.pay_amount)} + ${pf.shared.names.map(n => `${n.name} ${money(n.amount)}`).join(' + ')} = ${money(pf.shared.sum)}，${pf.shared.ok ? '跟截图对得上 ✓' : '跟截图也对不上'}`, pf.shared.ok ? C.green : C.red]] : []),
           [kind(r) === 'paid' ? '实发合计' : '已付 / 应付', kind(r) === 'paid' ? money(r.paid_amount != null ? r.paid_amount : r.amount) : `${money(sum)} / ${money(r.due != null ? r.due : r.amount)}（还差 ${money(Math.max(0, (r.due != null ? r.due : r.amount) - sum))}）`],
           ['付款方式', r.method_text || '—'],
           ['付款日期', kind(r) === 'paid' ? fmtDT(r.paid_at) : `${fmtDT(pf.at)}（还没付清）`],

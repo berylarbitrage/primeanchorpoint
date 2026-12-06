@@ -49631,9 +49631,26 @@ function _payRows(invs) {
     v.counts = { ready: 0, generated: 0, paid: 0, blocked: 0, skip: 0, stale: 0 };
     for (const r of v.rows) { v.counts[r.status] = (v.counts[r.status] || 0) + 1; if (r.stale) v.counts.stale++; }
     v.total = Math.round(v.rows.reduce((t, r) => t + r.amount, 0) * 100) / 100;
+    _payShared(v);
     delete v.people;
   }
   return invs;
+}
+// 几个人共用一个收款人 (一张截图一起付): 这笔截图金额对不上时, 看跟同一张发票里同收款人的人加起来对不对得上
+// 对不上照样标红, 对得上的另外标绿: pay.shared = { names: [{name, amount}], payee, sum, ok }
+function _payShared(v) {
+  const payeeOf = r => { const m = String((r.payout && r.payout.pay_text) || '').match(/收款人[:：]\s*([^\n]+)/); return m ? m[1].trim().toLowerCase().replace(/\s+/g, ' ') : ''; };
+  const rows = v.rows.filter(r => r.payout && payeeOf(r));
+  for (const r of rows) {
+    const pe = payeeOf(r), others = rows.filter(o => o !== r && payeeOf(o) === pe);
+    if (!others.length) continue;
+    for (const pay of r.payout.payments || []) {
+      if (pay.ai_sum == null || pay.ai_ok !== false) continue;
+      const names = others.map(o => ({ name: o.name, amount: o.payout.paid_sum || o.payout.amount || o.amount || 0 }));
+      const sum = Math.round((pay.amount + names.reduce((t, n) => t + n.amount, 0)) * 100) / 100;
+      pay.shared = { payee: (String(r.payout.pay_text).match(/收款人[:：]\s*([^\n]+)/) || [])[1] || '', names, sum, ok: Math.abs(sum - pay.ai_sum) < 0.015 };
+    }
+  }
 }
 function _payTodayPaid() {
   const today = _chiDate();
@@ -49751,7 +49768,7 @@ function _payWithAi(list) {
   return list.map(pay => {
     const files = pay.files.map(f => { const a = _proofAiOf(f.file);
       return { ...f, ai: a ? { status: a.status, payee: a.payee, amount: a.amount, date: a.date, method: a.method, ref: a.ref, success: a.success, name_match: a.name_match, note: a.note, error: a.error,
-        payer: a.payer || '', name_hit: a.name_hit || '', names: _wobJson(a.names, []) } : null }; });
+        payer: a.payer || '', name_hit: a.name_hit || '', names: _wobJson(a.names, []), old: _proofAiEmpty(a) } : null }; });
     const done = files.filter(f => f.ai && f.ai.status === 'done');
     const amts = done.map(f => f.ai.amount).filter(v => v != null);
     const ai_sum = amts.length ? Math.round(amts.reduce((t, v) => t + v, 0) * 100) / 100 : null;
@@ -49765,7 +49782,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS payout_proof_ai (
   file TEXT PRIMARY KEY, payout_id INTEGER, status TEXT DEFAULT 'pending', payee TEXT DEFAULT '', amount REAL, date TEXT DEFAULT '',
   method TEXT DEFAULT '', ref TEXT DEFAULT '', success TEXT DEFAULT '', name_match TEXT DEFAULT '', note TEXT DEFAULT '', error TEXT DEFAULT '', model TEXT DEFAULT '', at TEXT DEFAULT ''
 )`);
-for (const col of ["payer TEXT DEFAULT ''", "name_hit TEXT DEFAULT ''", "names TEXT DEFAULT ''"]) {
+for (const col of ["payer TEXT DEFAULT ''", "name_hit TEXT DEFAULT ''", "names TEXT DEFAULT ''", "ver INTEGER DEFAULT 0"]) {
   try { db.exec(`ALTER TABLE payout_proof_ai ADD COLUMN ${col}`); } catch (e) {}
 }
 const _proofAiOn = () => !!process.env.ANTHROPIC_API_KEY;
@@ -49793,7 +49810,9 @@ function _proofNames(s) {
 }
 // 以前 max_tokens 太小, 有的「读完」了但什么都没读到: 当没读过
 // 旧版读的没有付款方 / 登记名字对比 (names 空): 也当没读过, 一键识别重读
-const _proofAiEmpty = a => a.status === 'done' && ((a.amount == null && !a.payee && !a.date) || !a.names);
+// 提示词版本: 3 = name_hit 列出所有对上的来源 (发票单独判断). 低版本的一键识别会重读
+const _PROOF_AI_VER = 3;
+const _proofAiEmpty = a => a.status === 'done' && ((a.amount == null && !a.payee && !a.date) || !a.names || (a.ver || 0) < _PROOF_AI_VER);
 const _proofAiOf = file => db.prepare('SELECT * FROM payout_proof_ai WHERE file=?').get(file) || null;
 async function _proofAiRun(file, payoutId) {
   if (!_payProofOk(file) || !_proofAiOn()) return;
@@ -49808,7 +49827,7 @@ async function _proofAiRun(file, payoutId) {
     const mt = /\.pdf$/.test(file) ? 'application/pdf' : /\.png$/.test(file) ? 'image/png' : 'image/jpeg';
     const names = _proofNames(s);
     const prompt = `这是一张给员工发工资的付款凭证（截图 / 照片 / PDF）。只输出 JSON，不要别的内容：
-{"payee":"收款人名字（英文原样照抄）","payer":"付款方：从哪个公司 / 哪个人的账户付出的（英文原样照抄，看不到就空）","amount":付款金额数字（没有就 null）,"date":"付款日期 YYYY-MM-DD（看不到就空）","method":"Zelle / 支票 / Cash App / 银行转账 / Gusto / 其他","ref":"支票号 / 交易号 / 账号尾号","success":"yes|no|unclear（是不是付款成功的凭证，不是待处理、取消、失败或只是收款信息页面）","name_match":"yes|no|unclear","name_hit":"对上的是下面哪一个来源（例：员工档案）；对不上留空","note":"真有问题才用一句中文写，15 字以内；没问题留空"}
+{"payee":"收款人名字（英文原样照抄）","payer":"付款方：从哪个公司 / 哪个人的账户付出的（英文原样照抄，看不到就空）","amount":付款金额数字（没有就 null）,"date":"付款日期 YYYY-MM-DD（看不到就空）","method":"Zelle / 支票 / Cash App / 银行转账 / Gusto / 其他","ref":"支票号 / 交易号 / 账号尾号","success":"yes|no|unclear（是不是付款成功的凭证，不是待处理、取消、失败或只是收款信息页面）","name_match":"yes|no|unclear","name_hit":"截图上的收款人跟下面哪些来源是同一个人：把对上的来源全写出来，用「、」分开（例：付款信息收款人、Gusto 邮件）；发票上的名字也要单独判断，是同一个人才写「发票」；一个都对不上留空","note":"真有问题才用一句中文写，15 字以内；没问题留空"}
 这个员工在我们系统里登记过的名字（来源：名字）：
 ${names.map(n => `- ${n.src}：${n.name}`).join('\n') || '- （没有）'}
 name_match：截图上的收款人跟上面任何一个是同一个人就是 yes（拼写差一点、多了 / 少了中间名、少一个姓、顺序不同都算 yes）；跟上面全都不像才是 no。
@@ -49837,7 +49856,8 @@ ${String(s.pay_text || '').slice(0, 800)}
     db.prepare(`UPDATE payout_proof_ai SET status='done', payee=?, amount=?, date=?, method=?, ref=?, success=?, name_match=?, note=?, payer=?, name_hit=?, names=?, error='', at=? WHERE file=?`)
       .run(String(j.payee || '').slice(0, 120), amt != null && isFinite(amt) ? Math.round(amt * 100) / 100 : null, String(j.date || '').slice(0, 10),
         String(j.method || '').slice(0, 30), String(j.ref || '').slice(0, 40), yn(j.success), yn(j.name_match), String(j.note || '').slice(0, 60),
-        String(j.payer || '').slice(0, 120), String(j.name_hit || '').slice(0, 40), JSON.stringify(names), now(), file);
+        String(j.payer || '').slice(0, 120), String(j.name_hit || '').slice(0, 120), JSON.stringify(names), now(), file);
+    db.prepare('UPDATE payout_proof_ai SET ver=? WHERE file=?').run(_PROOF_AI_VER, file);
   } catch (e) {
     db.prepare(`UPDATE payout_proof_ai SET status='error', error=?, at=? WHERE file=?`).run(e.name === 'AbortError' ? '超时了' : String(e.message || e).slice(0, 200), now(), file);
   }
@@ -50073,7 +50093,7 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, a
         const pays = p.payments || [];
         const proofs = pays.flatMap((pay, i) => pay.files.filter(x => _payProofOk(x.file)).map(x => {
           const info = { by: x.by, at: x.at, pay_no: i + 1, pay_cnt: pays.length, pay_amount: pay.amount, pay_full: pay.full,
-            shot_cnt: pay.files.length, ai: (pay.files.find(f => f.file === x.file) || {}).ai || null, ai_sum: pay.ai_sum, ai_ok: pay.ai_ok };
+            shot_cnt: pay.files.length, ai: (pay.files.find(f => f.file === x.file) || {}).ai || null, ai_sum: pay.ai_sum, ai_ok: pay.ai_ok, shared: pay.shared || null };
           let buf = null; try { buf = fs.readFileSync(path.join(_payProofDir, x.file)); } catch (e) {}
           if (/\.pdf$/.test(x.file)) return { pdf: { buf, pages: 1 }, ...info };
           return buf ? { buf, ...info } : null;
