@@ -47535,7 +47535,9 @@ function _wobInvoicePeople() {
       if (end > p.last_end) p.last_end = end;
       p.lines.push({ invoice_id: r.id, invoice_number: r.invoice_number || '', company: r.company_name || '', state: _wobInvState(r),
         period_start: String(r.period_start || '').slice(0, 10), period_end: end, hours: Math.round(hours * 100) / 100, total: Math.round(total * 100) / 100,
-        reg_hours: Number(it && it.regHours) || 0, ot_hours: Number(it && it.otHours) || 0 });
+        reg_hours: Number(it && it.regHours) || 0, ot_hours: Number(it && it.otHours) || 0,
+        // 工资 (付给工人的): 时薪 × 工时 + 加班时薪 × 加班工时 (同付款清单)
+        wage: require('./worker-payouts').itemsAmount([it]) });
     }
   }
   return people;
@@ -47563,6 +47565,19 @@ function _wobPhoneIndex() {
 }
 
 // Zelle 账号列表 (兼容旧的单账号两列)
+// 每张发票: 常规 / 加班工时、工资算式 (时薪 × 工时) 和总工资, 最近 4 张 (同一张发票的几行合起来)
+function _wobPayLines(lines) {
+  const by = new Map();
+  for (const l of lines || []) {
+    const x = by.get(l.invoice_id) || { invoice_id: l.invoice_id, invoice_number: l.invoice_number, company: l.company, period_start: l.period_start, period_end: l.period_end, reg: 0, ot: 0, hours: 0, formula: [], amount: 0 };
+    if (l.reg_hours || l.ot_hours) { x.reg += l.reg_hours; x.ot += l.ot_hours; x.hours += l.reg_hours + l.ot_hours; } else { x.reg += l.hours; x.hours += l.hours; }
+    if (l.wage) { x.amount += l.wage.amount; if (l.wage.formula) x.formula.push(l.wage.formula); }
+    by.set(l.invoice_id, x);
+  }
+  const r2 = n => Math.round(n * 100) / 100;
+  return [...by.values()].sort((a, b) => b.period_end.localeCompare(a.period_end)).slice(0, 4)
+    .map(x => ({ ...x, reg: r2(x.reg), ot: r2(x.ot), hours: r2(x.hours), amount: r2(x.amount), formula: x.formula.join('+') }));
+}
 // Elogistek 发票的车补天数: (常规 + 加班) / 8 四舍五入, 最多 7 天 (同一张发票的几行合起来);
 // 付款清单 / 入职页手动改过的那一周 (worker_car_weeks) 用改过的天数
 function _wobCarHours(lines, key) {
@@ -47741,6 +47756,7 @@ function _wobBuild() {
       car_allow: _wobJson(s.car_allow, null),
       // Elogistek 的发票车补按工时自动算: 最近 4 张的工时 → 天数, 页面上给人看
       car_hours: _wobCarHours(p.lines, p.key),
+      pay_lines: _wobPayLines(p.lines),
       zelle_accounts: _wobZelle(s).filter(z => !['cashapp', 'ach', 'check'].includes(z.type)), cashapp_accounts: _wobZelle(s).filter(z => z.type === 'cashapp'),
       ach_accounts: _wobZelle(s).filter(z => z.type === 'ach'), check_accounts: _wobZelle(s).filter(z => z.type === 'check'),
       pay_history: _wobJson(s.pay_history, []), pay_since: s.pay_since || '',
@@ -48230,7 +48246,8 @@ app.get('/api/acct/onboarding', requireAdmin, requireWobView, (req, res) => {
       for (const id of ids) if (_wobEmpVisible(req, id)) vis.add(id);
       for (const w of rows) w.employee_proposals = w.employee_proposals.filter(e => vis.has(e.id));
       for (const v of invoices) v.total = null;
-      for (const w of rows) { w.invoices = w.invoices.map(l => ({ ...l, total: null })); if (w.line) w.line = { ...w.line, total: null }; }
+      for (const w of rows) { w.invoices = w.invoices.map(l => ({ ...l, total: null, wage: null })); if (w.line) w.line = { ...w.line, total: null, wage: null };
+        w.pay_lines = (w.pay_lines || []).map(x => ({ ...x, formula: '', amount: null })); }
     }
     const st = _gustoApiCfg().cfg;
     res.json({ ok: true, view, week, weeks, rows, invoices, invoice: invSel,
@@ -49466,9 +49483,14 @@ app.post('/api/acct/payouts/car', requireAdmin, requirePayout, (req, res) => {
     const paid = db.prepare(`SELECT invoice_number FROM worker_payouts WHERE name_key=? AND status='paid' AND period_end BETWEEN ? AND ?`).get(key, week, wob.addDays(week, 6));
     const old = db.prepare('SELECT * FROM worker_car_weeks WHERE name_key=? AND week=?').get(key, week);
     if (paid && old) return res.status(400).json({ error: `这周 ${paid.invoice_number} 已经付款了，车补改不了（先让 admin 撤销已付款）` });
-    const rate = old ? old.rate : carNow ? carNow.rate : w.car_allow.rate, by = req.userName || '', now = new Date().toISOString();
+    let rate = old ? old.rate : carNow ? carNow.rate : w.car_allow.rate;
+    if (b.rate !== undefined && b.rate !== null && String(b.rate).trim() !== '') {
+      rate = Math.round(Number(b.rate) * 100) / 100;
+      if (!(rate > 0 && rate <= 500)) return res.status(400).json({ error: '车补每天多少钱要填对' });
+    }
+    const by = req.userName || '', now = new Date().toISOString();
     db.prepare(`INSERT INTO worker_car_weeks (name_key, week, days, rate, by, at) VALUES (?,?,?,?,?,?)
-      ON CONFLICT(name_key, week) DO UPDATE SET days=excluded.days, by=excluded.by, at=excluded.at`).run(key, week, days, rate, by, now);
+      ON CONFLICT(name_key, week) DO UPDATE SET days=excluded.days, rate=excluded.rate, by=excluded.by, at=excluded.at`).run(key, week, days, rate, by, now);
     _wobLog(key, by, '确认车补', `${wpay.mmdd(week)} 这周 ${old ? old.days + ' 天 → ' : ''}${days} 天 × $${wpay.num(rate)} = $${wpay.num(days * rate)}`);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
