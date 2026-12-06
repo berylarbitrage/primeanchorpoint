@@ -378,7 +378,9 @@ function rowHtml(v, r) {
             · <a href="#" onclick="editPay(${p.id},'${esc(y.pid)}');return false">改金额</a>
             ${!y.full ? ` · <a href="#" onclick="markFull(${p.id},'${esc(y.pid)}');return false">这笔算付清</a>` : pays.length > 1 || r.status === 'paid' ? ` · <a href="#" onclick="markFull(${p.id},'${esc(y.pid)}',false);return false">改成部分</a>` : ''}</div></div>
         <div class="shots">${y.files.map(f => `<div class="shot">${thumb(f)}<div class="si">${shotInfo(p, y, f)}</div></div>`).join('')}</div>
-        ${y.ai_ok === false ? `<div class="aiBad">✗ ${y.files.length > 1 ? `${y.files.length} 张截图加起来` : '截图上'} ${money(y.ai_sum)}，跟这笔记的 ${money(y.amount)} 差 ${money(Math.abs(y.ai_sum - y.amount))}</div>`
+        ${y.ai_ok === false ? `<div class="aiBad">✗ ${y.files.length > 1 ? `${y.files.length} 张截图加起来` : '截图上'} ${money(y.ai_sum)}，跟这笔记的 ${money(y.amount)} 差 ${money(Math.abs(y.ai_sum - y.amount))}</div>${y.shared ? (y.shared.ok
+            ? `<div class="aiOk">✓ 但跟共用收款人 ${esc(y.shared.payee)} 的 ${y.shared.names.map(n => `${esc(n.name)}（${money(n.amount)}）`).join('、')} 加起来 ${money(y.shared.sum)}，对得上（一张截图一起付的）</div>`
+            : `<div class="aiBad">✗ 跟共用收款人的 ${y.shared.names.map(n => `${esc(n.name)}（${money(n.amount)}）`).join('、')} 加起来 ${money(y.shared.sum)}，也对不上</div>`) : ''}`
           : y.ai_ok && y.files.length > 1 ? `<div class="aiOk">✓ ${y.files.length} 张截图加起来 ${money(y.ai_sum)}，跟这笔对得上</div>` : ''}</div>`).join('')}
       ${p.note ? `<div class="muted" style="font-size:.78rem">备注：${esc(p.note)}</div>` : ''}
       ${partial ? `<div style="font-size:.82rem;color:#9a3412;font-weight:700">已付 ${money(paidSum)} / 应付 ${money(amt)} · ${left > 0 ? `还差 ${money(left)}` : '已经够了，最后一笔标「全部付清」才算完结'}</div>` : ''}</div>`;

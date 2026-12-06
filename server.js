@@ -49631,9 +49631,26 @@ function _payRows(invs) {
     v.counts = { ready: 0, generated: 0, paid: 0, blocked: 0, skip: 0, stale: 0 };
     for (const r of v.rows) { v.counts[r.status] = (v.counts[r.status] || 0) + 1; if (r.stale) v.counts.stale++; }
     v.total = Math.round(v.rows.reduce((t, r) => t + r.amount, 0) * 100) / 100;
+    _payShared(v);
     delete v.people;
   }
   return invs;
+}
+// 几个人共用一个收款人 (一张截图一起付): 这笔截图金额对不上时, 看跟同一张发票里同收款人的人加起来对不对得上
+// 对不上照样标红, 对得上的另外标绿: pay.shared = { names: [{name, amount}], payee, sum, ok }
+function _payShared(v) {
+  const payeeOf = r => { const m = String((r.payout && r.payout.pay_text) || '').match(/收款人[:：]\s*([^\n]+)/); return m ? m[1].trim().toLowerCase().replace(/\s+/g, ' ') : ''; };
+  const rows = v.rows.filter(r => r.payout && payeeOf(r));
+  for (const r of rows) {
+    const pe = payeeOf(r), others = rows.filter(o => o !== r && payeeOf(o) === pe);
+    if (!others.length) continue;
+    for (const pay of r.payout.payments || []) {
+      if (pay.ai_sum == null || pay.ai_ok !== false) continue;
+      const names = others.map(o => ({ name: o.name, amount: o.payout.paid_sum || o.payout.amount || o.amount || 0 }));
+      const sum = Math.round((pay.amount + names.reduce((t, n) => t + n.amount, 0)) * 100) / 100;
+      pay.shared = { payee: (String(r.payout.pay_text).match(/收款人[:：]\s*([^\n]+)/) || [])[1] || '', names, sum, ok: Math.abs(sum - pay.ai_sum) < 0.015 };
+    }
+  }
 }
 function _payTodayPaid() {
   const today = _chiDate();
@@ -50076,7 +50093,7 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, a
         const pays = p.payments || [];
         const proofs = pays.flatMap((pay, i) => pay.files.filter(x => _payProofOk(x.file)).map(x => {
           const info = { by: x.by, at: x.at, pay_no: i + 1, pay_cnt: pays.length, pay_amount: pay.amount, pay_full: pay.full,
-            shot_cnt: pay.files.length, ai: (pay.files.find(f => f.file === x.file) || {}).ai || null, ai_sum: pay.ai_sum, ai_ok: pay.ai_ok };
+            shot_cnt: pay.files.length, ai: (pay.files.find(f => f.file === x.file) || {}).ai || null, ai_sum: pay.ai_sum, ai_ok: pay.ai_ok, shared: pay.shared || null };
           let buf = null; try { buf = fs.readFileSync(path.join(_payProofDir, x.file)); } catch (e) {}
           if (/\.pdf$/.test(x.file)) return { pdf: { buf, pages: 1 }, ...info };
           return buf ? { buf, ...info } : null;

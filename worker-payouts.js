@@ -432,6 +432,8 @@ function _drawEvidence(doc, F, rows, data, fmtDT) {
           ...(pf.ai && pf.ai.status === 'done' && pf.ai.payee && pf.ai.name_match !== 'unclear' ? _nameRows(pf.ai) : []),
           ...(pf.ai && pf.ai.status === 'done' && (pf.ai.name_match === 'no' || pf.ai.success === 'no' || pf.ai.note) ? [['AI 提醒', [pf.ai.name_match === 'no' ? '收款人跟员工对不上' : '', pf.ai.success === 'no' ? '不像付款成功的凭证' : '', pf.ai.note].filter(Boolean).join('；'), C.red]] : []),
           ...(pf.ai_ok != null ? [[pf.shot_cnt > 1 ? `这笔 ${pf.shot_cnt} 张截图加起来` : '截图金额 vs 这笔', pf.ai_ok ? `${money(pf.ai_sum)}，跟这笔对得上 ✓` : `${money(pf.ai_sum)}，跟这笔 ${money(pf.pay_amount)} 差 ${money(Math.abs(pf.ai_sum - pf.pay_amount))}`, pf.ai_ok ? C.green : C.red]] : []),
+          // 共用收款人一起付的: 对不上照样标红 (上一行), 加起来对得上另外标绿
+          ...(pf.shared ? [['共用收款人加起来', `${pf.shared.payee ? pf.shared.payee + '：' : ''}这笔 ${money(pf.pay_amount)} + ${pf.shared.names.map(n => `${n.name} ${money(n.amount)}`).join(' + ')} = ${money(pf.shared.sum)}，${pf.shared.ok ? '跟截图对得上 ✓' : '跟截图也对不上'}`, pf.shared.ok ? C.green : C.red]] : []),
           [kind(r) === 'paid' ? '实发合计' : '已付 / 应付', kind(r) === 'paid' ? money(r.paid_amount != null ? r.paid_amount : r.amount) : `${money(sum)} / ${money(r.due != null ? r.due : r.amount)}（还差 ${money(Math.max(0, (r.due != null ? r.due : r.amount) - sum))}）`],
           ['付款方式', r.method_text || '—'],
           ['付款日期', kind(r) === 'paid' ? fmtDT(r.paid_at) : `${fmtDT(pf.at)}（还没付清）`],
