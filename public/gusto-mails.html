@@ -180,7 +180,7 @@ function render() {
     const sent = !isSent(r) ? (r.kind === 'other' ? '' : '<span class="muted">没转发</span>')
       : r.sent.length === 1 && r.sent[0].guess ? '<span class="tag" style="background:#f0fdf4;color:#166534" title="收到时自动转发给了当时的转发名单（具体是谁那时还没记）">📨 已自动转发</span>'
       : r.sent.map(x => `<div><span class="tag" style="background:#f0fdf4;color:#166534">📨 ${esc(x.to)}</span> <span class="muted">${esc(fmtTime(x.at))}${/resend/.test(x.how || '') ? ' · 补发' : ''}</span></div>`).join('');
-    return `<tr><td style="white-space:nowrap">${esc(r.date)}</td><td><span class="tag k-${esc(r.kind)}">${esc(r.label)}</span></td>
+    return `<tr><td style="white-space:nowrap">${esc(r.date)}</td><td><span class="tag k-${esc(r.kind)}">${esc(r.label)}</span>${r.tax ? ` <span class="tag" style="background:${r.tax === 'W2' ? '#ede9fe;color:#5b21b6' : '#e0f2fe;color:#075985'}">${esc(r.tax)}</span>` : ''}</td>
       <td>${r.name ? `<b>${esc(r.name)}</b>` : ''}<div class="subj">${esc(r.subject)}</div>${detailHtml(r.detail)}</td><td>${link}</td><td>${sent}</td></tr>`;
   }).join('')}</tbody></table>${rows.length > 1500 ? '<div class="muted" style="margin-top:6px">只显示前 1500 封，用上面的筛选缩小范围</div>' : ''}`;
 }
