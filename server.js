@@ -49960,20 +49960,24 @@ function _aicFacts(id) {
     people.push(person);
   });
   const facts = { invoice_number: v.invoice_number, company: v.company, period: `${v.period_start} ~ ${v.period_end}`, people };
-  const hash = require('crypto').createHash('sha256').update(JSON.stringify(facts) + imgs.map(i => i.file).join(',')).digest('hex').slice(0, 24);
+  const hash = require('crypto').createHash('sha256').update('v2' + JSON.stringify(facts) + imgs.map(i => i.file).join(',')).digest('hex').slice(0, 24);
   return { v, facts, imgs, hash };
 }
 function _aicPrompt(facts, imgs) {
   return `你是工资付款的核对员。下面是一张客户发票上每个员工的工资付款记录（系统里记的），后面附了付款时上传的截图（图1、图2…，每张都写了是谁的第几笔付款）。
 请逐个人核对，只输出 JSON，不要别的内容：
-{"summary":"一两句中文总结：整体对不对、最要紧的问题","rows":[{"n":员工序号,"name":"名字","verdict":"ok|warn|bad","issues":["每条一个具体问题，中文"],"seen":[{"img":"图几","payee":"截图上的收款人","amount":截图上的金额数字,"date":"截图上的日期","method":"Zelle/支票/Cash App/银行转账/其他","ref":"支票号或交易号"}]}]}
+{"summary":"一句话，30 字以内","rows":[{"n":员工序号,"name":"名字","verdict":"ok|warn|bad","amount_ok":true或false或null,"amount":"金额对不对，一句话 25 字以内，例如：截图 $1,468.10，记的 $1,247.89，多付 $220.21；对得上就写：$1,235.39 对得上；没截图写 null","issues":["除了金额以外的问题，每条一句话，20 字以内"],"seen":[{"img":"图几","payee":"截图上的收款人","amount":截图上的金额数字,"date":"截图上的日期","method":"Zelle/支票/Cash App/银行转账/其他","ref":"支票号或交易号"}]}]}
 要核对的：
 1. 截图上的收款人是不是这个员工（名字拼写差一点可以，完全不是同一个人就是 bad）；账号 / 电话 / 支票号跟 account_on_file、check_no 对不对得上。
 2. 截图上的金额跟这一笔记下的 amount 一样不一样；全部付款加起来跟 due（应付）/ actual_recorded 差多少；标了「全部付清」但钱不够、或者多付了，要写出来。
 3. 截图是不是付款成功的凭证（不是待处理、取消、失败、只是收款信息页面）；日期在不在这个账期之后的合理时间。
 4. 同一张截图被放到两个人或者两笔付款上、截图看不清、或者付了款却没截图，都写出来。
 5. 发票金额和应付不一样时，看 car（车补）、rule（内部工资规则）、adjusts（调整）能不能解释；解释不了就写出来。
-没问题的人 verdict 写 ok、issues 留空。看不清就说看不清，不要猜。
+写法要求：
+- 金额只写在 amount 里，issues 里不要再写金额。
+- issues 只写真的有问题、需要人去看的；「合理」「无误」「对得上」这种不要写；不要解释推算过程；同一个问题只写一条。
+- 每条要短，像：「收款人 JUNIOR A MARTINEZ，名字对不上」「跟 Nicole Torres 同一个账号 5008」「还没付，没截图」。
+- 没问题的人 verdict 写 ok、issues 留空。看不清就说看不清，不要猜。
 资料：
 ${JSON.stringify(facts, null, 1)}
 截图列表：
@@ -49984,7 +49988,7 @@ async function _aicRun(eng, facts, imgs) {
   const MAX = 4.5 * 1024 * 1024;
   const use = imgs.filter(i => i.buf.length <= MAX).slice(0, 40);
   const skipped = imgs.filter(i => !use.includes(i)).map(i => i.tag);
-  let text = '';
+  let text = '', usedModel = eng.model();
   const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 170000);
   try {
     if (eng.id === 'claude') {
@@ -50010,19 +50014,39 @@ async function _aicRun(eng, facts, imgs) {
         content.push({ type: 'image_url', image_url: { url: `data:${i.mt};base64,${i.buf.toString('base64')}` } });
       }
       content.push({ type: 'text', text: prompt });
-      const r = await fetch(eng.url(), { method: 'POST', signal: ctl.signal,
+      const call = model => fetch(eng.url(), { method: 'POST', signal: ctl.signal,
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + eng.key() },
-        body: JSON.stringify({ model: eng.model(), messages: [{ role: 'user', content }] }) });
-      const b = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error((b.error && (b.error.message || b.error)) || 'HTTP ' + r.status);
+        body: JSON.stringify({ model, messages: [{ role: 'user', content }] }) });
+      let model = _aicModel[eng.id] || eng.model();
+      let r = await call(model), b = await r.json().catch(() => ({}));
+      // 模型名不对 (比如 Muse 换了版本号): 问一下这个 key 能用哪些模型, 挑一个再试
+      const emsg = x => String((x.error && (x.error.message || x.error)) || '');
+      if (!r.ok && /model/i.test(emsg(b)) && /not.*(found|exist)|does not exist|invalid model|access/i.test(emsg(b))) {
+        const alt = await _aicPickModel(eng, model).catch(() => '');
+        if (alt) { model = alt; r = await call(model); b = await r.json().catch(() => ({})); if (r.ok) _aicModel[eng.id] = model; }
+      }
+      usedModel = model;
+      if (!r.ok) throw new Error(emsg(b) || 'HTTP ' + r.status);
       text = ((((b.choices || [])[0] || {}).message || {}).content) || '';
       if (Array.isArray(text)) text = text.map(c => c.text || '').join('');
     }
   } finally { clearTimeout(tm); }
   let j = null; try { j = JSON.parse((String(text).match(/\{[\s\S]*\}/) || ['null'])[0]); } catch (e) {}
-  if (!j || !Array.isArray(j.rows)) return { error: '没按格式回答', raw: String(text).slice(0, 1500), skipped };
-  return { summary: String(j.summary || ''), rows: j.rows.map(x => ({ n: Number(x.n) || 0, name: String(x.name || ''), verdict: ['ok', 'warn', 'bad'].includes(x.verdict) ? x.verdict : 'warn',
+  if (!j || !Array.isArray(j.rows)) return { error: '没按格式回答', raw: String(text).slice(0, 1500), skipped, model: usedModel };
+  return { summary: String(j.summary || ''), model: usedModel, rows: j.rows.map(x => ({ n: Number(x.n) || 0, name: String(x.name || ''), verdict: ['ok', 'warn', 'bad'].includes(x.verdict) ? x.verdict : 'warn',
+    amount_ok: x.amount_ok === true ? true : x.amount_ok === false ? false : null, amount: x.amount == null || x.amount === 'null' ? '' : String(x.amount),
     issues: (Array.isArray(x.issues) ? x.issues : []).map(String).filter(Boolean), seen: Array.isArray(x.seen) ? x.seen.slice(0, 10) : [] })), skipped };
+}
+// 自动换的模型名 (这次开机记住, 不用每次都试错)
+const _aicModel = {};
+async function _aicPickModel(eng, bad) {
+  const u = eng.url().replace(/\/chat\/completions\/?$/, '/models');
+  const r = await fetch(u, { headers: { authorization: 'Bearer ' + eng.key() } });
+  const b = await r.json().catch(() => ({}));
+  const ids = (b.data || b.models || []).map(m => typeof m === 'string' ? m : m.id).filter(x => x && x !== bad);
+  const want = eng.id === 'muse' ? [/muse.*spark/i, /muse/i] : [/^gpt-\d/i];
+  for (const re of want) { const hit = ids.filter(x => re.test(x)).sort().reverse()[0]; if (hit) return hit; }
+  return '';
 }
 // GET: 拿上次跑的结果 (资料没变就还能用); POST: 跑 (force=1 不管有没有缓存都重跑)
 app.get('/api/acct/payouts/invoice/:id/ai-check', requireAdmin, requirePayout, (req, res) => {
@@ -50047,7 +50071,7 @@ app.post('/api/acct/payouts/invoice/:id/ai-check', requireAdmin, requirePayout, 
     if (old && old.hash === f.hash && !(req.body || {}).force) return res.json({ ok: true, cached: true, at: old.at, by: old.by, result: _wobJson(old.result, null) });
     let result;
     try { result = await _aicRun(eng, f.facts, f.imgs); } catch (e) { result = { error: e.name === 'AbortError' ? '超时了（3 分钟）' : e.message }; }
-    result.model = eng.model();
+    if (!result.model) result.model = eng.model();
     const at = new Date().toISOString();
     if (!result.error) db.prepare(`INSERT INTO payout_ai_check (invoice_id, engine, hash, result, at, by) VALUES (?,?,?,?,?,?)
       ON CONFLICT(invoice_id, engine) DO UPDATE SET hash=excluded.hash, result=excluded.result, at=excluded.at, by=excluded.by`).run(id, eng.id, f.hash, JSON.stringify(result), at, req.userName || '');

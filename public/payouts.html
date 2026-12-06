@@ -81,6 +81,7 @@ pre.txt.dim{color:var(--g400)}
 .aiEng{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:.5rem;margin-bottom:.6rem}
 .aiEng>div{border:1px solid #e2e8f0;border-radius:8px;padding:.5rem .6rem;font-size:.82rem}
 .aiT{width:100%;border-collapse:collapse;font-size:.8rem}.aiT th,.aiT td{border-bottom:1px solid #e5e7eb;padding:.35rem .4rem;text-align:left;vertical-align:top}
+.aiL{margin-top:.15rem;line-height:1.35}
 .aiT th{background:#f8fafc;color:#475569;font-size:.75rem}.aiT ul{margin:.1rem 0 0 1rem;padding:0}
 .aiV{display:inline-block;border-radius:999px;padding:0 .45rem;font-weight:700;font-size:.72rem}
 .aiV.ok{background:#dcfce7;color:#166534}.aiV.warn{background:#fef3c7;color:#92400e}.aiV.bad{background:#fee2e2;color:#991b1b}
@@ -581,10 +582,18 @@ async function aiRun(eng, force) {
   AI.res[eng] = { ...(AI.res[eng] || {}), busy: true, err: '' }; aiDraw();
   const j = await api(`/api/acct/payouts/invoice/${id}/ai-check`, { method: 'POST', body: { engine: eng, force: !!force } }).catch(e => ({ error: e.message }));
   if (!AI || AI.id !== id) return;
-  if (j.error) AI.res[eng] = { ...AI.res[eng], busy: false, err: j.error };
-  else if (j.result && j.result.error) AI.res[eng] = { ...AI.res[eng], busy: false, err: j.result.error + (j.result.raw ? '：' + j.result.raw.slice(0, 200) : '') };
+  if (j.error) AI.res[eng] = { ...AI.res[eng], busy: false, err: aiErr(j.error) };
+  else if (j.result && j.result.error) AI.res[eng] = { ...AI.res[eng], busy: false, err: aiErr(j.result.error) + (j.result.raw ? '：' + j.result.raw.slice(0, 200) : '') };
   else AI.res[eng] = { busy: false, result: j.result, at: j.at, by: j.by, cached: j.cached, stale: false };
   aiDraw();
+}
+// 常见的出错翻成人话
+function aiErr(m) {
+  m = String(m || '');
+  if (/credit|quota|billing|insufficient/i.test(m)) return '账户里没钱了：到这家的开发者后台 Billing 充值后再点「跑」（' + m.slice(0, 80) + '）';
+  if (/model/i.test(m) && /not.*(found|exist)|access/i.test(m)) return '模型名不对，这个 key 也没找到能用的模型（' + m.slice(0, 80) + '）';
+  if (/api key|unauthori|invalid.*key|401/i.test(m)) return 'API key 不对或者失效了，到 Railway 换一个（' + m.slice(0, 60) + '）';
+  return m;
 }
 function aiDraw() {
   if (!AI || !AI.info) return;
@@ -615,8 +624,10 @@ function aiDraw() {
       const cells = on.map(e => {
         const x = maps[e.id].get(p.n);
         if (!x) return `<td class="muted">${(AI.res[e.id] || {}).busy ? '…' : '—'}</td>`;
+        // 截图上看到的: 收起来, 鼠标放上去才显示
         const seen = (x.seen || []).map(s => [s.img, s.payee, s.amount != null && s.amount !== '' ? '$' + s.amount : '', s.date, s.method, s.ref].filter(Boolean).join(' · ')).filter(Boolean);
-        return `<td>${vIcon(x.verdict)}${x.issues.length ? `<ul>${x.issues.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : ''}${seen.length ? `<div class="muted" style="font-size:.72rem;margin-top:.15rem">截图上：${seen.map(esc).join('<br>')}</div>` : ''}</td>`;
+        const amt = x.amount ? `<div class="aiL"><span style="color:${x.amount_ok === false ? '#b91c1c' : x.amount_ok ? '#15803d' : '#64748b'}">${x.amount_ok === false ? '✗' : x.amount_ok ? '✓' : '·'}</span> 💵 ${esc(x.amount)}</div>` : '';
+        return `<td title="${esc(seen.length ? '截图上：\n' + seen.join('\n') : '')}">${vIcon(x.verdict)}${amt}${x.issues.map(i => `<div class="aiL"><span style="color:#b45309">•</span> ${esc(i)}</div>`).join('')}</td>`;
       }).join('');
       // 几个 AI 说法不一样: 标出来
       const vs = on.map(e => (maps[e.id].get(p.n) || {}).verdict).filter(Boolean);
