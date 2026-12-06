@@ -49536,6 +49536,7 @@ function _payRows(invs) {
       const ruled = byRate ? [] : p.items.filter(it => it.wage_rule);
       const rule = ruled.length ? { note: ruled[0].wage_rule,
         amount: Math.round((amount - wpay.itemsAmount(p.items.map(it => it.wage_rule ? { ...it, wage_rate: 0 } : it)).amount) * 100) / 100 } : null;
+      const wage_formula = formula, wage_amount = amount;
       // 车补每周一次 (见上面 carFor)
       let car = carFor(p.key, v.week, w);
       if (car && car.inv_id !== v.id) car = null;
@@ -49582,7 +49583,7 @@ function _payRows(invs) {
       const s = saved.get(v.id + '|' + p.key);
       const proofs = s ? _wobJson(s.proofs, []) : [];
       const noPay = method === 'skip' || (method === 'buyout' && !w.pay_confirm);
-      return { key: p.key, name: p.name, method: method === 'skip' ? 'skip' : method, method_text: methodText, amount, formula, text, reason, car, rule,
+      return { key: p.key, name: p.name, method: method === 'skip' ? 'skip' : method, method_text: methodText, amount, formula, wage_formula, wage_amount, text, reason, car, rule,
         gusto: parts.some(pt => pt.method === 'gusto') ? gusto : null, adjusts,
         account: parts.map(pt => _payAccText(pt.method, pt.accounts.length ? pt.accounts : pt.all)).filter(Boolean).join('\n'),
         status: s ? s.status : noPay ? 'skip' : reason ? 'blocked' : 'ready',
@@ -49910,8 +49911,8 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, a
           paid_sum: Number(p.paid_sum) || 0, pay_cnt: pays.length, partial: r.status !== 'paid' && pays.length > 0,
           due: p.amount != null ? Number(p.amount) : null,   // 生成时的应付 (付款清单上看到的那个)
           car: r.car && r.car.days > 0 ? { days: r.car.days, rate: r.car.rate } : null,
-          rule: r.rule,
-          adjusts: (r.adjusts || []).map(a => ({ amount: a.amount, note: a.note, kind: a.kind || '' })) };
+          rule: r.rule, wage_formula: r.wage_formula, wage_amount: r.wage_amount,
+          adjusts: (r.adjusts || []).map(a => ({ amount: a.amount, note: a.note, kind: a.kind || '', in_formula: !!a.in_formula })) };
       }) };
     // PDF 证据: 先数一下几页 (每页一块)
     const { PDFDocument: PdfLib } = require('pdf-lib');

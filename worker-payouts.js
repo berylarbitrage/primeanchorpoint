@@ -494,11 +494,19 @@ function drawInvoiceAnnotated(doc, F, inv, rows, fmtDT) {
     if (!['paid', 'unpaid'].includes(kind(r)) || Math.abs(paidAmt(r) - b) < 0.015) continue;
     const lines = [];
     let rest = paidAmt(r) - b;
-    if (r.rule && Math.abs(r.rule.amount) >= 0.005) { lines.push([r.rule.note, r.rule.amount]); rest -= r.rule.amount; }
+    // 内部工资规则 / 改了时薪: 直接写按新时薪怎么算的 (「$17×40 + $17×90.85」), 不写减了多少
+    const rateA = (r.adjusts || []).find(a => a.in_formula);
+    // (会计页某一行单独填了「实付时薪」的也一样)
+    const newRate = (r.rule && Math.abs(r.rule.amount) >= 0.005) || rateA || (r.wage_amount != null && Math.abs(Number(r.wage_amount) - b) >= 0.015);
+    let wage = null;
+    if (newRate && r.wage_formula && r.wage_amount != null) {
+      wage = { note: rateA ? rateA.note : r.rule && Math.abs(r.rule.amount) >= 0.005 ? r.rule.note : '会计页填了实付时薪', formula: String(r.wage_formula).replace(/\*/g, '×').replace(/\+/g, ' + '), amount: Number(r.wage_amount) || 0 };
+      rest -= wage.amount - b;
+    } else if (r.rule && Math.abs(r.rule.amount) >= 0.005) { lines.push([r.rule.note, r.rule.amount]); rest -= r.rule.amount; }
     if (r.car && r.car.days > 0) { const v = r.car.days * r.car.rate; lines.push([`车补 $${num(r.car.rate)} × ${num(r.car.days)} 天`, v]); rest -= v; }
-    for (const a of r.adjusts || []) { lines.push([a.kind ? a.note : `调整：${a.note || '没写原因'}`, Number(a.amount) || 0]); rest -= Number(a.amount) || 0; }
+    for (const a of r.adjusts || []) { if (a.in_formula && wage) continue; lines.push([a.kind ? a.note : `调整：${a.note || '没写原因'}`, Number(a.amount) || 0]); rest -= Number(a.amount) || 0; }
     if (Math.abs(rest) >= 0.015) lines.push([r.actual_set ? `实际${rest > 0 ? '多' : '少'}发${r.note ? '：' + r.note : '（没写原因）'}` : r.paid_amount != null ? '付款时的金额（付款后发票有改动）' : '其他', rest]);
-    diffs.push({ r, base: b, lines, mark: MARK[diffs.length] || `(${diffs.length + 1})` });
+    diffs.push({ r, base: b, wage, lines, mark: MARK[diffs.length] || `(${diffs.length + 1})` });
   }
   const diffOf = new Map(diffs.map(d => [d.r, d]));
 
@@ -693,6 +701,10 @@ function drawInvoiceAnnotated(doc, F, inv, rows, fmtDT) {
       const row = (k, v, c, b) => { doc.font(F).fontSize(8.3).fillColor(c || SS).text(k, SL + 13, dy2, { width: SW - 85, lineBreak: false, ellipsis: true });
         doc.font(b ? HB : HR).fontSize(8.5).fillColor(c || INK).text(v, SL, dy2 + 0.5, { width: SW, align: 'right', lineBreak: false }); dy2 += 13.5; };
       row('发票上的工资', moneyC(d.base));
+      if (d.wage) {   // 按新时薪: 先写规则 / 改时薪, 再写新算式 = 工资
+        row(d.wage.note, '', RED);
+        row(d.wage.formula, moneyC(d.wage.amount), INK, true);
+      }
       for (const [k, v] of d.lines) row(k, `${v < 0 ? '-' : '+'}${moneyC(Math.abs(v))}`, v < 0 ? RED : GREEN);
       row(kind(d.r) === 'paid' ? '实发' : '要发', moneyC(paidAmt(d.r)), ORANGE, true);
       dy2 += 5;
