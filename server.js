@@ -49924,7 +49924,7 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, a
 });
 
 // ---- AI 核对付款截图: 同一份资料 (每个人应付 / 记下的付款 / 上传的截图) 给 Claude、ChatGPT、Muse 各看一遍, 找不对的地方 ----
-// ChatGPT: OPENAI_API_KEY (+ OPENAI_CHECK_MODEL); Muse: MUSE_API_KEY (+ MUSE_MODEL, 默认 muse-spark-1.2; MUSE_API_URL 默认 Meta 官方地址)
+// ChatGPT: OPENAI_API_KEY (+ OPENAI_CHECK_MODEL); Muse: MUSE_API_KEY (+ MUSE_MODEL, 默认 muse-spark-1.3; MUSE_API_URL 默认 Meta 官方地址)
 db.exec(`CREATE TABLE IF NOT EXISTS payout_ai_check (
   invoice_id INTEGER NOT NULL, engine TEXT NOT NULL, hash TEXT NOT NULL, result TEXT, at TEXT, by TEXT DEFAULT '',
   PRIMARY KEY (invoice_id, engine)
@@ -49934,7 +49934,7 @@ const _AIC_ENGINES = [
   { id: 'chatgpt', label: 'ChatGPT', ok: () => !!process.env.OPENAI_API_KEY, model: () => process.env.OPENAI_CHECK_MODEL || 'gpt-5',
     url: () => process.env.OPENAI_API_URL || 'https://api.openai.com/v1/chat/completions', key: () => process.env.OPENAI_API_KEY },
   // Muse = Meta 的 Muse Spark (Meta Model API, dev.meta.ai 申请 key; OpenAI 兼容)
-  { id: 'muse', label: 'Muse', ok: () => !!process.env.MUSE_API_KEY, model: () => process.env.MUSE_MODEL || 'muse-spark-1.2',
+  { id: 'muse', label: 'Muse', ok: () => !!process.env.MUSE_API_KEY, model: () => process.env.MUSE_MODEL || 'muse-spark-1.3',
     url: () => process.env.MUSE_API_URL || 'https://api.meta.ai/v1/chat/completions', key: () => process.env.MUSE_API_KEY },
 ];
 function _aicFacts(id) {
@@ -50018,6 +50018,7 @@ async function _aicRun(eng, facts, imgs) {
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + eng.key() },
         body: JSON.stringify({ model, messages: [{ role: 'user', content }] }) });
       let model = _aicModel[eng.id] || eng.model();
+      if (_aicTrains(model)) throw new Error(`${model} 会把数据拿去训练，工资截图不能发给它；Railway 里的模型名换成不带 Contributor 的`);
       let r = await call(model), b = await r.json().catch(() => ({}));
       // 模型名不对 (比如 Muse 换了版本号): 问一下这个 key 能用哪些模型, 挑一个再试
       const emsg = x => String((x.error && (x.error.message || x.error)) || '');
@@ -50037,13 +50038,15 @@ async function _aicRun(eng, facts, imgs) {
     amount_ok: x.amount_ok === true ? true : x.amount_ok === false ? false : null, amount: x.amount == null || x.amount === 'null' ? '' : String(x.amount),
     issues: (Array.isArray(x.issues) ? x.issues : []).map(String).filter(Boolean), seen: Array.isArray(x.seen) ? x.seen.slice(0, 10) : [] })), skipped };
 }
+// 会把传进去的数据拿去训练的版本 (Meta 的 Muse Spark Contributor 之类): 工资和账号截图不能给
+const _aicTrains = m => /contributor|train/i.test(String(m || ''));
 // 自动换的模型名 (这次开机记住, 不用每次都试错)
 const _aicModel = {};
 async function _aicPickModel(eng, bad) {
   const u = eng.url().replace(/\/chat\/completions\/?$/, '/models');
   const r = await fetch(u, { headers: { authorization: 'Bearer ' + eng.key() } });
   const b = await r.json().catch(() => ({}));
-  const ids = (b.data || b.models || []).map(m => typeof m === 'string' ? m : m.id).filter(x => x && x !== bad);
+  const ids = (b.data || b.models || []).map(m => typeof m === 'string' ? m : m.id).filter(x => x && x !== bad && !_aicTrains(x));
   const want = eng.id === 'muse' ? [/muse.*spark/i, /muse/i] : [/^gpt-\d/i];
   for (const re of want) { const hit = ids.filter(x => re.test(x)).sort().reverse()[0]; if (hit) return hit; }
   return '';
