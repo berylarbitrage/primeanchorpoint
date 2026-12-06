@@ -41,7 +41,7 @@ input,textarea{padding:.4rem .5rem;border:1px solid var(--g300);border-radius:6p
 <div class="wrap" id="main" style="display:none">
   <div class="row" style="justify-content:space-between">
     <div><div style="font-size:1.2rem;font-weight:800;color:#0f4c6b">✅ 待审批修改</div>
-      <div class="muted">设了「所有修改需要审批」的账号（例如总监）能看所有页面，但改动要 staff / admin 在这里同意才会生效。同意 = 按他当时提交的内容执行一次。</div></div>
+      <div class="muted">设了「所有修改需要审批」的账号（例如总监）能看所有页面，但改动要 staff / admin 在这里同意才会生效。<b>客服、会计账号的所有修改要 director 审核</b>（admin 也能审）。同意 = 按他当时提交的内容执行一次。</div></div>
     <button class="btn btn-outline" onclick="load()">↻ 刷新</button>
   </div>
   <div class="tabs" id="tabs"></div>
@@ -100,10 +100,11 @@ async function load() {
     return `<div class="card ch ${esc(c.status)}">
       <div class="row"><b>${esc(c.display_name || c.username)}</b><span class="muted">${esc(fmt(c.created_at))}</span>
         <span class="tag" style="background:#e0f2fe;color:#075985">${esc(area(p))}</span><span class="tag" style="background:var(--g100);color:var(--g600)">${esc(VERB[c.method] || c.method)}</span>
-        <span class="tag" style="background:${sb};color:${sc}">${sl}</span></div>
+        <span class="tag" style="background:${sb};color:${sc}">${sl}</span>${c.director_review ? '<span class="tag" style="background:#ede9fe;color:#5b21b6" title="客服 / 会计账号的修改要 director 审核">要 director 审核</span>' : ''}</div>
       <div class="muted" style="margin-top:.25rem">在页面 <b>${esc(page || '—')}</b> · <code>${esc(c.method)} ${esc(c.path)}</code></div>
       ${bodyKv(c)}
-      ${c.status === 'pending' ? `<div class="row" style="margin-top:.5rem"><input id="note${c.id}" placeholder="备注（可不填）" style="flex:1;min-width:180px">
+      ${c.status === 'pending' && c.can_decide === false ? `<div class="muted" style="margin-top:.4rem">⏳ 等 director 审核</div>`
+        : c.status === 'pending' ? `<div class="row" style="margin-top:.5rem"><input id="note${c.id}" placeholder="备注（可不填）" style="flex:1;min-width:180px">
           <button class="btn btn-green" onclick="decide(${c.id},true)">✓ 同意并执行</button><button class="btn btn-outline" onclick="decide(${c.id},false)">✗ 拒绝</button></div>`
         : `<div class="muted" style="margin-top:.4rem">${esc(c.decided_by)} ${esc(fmt(c.decided_at))}${c.note ? ' · ' + esc(c.note) : ''}${c.status === 'failed' ? ` · 执行结果 ${c.result_status}：${esc(String(c.result_body || '').slice(0, 300))}` : ''}
             ${c.status === 'duplicate' ? `<button class="btn btn-outline" style="margin-left:.4rem;padding:.2rem .6rem;font-size:.76rem" onclick="reopen(${c.id})">↩ 关错了，恢复成等审批</button>` : ''}</div>`}
