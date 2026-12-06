@@ -125,7 +125,7 @@ function buildText(x) {
     // 内部工资规则 (例: Looife 发票 $19, 实付 $17)
     ...(x.rule ? [x.rule.note] : []),
     // 工资调整: 每笔写原因
-    ...(x.adjusts || []).map(a => a.kind ? `${a.note}（${a.amount < 0 ? '减' : '加'} $${num(Math.abs(a.amount))}）` : `${a.amount < 0 ? '减' : '加'} $${num(Math.abs(a.amount))}: ${a.note}`),
+    ...(x.adjusts || []).map(a => a.in_formula ? a.note : a.kind ? `${a.note}（${a.amount < 0 ? '减' : '加'} $${num(Math.abs(a.amount))}）` : `${a.amount < 0 ? '减' : '加'} $${num(Math.abs(a.amount))}: ${a.note}`),
     ...pay,
   ].filter(s => s != null && String(s).trim() !== '').join('\n');
 }

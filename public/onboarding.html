@@ -1187,7 +1187,7 @@ async function rateSave(k, invId, reset) {
     if (x.ot && !(no > 0)) return toast('填加班时薪', true);
     const c = rateCalc(x, nr, no), why = document.getElementById('rtN_' + f).value.trim();
     const note = `时薪 $${o.reg} → $${nr}${x.ot && no !== nr ? `，加班 $${o.ot} → $${no}` : ''}${why ? '：' + why : ''}`;
-    body = { key: w.key, invoice_id: invId, kind: 'rate', amount: c.diff, note };
+    body = { key: w.key, invoice_id: invId, kind: 'rate', amount: c.diff, note, rate_reg: nr, rate_ot: x.ot ? no : null };
   }
   const j = await api('/api/acct/onboarding-adjust', { method: 'POST', body }).catch(e => ({ error: e.message }));
   if (j.error) return toast(j.error, !j.pending);
