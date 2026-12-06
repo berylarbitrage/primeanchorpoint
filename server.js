@@ -49921,7 +49921,7 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, a
 });
 
 // ---- AI 核对付款截图: 同一份资料 (每个人应付 / 记下的付款 / 上传的截图) 给 Claude、ChatGPT、Muse 各看一遍, 找不对的地方 ----
-// ChatGPT: OPENAI_API_KEY (+ OPENAI_CHECK_MODEL); Muse: MUSE_API_KEY + MUSE_API_URL (OpenAI 兼容的 chat/completions 地址) + MUSE_MODEL
+// ChatGPT: OPENAI_API_KEY (+ OPENAI_CHECK_MODEL); Muse: MUSE_API_KEY (+ MUSE_MODEL, 默认 muse-spark-1.2; MUSE_API_URL 默认 Meta 官方地址)
 db.exec(`CREATE TABLE IF NOT EXISTS payout_ai_check (
   invoice_id INTEGER NOT NULL, engine TEXT NOT NULL, hash TEXT NOT NULL, result TEXT, at TEXT, by TEXT DEFAULT '',
   PRIMARY KEY (invoice_id, engine)
@@ -49930,8 +49930,9 @@ const _AIC_ENGINES = [
   { id: 'claude', label: 'Claude', ok: () => !!process.env.ANTHROPIC_API_KEY, model: () => process.env.ANTHROPIC_CHECK_MODEL || process.env.ANTHROPIC_VISION_MODEL || 'claude-sonnet-5-5' },
   { id: 'chatgpt', label: 'ChatGPT', ok: () => !!process.env.OPENAI_API_KEY, model: () => process.env.OPENAI_CHECK_MODEL || 'gpt-5',
     url: () => process.env.OPENAI_API_URL || 'https://api.openai.com/v1/chat/completions', key: () => process.env.OPENAI_API_KEY },
-  { id: 'muse', label: 'Muse', ok: () => !!(process.env.MUSE_API_KEY && process.env.MUSE_API_URL), model: () => process.env.MUSE_MODEL || 'muse',
-    url: () => process.env.MUSE_API_URL, key: () => process.env.MUSE_API_KEY },
+  // Muse = Meta 的 Muse Spark (Meta Model API, dev.meta.ai 申请 key; OpenAI 兼容)
+  { id: 'muse', label: 'Muse', ok: () => !!process.env.MUSE_API_KEY, model: () => process.env.MUSE_MODEL || 'muse-spark-1.2',
+    url: () => process.env.MUSE_API_URL || 'https://api.meta.ai/v1/chat/completions', key: () => process.env.MUSE_API_KEY },
 ];
 function _aicFacts(id) {
   const v = _payRows(_payInvoices('AND id=?', [id]))[0];

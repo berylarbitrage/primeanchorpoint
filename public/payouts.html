@@ -594,7 +594,7 @@ function aiDraw() {
   const cards = E.map(e => {
     const r = AI.res[e.id] || {};
     let body;
-    if (!e.configured) body = `<div class="muted">还没配置 API key</div><div class="muted" style="font-size:.72rem;margin-top:.2rem">${e.id === 'chatgpt' ? '在 Railway 环境变量加 OPENAI_API_KEY（可选 OPENAI_CHECK_MODEL）' : e.id === 'muse' ? '在 Railway 环境变量加 MUSE_API_KEY 和 MUSE_API_URL（OpenAI 兼容的 chat/completions 地址），可选 MUSE_MODEL' : '在 Railway 环境变量加 ANTHROPIC_API_KEY'}</div>`;
+    if (!e.configured) body = `<div class="muted">还没配置 API key</div><div class="muted" style="font-size:.72rem;margin-top:.2rem">${e.id === 'chatgpt' ? '在 Railway 环境变量加 OPENAI_API_KEY（可选 OPENAI_CHECK_MODEL）' : e.id === 'muse' ? '在 Railway 环境变量加 MUSE_API_KEY（dev.meta.ai 申请的 Meta Model API key）' : '在 Railway 环境变量加 ANTHROPIC_API_KEY'}</div>`;
     else if (r.busy) body = '<div class="muted">⏳ 正在看截图…（最多 3 分钟）</div>';
     else if (r.err) body = `<div style="color:#b91c1c">出错：${esc(r.err)}</div>`;
     else if (r.result) {
