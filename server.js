@@ -49703,6 +49703,36 @@ app.get('/api/acct/payouts/report.pdf', requireAdmin, requirePayout, (req, res) 
   } catch (e) { if (!res.headersSent) res.status(500).json({ error: e.message }); }
 });
 
+// 一张发票的付款情况 PDF: 每个人付没付、付款日期、付款证据 (截图 / 照片附在后面)
+app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const v = _payRows(_payInvoices('AND id=?', [id]))[0];
+    if (!v) return res.status(404).json({ error: '找不到这张发票（或者这张发票没有按人的工资行）' });
+    const chiDate = iso => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? '' : _chiDate(d); };
+    const data = { company: v.company, invoice_number: v.invoice_number, period_start: v.period_start, period_end: v.period_end,
+      subtitle: `生成时间 ${_chiTime(new Date().toISOString())}（芝加哥时间） · ${req.userName || ''}`,
+      rows: v.rows.map(r => {
+        const p = r.payout || {};
+        const proofs = r.status === 'paid' ? (p.proofs || []).filter(x => _payProofOk(x.file)).map(x => {
+          if (/\.pdf$/.test(x.file)) return { pdf: true, by: x.by, at: x.at };
+          let buf = null; try { buf = fs.readFileSync(path.join(_payProofDir, x.file)); } catch (e) {}
+          return buf ? { buf, by: x.by, at: x.at } : null;
+        }).filter(Boolean) : [];
+        return { name: r.name, amount: r.amount, formula: r.formula, method_text: r.method_text, account: r.account, status: r.status,
+          reason: r.reason, paid_at: p.paid_at, paid_by: p.paid_by, check_no: p.check_no || '', note: p.note || '', proofs };
+      }) };
+    const cjkPath = [path.join(__dirname, 'fonts', 'NotoSansSC-Regular.ttf'), '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc'].find(p => fs.existsSync(p));
+    const doc = new PDFDocument({ size: 'LETTER', margins: { top: 36, bottom: 36, left: 36, right: 36 } });
+    if (cjkPath) { if (cjkPath.endsWith('.ttc')) doc.registerFont('F', cjkPath, 'WenQuanYiZenHei'); else doc.registerFont('F', cjkPath); }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${String(v.invoice_number || 'invoice').replace(/[^\w.-]+/g, '_')}-paid.pdf"`);
+    doc.pipe(res);
+    wpay.drawInvoicePaid(doc, cjkPath ? 'F' : 'Helvetica', data, _chiTime, chiDate);
+    doc.end();
+  } catch (e) { if (!res.headersSent) res.status(500).json({ error: e.message }); }
+});
+
 app.get('/api/acct/onboarding-mailhook', requireAdmin, requireWobView, (req, res) => {
   const cfg = _mailHookCfg();
   const isAdmin = req.userRole === 'admin';

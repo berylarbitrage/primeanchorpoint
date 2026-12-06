@@ -242,6 +242,7 @@ function renderList() {
         ${c.ready ? `<span class="pill p-ready">可生成 ${c.ready}</span>` : ''}${c.generated ? `<span class="pill p-gen">待付 ${c.generated}</span>` : ''}${c.paid ? `<span class="pill p-paid">已付 ${c.paid}</span>` : ''}${c.blocked ? `<span class="pill p-block">还不能付 ${c.blocked}</span>` : ''}${c.stale ? `<span class="pill" style="background:#9a3412;color:#fff">⚠ 信息有变 ${c.stale}</span>` : ''}
         <span style="margin-left:auto;display:flex;gap:.3rem">
           ${c.ready || c.stale ? `<button class="btn btn-blue btn-sm" onclick="generate([${v.id}])">⚡ 生成这张（${c.ready + c.stale}）</button>` : ''}
+          <button class="btn btn-outline btn-sm" title="这张发票每个人付没付、付款日期、付款证据" onclick="invPdf(${v.id},this)">📄 付款情况 PDF</button>
           <a class="btn btn-outline btn-sm" href="/accounting?invoice=${v.id}" target="_blank">打开发票 ↗</a>
         </span>
       </div>
@@ -434,6 +435,21 @@ async function saveNote(id, note) {
   toast('备注已保存');
 }
 function viewImg(src) { document.getElementById('imgViewImg').src = src; document.getElementById('imgView').style.display = 'flex'; }
+// 一张发票的付款情况 PDF (已付 / 没付、付款日期、付款证据)
+async function invPdf(id, btn) {
+  const t = btn.textContent; btn.disabled = true; btn.textContent = '生成中…';
+  try {
+    const r = await fetch(`/api/acct/payouts/invoice/${id}/paid.pdf`, { headers: TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {} });
+    if (r.status === 401) return showGate();
+    if (!r.ok) { const j = await r.json().catch(() => ({})); return toast(j.error || 'PDF 生成失败', true); }
+    const blob = await r.blob();
+    const m = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = m ? m[1] : 'invoice-paid.pdf';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } finally { btn.disabled = false; btn.textContent = t; }
+}
 async function downloadPdf() {
   const scope = document.getElementById('pdfScope').value;
   const qs = new URLSearchParams({ scope });

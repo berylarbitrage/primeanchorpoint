@@ -215,4 +215,128 @@ function drawReport(doc, F, data, fmtTime) {
   if (!data.invoices.length) doc.fillColor('#6b7280').fontSize(10).text('这段时间没有发票', L, doc.y + 10);
 }
 
-module.exports = { num, mmdd, itemsAmount, splitAmount, buildText, methodLines, METHOD_LABEL, STATUS_LABEL, drawReport };
+// ── PDF: 一张发票上每个人付没付 (一目了然: 绿 = 已付, 红 = 没付), 付款日期, 后面附上付款证据 ──
+// data: { company, invoice_number, period_start, period_end, subtitle, rows: [{ name, amount, formula, method_text, account, status, reason,
+//   paid_at, paid_by, check_no, note, proofs: [{ buf (图片) | pdf: true, by, at }] }] }
+function drawInvoicePaid(doc, F, data, fmtTime, fmtDate) {
+  const L = doc.page.margins.left, R = doc.page.width - doc.page.margins.right, W = R - L;
+  const bottom = () => doc.page.height - doc.page.margins.bottom;
+  const money = v => '$' + (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const GREEN = '#166534', GREEN_BG = '#dcfce7', RED = '#b91c1c', RED_BG = '#fee2e2', GRAY = '#6b7280', GRAY_BG = '#f3f4f6';
+  const kind = r => r.status === 'paid' ? 'paid' : r.status === 'skip' ? 'skip' : 'unpaid';
+  // 没付的排前面, 再是已付, 不用付的最后
+  const ORDER = { unpaid: 0, paid: 1, skip: 2 };
+  const rows = [...data.rows].sort((a, b) => ORDER[kind(a)] - ORDER[kind(b)]);
+
+  doc.font(F).fontSize(16).fillColor('#0f172a').text(`${data.company || ''} · ${data.invoice_number || ''}`, L, doc.y);
+  doc.fontSize(9).fillColor(GRAY).text(`工资付款情况 · 周期 ${mmdd(data.period_start)}-${mmdd(data.period_end)} · ${data.subtitle || ''}`);
+  doc.moveDown(0.5);
+
+  // 总数: 已付 / 没付 / 不用付
+  const grp = k => { const r = rows.filter(x => kind(x) === k); return { n: r.length, amt: r.reduce((t, x) => t + (Number(x.amount) || 0), 0) }; };
+  const boxes = [['paid', '✓ 已付款', GREEN, GREEN_BG], ['unpaid', '× 还没付', RED, RED_BG], ['skip', '不用付', GRAY, GRAY_BG]]
+    .map(([k, lbl, c, bg]) => ({ k, lbl, c, bg, ...grp(k) })).filter(b => b.k !== 'skip' || b.n);
+  const bw = (W - 8 * (boxes.length - 1)) / boxes.length, by = doc.y;
+  boxes.forEach((b, i) => {
+    const x = L + i * (bw + 8);
+    doc.roundedRect(x, by, bw, 46, 6).fill(b.bg);
+    doc.fillColor(b.c).fontSize(10).text(b.lbl, x + 10, by + 7, { width: bw - 20 });
+    doc.fontSize(15).text(`${b.n} 人 · ${money(b.amt)}`, x + 10, by + 22, { width: bw - 20 });
+  });
+  doc.y = by + 56;
+
+  const cols = [
+    { k: 'no', t: '#', w: 0.04 },
+    { k: 'name', t: '员工', w: 0.17 },
+    { k: 'amt', t: '金额', w: 0.16 },
+    { k: 'pay', t: '付款方式', w: 0.2 },
+    { k: 'st', t: '付了吗', w: 0.12 },
+    { k: 'date', t: '付款日期', w: 0.15 },
+    { k: 'proof', t: '证据', w: 0.16 },
+  ];
+  cols.forEach(c => { c.px = Math.floor(W * c.w); });
+  const head = () => {
+    let x = L; const y = doc.y;
+    doc.rect(L, y, W, 18).fill('#0f4c6b');
+    doc.fillColor('#fff').fontSize(8.5);
+    for (const c of cols) { doc.text(c.t, x + 4, y + 5, { width: c.px - 8 }); x += c.px; }
+    doc.y = y + 18;
+  };
+  head();
+  const THUMB = 46;
+  rows.forEach((r, i) => {
+    const k = kind(r), imgs = (r.proofs || []).filter(p => p.buf), pdfs = (r.proofs || []).filter(p => p.pdf);
+    const c = {
+      no: String(i + 1),
+      name: r.name,
+      amt: `${money(r.amount)}\n${r.formula || ''}`,
+      pay: [r.method_text || '—', r.account || '', r.check_no ? '支票号 ' + r.check_no : ''].filter(Boolean).join('\n'),
+      st: k === 'paid' ? '✓ 已付' : k === 'skip' ? '不用付' : '× 没付',
+      st2: k === 'unpaid' ? (r.status === 'generated' ? '已生成，待付款' : r.status === 'ready' ? '还没生成' : r.reason || '还不能付') : k === 'skip' ? (r.reason || '') : '',
+      date: k === 'paid' ? `${fmtDate(r.paid_at)}\n${fmtTime(r.paid_at)}${r.paid_by ? '\n' + r.paid_by : ''}` : '—',
+      proof: k === 'paid' ? [imgs.length ? `图片 ${imgs.length} 张` : '', pdfs.length ? `PDF ${pdfs.length} 个` : '', !imgs.length && !pdfs.length ? '没有证据' : ''].filter(Boolean).join(' · ') : '',
+    };
+    doc.fontSize(8);
+    const thumb = imgs.length ? THUMB : 0;
+    let h = 0;
+    for (const col of cols) {
+      const txt = col.k === 'st' ? c.st + (c.st2 ? '\n' + c.st2 : '') : String(c[col.k] || '');
+      h = Math.max(h, doc.heightOfString(txt, { width: col.px - 8 }) + (col.k === 'proof' && thumb ? thumb + 4 : 0));
+    }
+    h = Math.max(h + 10, 22);
+    if (doc.y + h > bottom()) { doc.addPage(); head(); }
+    const y = doc.y;
+    doc.rect(L, y, W, h).fill(k === 'paid' ? '#f0fdf4' : k === 'skip' ? '#f9fafb' : '#fef2f2');
+    doc.rect(L, y, 4, h).fill(k === 'paid' ? '#16a34a' : k === 'skip' ? '#9ca3af' : '#dc2626');   // 左边色条
+    doc.rect(L, y, W, h).lineWidth(0.4).stroke('#d1d5db');
+    let x = L;
+    for (const col of cols) {
+      if (col.k === 'st') {
+        doc.fillColor(k === 'paid' ? GREEN : k === 'skip' ? GRAY : RED).fontSize(11).text(c.st, x + 4, y + 5, { width: col.px - 8 });
+        if (c.st2) doc.fontSize(7.5).text(c.st2, x + 4, doc.y + 1, { width: col.px - 8 });
+      } else {
+        doc.fillColor(col.k === 'proof' && c.proof === '没有证据' ? RED : '#111827').fontSize(col.k === 'name' ? 9 : 8)
+          .text(String(c[col.k] || ''), x + 4, y + 5, { width: col.px - 8 });
+        if (col.k === 'proof' && thumb) {
+          try { doc.image(imgs[0].buf, x + 4, doc.y + 2, { fit: [col.px - 8, thumb] }); } catch (e) { /* 图片读不了就不放 */ }
+        }
+      }
+      x += col.px;
+    }
+    doc.y = y + h;
+  });
+
+  // 付款证据: 每个已付的人的图片放大附在后面; PDF 证据写出来 (在系统里打开)
+  const paid = rows.filter(r => kind(r) === 'paid' && (r.proofs || []).length);
+  if (!paid.length) return;
+  doc.addPage();
+  doc.fillColor('#0f172a').fontSize(14).text('付款证据', L, doc.y);
+  doc.fontSize(8.5).fillColor(GRAY).text(`${data.company || ''} · ${data.invoice_number || ''}`);
+  doc.moveDown(0.4);
+  const IW = (W - 10) / 2, IH = 250;
+  for (const r of paid) {
+    const imgs = r.proofs.filter(p => p.buf), pdfs = r.proofs.filter(p => p.pdf);
+    const need = 22 + (imgs.length ? IH + 8 : 0) + (pdfs.length ? 14 : 0);
+    if (doc.y + Math.min(need, 22 + IH + 8) > bottom()) doc.addPage();
+    const y0 = doc.y;
+    doc.rect(L, y0, W, 18).fill(GREEN_BG);
+    doc.fillColor(GREEN).fontSize(9.5).text(`✓ ${r.name} · ${money(r.amount)} · ${r.method_text || ''} · ${fmtDate(r.paid_at)} ${fmtTime(r.paid_at)}${r.paid_by ? ' · ' + r.paid_by : ''}${r.check_no ? ' · 支票号 ' + r.check_no : ''}`, L + 6, y0 + 4, { width: W - 12 });
+    doc.y = y0 + 22;
+    if (pdfs.length) { doc.fillColor(GRAY).fontSize(8).text(`另有 PDF 证据 ${pdfs.length} 个（PDF 放不进这里，在付款清单里点「PDF」打开）`, L, doc.y); doc.moveDown(0.2); }
+    for (let i = 0; i < imgs.length; i += 2) {
+      if (doc.y + IH > bottom()) doc.addPage();
+      const y = doc.y;
+      for (let j = 0; j < 2 && i + j < imgs.length; j++) {
+        const x = L + j * (IW + 10);
+        doc.rect(x, y, IW, IH).lineWidth(0.4).stroke('#e5e7eb');
+        try { doc.image(imgs[i + j].buf, x + 3, y + 3, { fit: [IW - 6, IH - 6], align: 'center', valign: 'center' }); } catch (e) {
+          doc.fillColor(GRAY).fontSize(8).text('（这张图片读不了）', x + 6, y + 6);
+        }
+      }
+      doc.y = y + IH + 8;
+    }
+    doc.moveDown(0.3);
+  }
+}
+
+module.exports = { num, mmdd, itemsAmount, splitAmount, buildText, methodLines, METHOD_LABEL, STATUS_LABEL, drawReport, drawInvoicePaid };
