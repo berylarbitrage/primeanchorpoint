@@ -989,6 +989,8 @@ try { db.exec(`ALTER TABLE referrals ADD COLUMN hr_self INTEGER DEFAULT 0`); } c
 try { db.exec(`ALTER TABLE referrals ADD COLUMN transfer INTEGER DEFAULT 0`); } catch(e) {}
 try { db.exec(`ALTER TABLE referrals ADD COLUMN transfer_by TEXT DEFAULT ''`); } catch(e) {}
 try { db.exec(`ALTER TABLE referrals ADD COLUMN transfer_at TEXT DEFAULT NULL`); } catch(e) {}
+// 审核时写的备注 (是换仓库 / 其他什么原因手机号一样)
+try { db.exec(`ALTER TABLE referrals ADD COLUMN transfer_note TEXT DEFAULT ''`); } catch(e) {}
 // 上班后要确认的: 车补 (NULL/''=没确认, 'none'=没有, 其他=金额说明) / 付款方式 (gusto|zelle|cash|check|other) /
 // 关联的 Gusto 收款人 (gusto_contractors.uuid; 空 = 按姓名 + 收款人对照表自动对)
 try { db.exec(`ALTER TABLE referrals ADD COLUMN car_allowance TEXT DEFAULT NULL`); } catch(e) {}
@@ -9563,7 +9565,8 @@ function _isWobGustoWork(req, p) {
 // 最后的金额要 admin 审核: 每周确认金额、HR 奖励确认、核查支付、付款方式、删除记录 仍进审批。
 // (每周金额 admin 确认过就锁住改不了, 见 PUT /api/acct/referral-weeks/:id)
 function _isReferralWork(req, p) {
-  if (req.method === 'POST') return p === '/api/acct/referrals' || /^\/api\/acct\/referrals\/\d+\/(interview-status|profile|invoices|start|quit)$/.test(p);
+  // transfer = 手机号重复的审核 (是不是换仓库 + 备注), director 审核直接生效
+  if (req.method === 'POST') return p === '/api/acct/referrals' || /^\/api\/acct\/referrals\/\d+\/(interview-status|profile|invoices|start|quit|transfer)$/.test(p);
   if (req.method === 'PUT') return /^\/api\/acct\/(referrals|referral-weeks)\/\d+$/.test(p);
   return false;
 }
@@ -46169,7 +46172,8 @@ app.post('/api/acct/referrals', requireAdmin, requireRole('accounting', 'admin',
     .run(f.foreman_name, f.foreman_phone, f.worker_name, f.worker_phone, f.worker_wage, f.warehouse_name, f.warehouse_address,
       f.interview_at, f.amount, f.description, JSON.stringify(atts), jb.job_id, jb.job_title, req.userName || '', f.hr_self);
   db.prepare('UPDATE referrals SET recruit_job_id=?, recruit_shift=?, first_week_amount=?, hr_name=?, fee_unit=? WHERE id=?').run(jb.recruit_job_id || null, jb.recruit_shift || '', f.first_week_amount, f.hr_name, f.fee_unit, r.lastInsertRowid);
-  if (f.transfer) db.prepare("UPDATE referrals SET transfer=1, transfer_by=?, transfer_at=datetime('now') WHERE id=?").run(req.userName || '', r.lastInsertRowid);
+  // 表单勾的换仓库只记勾了; 手机号重复的照样要 admin / director 审核 (写备注)
+  if (f.transfer) db.prepare('UPDATE referrals SET transfer=1 WHERE id=?').run(r.lastInsertRowid);
   res.json({ success: true, id: r.lastInsertRowid });
 });
 
@@ -46204,19 +46208,38 @@ app.put('/api/acct/referrals/:id', requireAdmin, requireRole('accounting', 'admi
     .run(f.foreman_name, f.foreman_phone, f.worker_name, f.worker_phone, f.worker_wage, f.warehouse_name, f.warehouse_address,
       f.interview_at, f.amount, f.description, JSON.stringify(atts), jb.job_id, jb.job_title, f.hr_self, cur.id);
   db.prepare('UPDATE referrals SET recruit_job_id=?, recruit_shift=?, first_week_amount=?, hr_name=?, fee_unit=? WHERE id=?').run(jb.recruit_job_id || null, jb.recruit_shift || '', f.first_week_amount, f.hr_name, f.fee_unit, cur.id);
-  // 换仓库勾选改了才记是谁改的 (算审核过)
-  if (f.transfer !== (cur.transfer ? 1 : 0)) db.prepare("UPDATE referrals SET transfer=?, transfer_by=?, transfer_at=datetime('now') WHERE id=?").run(f.transfer, req.userName || '', cur.id);
+  // 表单勾的换仓库只改勾选, 不算审核 (审核要 admin / director 写备注)
+  if (f.transfer !== (cur.transfer ? 1 : 0)) db.prepare('UPDATE referrals SET transfer=? WHERE id=?').run(f.transfer, cur.id);
   res.json({ success: true });
 });
 
-// 手机号跟之前的介绍一样: 人工审核是不是换仓库 (transfer 1 = 是, 0 = 不是新招的); 审核过就不再提醒
-app.post('/api/acct/referrals/:id/transfer', requireAdmin, requireRole('accounting', 'admin'), (req, res) => {
+// 手机号跟之前的介绍一样: admin / director 一条一条审核是不是换仓库, 必须写备注 (换仓库 / 其他原因);
+// transfer 1 = 换仓库, 0 = 不是; 审核过 (transfer_by 有值) 就不再弹窗
+app.post('/api/acct/referrals/:id/transfer', requireAdmin, requireRole('admin'), (req, res) => {
   const cur = db.prepare('SELECT id FROM referrals WHERE id=?').get(parseInt(req.params.id));
   if (!cur) return res.status(404).json({ error: '记录不存在' });
   const v = (req.body || {}).transfer;
   const t = v === 1 || v === '1' || v === true ? 1 : 0;
-  db.prepare("UPDATE referrals SET transfer=?, transfer_by=?, transfer_at=datetime('now') WHERE id=?").run(t, req.userName || '', cur.id);
+  const note = String((req.body || {}).note || '').trim().slice(0, 500);
+  if (!note) return res.status(400).json({ error: '请写备注（为什么手机号一样：换仓库 / 其他原因）' });
+  db.prepare("UPDATE referrals SET transfer=?, transfer_by=?, transfer_at=datetime('now'), transfer_note=? WHERE id=?").run(t, req.userName || '', note, cur.id);
   res.json({ success: true });
+});
+// 还没审核的手机号重复的介绍 (比之前某条晚录、手机号后 10 位一样), admin / director 右下角弹窗一条一条审
+app.get('/api/acct/referral-transfer-pending', requireAdmin, requireRole('admin'), (req, res) => {
+  const rows = db.prepare(`SELECT id, worker_name, worker_phone, warehouse_name, job_title, work_start_date, interview_at,
+      COALESCE(transfer,0) AS transfer, COALESCE(transfer_by,'') AS transfer_by, hr_self, hr_name, foreman_name, created_by
+    FROM referrals ORDER BY id`).all();
+  const p10 = s => String(s || '').replace(/\D/g, '').slice(-10);
+  const seen = {}, out = [];
+  rows.forEach(r => {
+    const k = p10(r.worker_phone);
+    if (k.length < 10) return;
+    const prev = seen[k] || [];
+    if (prev.length && !r.transfer_by) out.push({ ...r, prev: prev.slice() });
+    (seen[k] = prev).push(r);
+  });
+  res.json({ items: out });
 });
 
 // 发票的条目 (工人一行一个 / 按柜结算的一柜一个), 带「第几行」, 关联发票弹窗里勾具体哪一行用
