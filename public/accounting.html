@@ -739,7 +739,7 @@ input,select,textarea{padding:.4rem .5rem;border:1px solid var(--g300);border-ra
       <label style="display:flex;align-items:center;gap:.4rem;font-size:.82rem;margin-bottom:.45rem;cursor:pointer;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;padding:.35rem .6rem">
         <input type="checkbox" id="raHrSelf" onchange="raHrSelfSw()"> 🙋 <b>HR 自己招的</b>（没有工头介绍，不用填工头；介绍费照样要填，没有就填 0）</label>
       <label style="display:flex;align-items:center;gap:.4rem;font-size:.82rem;margin-bottom:.45rem;cursor:pointer;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:.35rem .6rem">
-        <input type="checkbox" id="raTransfer"> 🔁 <b>换仓库</b>（之前介绍过的工人换到这个仓库：HR 奖励没有「过面试 ¥30」和「满 1 周」）</label>
+        <input type="checkbox" id="raTransfer"> 🔁 <b>换仓库</b>（之前介绍过的工人换到这个仓库：HR 没有「过面试 ¥30」和「满 1 周」；工头没有「过面试 $5」，第一周也按之后每周的价）</label>
       <div id="raHrWhoWrap" style="display:none;margin:-.2rem 0 .55rem;font-size:.8rem;align-items:center;gap:.5rem;flex-wrap:wrap">
         <span style="color:var(--g500)">哪个 HR 招的 <span style="color:#dc2626">*</span></span>
         <span id="raHrWho"></span></div>
@@ -2792,7 +2792,7 @@ function _refTransferChip(r) {
       <button class="btn btn-sm btn-outline" style="padding:0 7px;font-size:.7rem" onclick="refSetTransfer(${r.id},0)">不是，算新招的</button></div>` : '<div style="color:var(--g400)">等会计 / 管理员审核</div>'}</div>`;
 }
 async function refSetTransfer(id, v) {
-  if (!await pageConfirm(v ? '标成「换仓库」？HR 奖励就没有「过面试」和「满 1 周」了。' : '标成「不是换仓库」（算新招的）？')) return;
+  if (!await pageConfirm(v ? '标成「换仓库」？HR 没有「过面试」和「满 1 周」；工头没有「过面试 $5」，第一周按之后每周的价。' : '标成「不是换仓库」（算新招的）？')) return;
   try {
     const x = await api(`/api/acct/referrals/${id}/transfer`, { method: 'POST', body: JSON.stringify({ transfer: v }) });
     if (x && x.error) throw new Error(x.error);
@@ -3028,12 +3028,13 @@ function _refHbBad(b) {
 function _refWeekBad(w) {
   // 按规则算 (第一周 $50 / 之后 $25; 2475 仓库 $25 / $12.5, 两周的第一张 $37.5) — 不管当时手选 / 手写了什么价
   const rule = w.fee_rule != null ? w.fee_rule : w.fee == null ? w.fee_default : null;
-  return w.kind !== 'iv' && w.admin_status === 'approved' && rule != null
+  // 过面试 $5 那行平时不核对; 换仓库的服务器给 fee_rule = 0 (不该有), 确认过的就标出来
+  return (w.kind !== 'iv' || w.fee_rule === 0) && w.admin_status === 'approved' && rule != null
     && Math.abs((Number(w.admin_fee) || 0) - (Number(rule) || 0)) > 0.005;
 }
 // 一条介绍里有几条金额不对 (每周介绍费 + HR 奖励)
 function _refBadN(r) {
-  let n = (r.weeks || []).filter(_refWeekBad).length;
+  let n = (r.weeks || []).concat(r.iv_week ? [r.iv_week] : []).filter(_refWeekBad).length;
   if (_refHrOf(r)) {
     const v = _refHrView(r);
     n += v.items.concat(v.f4, v.mg).filter(_refHbBad).length;
@@ -3119,7 +3120,7 @@ function _refHrBonusRow(r) {
   const mgItems = mg.map(line).join('');
   const sub = t => `<tr><td colspan="5" style="padding:.35rem .5rem .2rem;font-size:.74rem;font-weight:800;color:#6d28d9;background:#faf5ff">${t}</td></tr>`;
   return `<div class="ref-row" style="background:#faf5ff;flex-wrap:wrap"><b style="color:#6d28d9;white-space:nowrap">🙋 HR 奖励 · ${esc(hr)}</b>
-      <span style="font-size:.74rem;color:var(--g500)">${r.hr_self ? 'HR 自己招的' : '工头介绍 · HR 提交'}</span>${r.transfer ? ' <span style="font-size:.72rem;font-weight:700;color:#c2410c;background:#fff7ed;border:1px solid #fed7aa;border-radius:999px;padding:0 7px" title="换仓库: 没有过面试 / 满 1 周奖励">🔁 换仓库 · 没有过面试 / 满 1 周</span>' : ''}<span style="flex:1"></span>
+      <span style="font-size:.74rem;color:var(--g500)">${r.hr_self ? 'HR 自己招的' : '工头介绍 · HR 提交'}</span>${r.transfer ? ' <span style="font-size:.72rem;font-weight:700;color:#c2410c;background:#fff7ed;border:1px solid #fed7aa;border-radius:999px;padding:0 7px" title="换仓库: HR 没有过面试 / 满 1 周; 工头没有过面试 $5, 第一周按之后的价">🔁 换仓库 · 没有过面试 / 满 1 周</span>' : ''}<span style="flex:1"></span>
       ${nBad ? _REF_BAD_TAG(`${nBad} 条金额不对，请撤销重新确认`) : ''}<span style="font-size:.76rem;color:var(--g500);white-space:nowrap">已确认 <b>${yuan(due)}</b> · 已付 <b style="color:#047857">${yuan(paid)}</b></span></div>
     <div class="ref-weeks"><table style="width:100%;border-collapse:collapse;min-width:640px"><thead><tr>
       <th style="${th}">奖励</th><th style="${th}">标准</th><th style="${th}">怎么算</th><th style="${th};text-align:right">金额</th><th style="${th}">确认 / 付款</th></tr></thead><tbody>
@@ -4148,8 +4149,8 @@ function renderRefList() {
       ? `<table style="width:100%;border-collapse:collapse;min-width:760px"><thead><tr>
           <th style="${th}">周</th><th style="${th}">账期</th><th style="${th}">发票</th><th style="${th};text-align:right">发票金额</th><th style="${th};text-align:right">这周介绍费</th><th style="${th}">管理员确认</th><th style="${th}">付款</th></tr></thead><tbody>`
         + (r.iv_week ? (() => { const w = r.iv_week; const paid = w.pay_note && w.pay_note.paid_status === 'paid';
-            return `<tr style="${paid ? 'background:#ecfdf5;box-shadow:inset 3px 0 0 #10b981' : w.admin_status === 'rejected' ? 'background:#fafafa;color:var(--g400)' : 'background:#fffbeb'}">
-            <td style="${td};font-weight:800;color:#b45309;white-space:nowrap">🎯 过面试</td>
+            return `<tr style="${_refWeekBad(w) ? 'background:#fef2f2;box-shadow:inset 3px 0 0 #dc2626' : paid ? 'background:#ecfdf5;box-shadow:inset 3px 0 0 #10b981' : w.admin_status === 'rejected' ? 'background:#fafafa;color:var(--g400)' : 'background:#fffbeb'}">
+            <td style="${td};font-weight:800;color:#b45309;white-space:nowrap">🎯 过面试${r.transfer ? ' <span style="font-weight:700;font-size:.7rem;color:#dc2626">（换仓库没有，请撤销）</span>' : ''}</td>
             <td style="${td};color:var(--g400)">—</td>
             <td style="${td};font-size:.74rem;color:var(--g500)">关联的发票上有工时就算通过面试</td>
             <td style="${td}"></td>
@@ -4676,7 +4677,7 @@ async function refWeekTier(id, tier) {
   } catch (e) { toast(e.message || '保存失败', true); }
 }
 // 有没有分「第一周 / 之后每周」两档价
-function _refTwoTier(r) { return r.first_week_amount != null && r.amount != null && Number(r.first_week_amount) !== Number(r.amount); }
+function _refTwoTier(r) { return !r.transfer && r.first_week_amount != null && r.amount != null && Number(r.first_week_amount) !== Number(r.amount); }
 function _refFeeText(first, after, unit) {
   if (unit === 'container') return `每个柜 ${money(after)}`;
   return first != null && Number(first) !== Number(after) ? `第一周 ${money(first)}，之后每周 ${money(after)}` : money(after);
@@ -5319,7 +5320,7 @@ function refCopyRow(id) {
     address: r.warehouse_address || '',
     interview: (((r.interview_at || '').replace('T', ' ')) + (ivMark ? ' ' + ivMark : '')).trim(),
     wage: r.worker_wage || '',
-    amount: r.amount != null ? _refFeeText(r.first_week_amount, r.amount, r.fee_unit) : '',
+    amount: r.amount != null ? _refFeeText(r.transfer ? null : r.first_week_amount, r.amount, r.fee_unit) : '',
     note: r.description || '',
   }));
 }
@@ -5354,7 +5355,7 @@ function _rcFields(r) {
       ['Position', _rcEn(String(r.job_title || '').split(/\s+—\s+/)[0]).replace(/^[A-Z]{2,}-[A-Z0-9-]+\s*/i, '')],
       ['Interview', ivTxt],
       ['Pay rate', _rcEn(r.worker_wage)],
-      ['Referral fee', r.amount != null && Number(r.amount) > 0 ? r.fee_unit === 'container' ? `${money(r.amount)} per container unloaded` : (r.first_week_amount != null && Number(r.first_week_amount) !== Number(r.amount)
+      ['Referral fee', r.amount != null && Number(r.amount) > 0 ? r.fee_unit === 'container' ? `${money(r.amount)} per container unloaded` : (!r.transfer && r.first_week_amount != null && Number(r.first_week_amount) !== Number(r.amount)
         ? `${money(r.first_week_amount)} for the first week, then ${money(r.amount)} per week worked` : `${money(r.amount)} per week worked`) : ''],
     ].filter(x => x[1]),
     ref: 'REF-' + String(r.id).padStart(5, '0'),

@@ -45680,7 +45680,8 @@ function _referralOut(r, invMap, payNotes, weeksBy, weekNotes, linesByInv) {
       w.fee_eff = w.admin_status === 'rejected' ? 0 : w.admin_status === 'approved' && w.admin_fee != null ? w.admin_fee : (w.fee != null ? w.fee : 0);
       return;
     }
-    const isFirst = wi++ === 0;
+    // 换仓库: 没有「第一周」价, 第一张也按之后每周的价
+    const isFirst = wi++ === 0 && !r.transfer;
     w.tier_eff = w.tier || (isFirst ? 'first' : 'after');
     // 算几周: 手选的为准, 没选按账期长短 (≥ 13 天 = 两周发一次)
     const pd = w.invoice.period_start && w.invoice.period_end ? Math.round((Date.parse(w.invoice.period_end) - Date.parse(w.invoice.period_start)) / 86400000) + 1 : 0;
@@ -45731,7 +45732,7 @@ function _referralRateStruct(r) {
 }
 // 第一周 / 之后每周 的介绍费: 没设第一周价的, 第一周也按 amount
 function _referralTierFee(r, tier) {
-  if (tier === 'first' && r.first_week_amount != null) return r.first_week_amount;
+  if (tier === 'first' && r.first_week_amount != null && !r.transfer) return r.first_week_amount;   // 换仓库没有第一周价
   return r.amount != null ? r.amount : null;
 }
 // 关联发票 → 每周付款行 同步: 新关联的补一行, 取消关联的删掉 (连同空的付款批注)
@@ -45827,8 +45828,10 @@ app.get('/api/acct/referrals', requireAdmin, requireAcctView, (req, res) => {
       .all(...lineInvIds).forEach(v => { linesByInv[v.id] = _invoiceLinesNumbered(v); });
     const out = rows.map(r => _referralOut(r, invMap, payNotes, weeksBy, weekNotes, linesByInv));
     // 工头「过面试 $5」: 关联的发票上有工时就补一行; 没工时了、又还没确认 / 付款的就去掉
+    // 换仓库的没有过面试 $5 (之前已确认 / 付过的留着, fee_rule = 0 让前端标「金额不对」)
     out.forEach(r => {
-      const has = !r.hr_self && r.weeks.some(w => Number(w.hours) > 0);
+      const has = !r.hr_self && !r.transfer && r.weeks.some(w => Number(w.hours) > 0);
+      if (r.transfer && r.iv_week) r.iv_week.fee_rule = 0;
       if (has && !r.iv_week) {
         db.prepare("INSERT OR IGNORE INTO referral_weeks (referral_id, invoice_id, kind) VALUES (?, ?, 'iv')").run(r.id, -r.id);
         const row = db.prepare("SELECT * FROM referral_weeks WHERE referral_id=? AND kind='iv'").get(r.id);
