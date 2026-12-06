@@ -50087,14 +50087,24 @@ async function _aicRun(eng, facts, imgs) {
       const call = model => fetch(eng.url(), { method: 'POST', signal: ctl.signal,
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + eng.key() },
         body: JSON.stringify({ model, messages: [{ role: 'user', content }] }) });
-      let model = _aicModel[eng.id] || eng.model();
+      // ChatGPT 没指定模型: 用这个账号能用的最新 GPT (gpt-5 太旧了)
+      let model = _aicModel[eng.id] || (eng.id === 'chatgpt' && !process.env.OPENAI_CHECK_MODEL ? await _aicBestGpt(eng).catch(() => '') : '') || eng.model();
       if (_aicTrains(model)) throw new Error(`${model} 会把数据拿去训练，工资截图不能发给它；Railway 里的模型名换成不带 Contributor 的`);
       let r = await call(model), b = await r.json().catch(() => ({}));
       // 模型名不对 (比如 Muse 换了版本号): 问一下这个 key 能用哪些模型, 挑一个再试
       const emsg = x => String((x.error && (x.error.message || x.error)) || '');
       if (!r.ok && /model/i.test(emsg(b)) && /not.*(found|exist)|does not exist|invalid model|access/i.test(emsg(b))) {
-        const alt = await _aicPickModel(eng, model).catch(() => '');
-        if (alt) { model = alt; r = await call(model); b = await r.json().catch(() => ({})); if (r.ok) _aicModel[eng.id] = model; }
+        const pk = await _aicPickModel(eng, model).catch(e => ({ pick: '', ids: [], err: e.message }));
+        if (pk.pick) { model = pk.pick; r = await call(model); b = await r.json().catch(() => ({})); if (r.ok) _aicModel[eng.id] = model; }
+        // 还是不行: 写清楚试的哪个、这个 key 实际能用哪些 (方便查是没开通还是名字不对)
+        if (!r.ok) {
+          const tried = [...new Set([eng.model(), model])].join('、');
+          const avail = pk.err ? `查模型列表也失败：${pk.err}`
+            : !pk.all.length ? '这个 key 一个模型都列不出来：可能还没开通（预览 / 排队 / 没开通计费），到开发者后台看一下'
+            : pk.trains.length && !pk.ids.length ? `这个 key 只能用 ${pk.trains.join('、')}（会拿数据去训练），工资截图不能发给它；到后台开通标准版`
+            : `这个 key 能用的模型：${pk.all.slice(0, 12).join('、')}${pk.all.length > 12 ? ' 等' : ''}（可以在 Railway 填 ${eng.id === 'muse' ? 'MUSE_MODEL' : 'OPENAI_CHECK_MODEL'}）`;
+          throw new Error(`模型 ${tried} 用不了。${avail}`);
+        }
       }
       usedModel = model;
       if (!r.ok) throw new Error(emsg(b) || 'HTTP ' + r.status);
@@ -50116,14 +50126,31 @@ async function _aicRun(eng, facts, imgs) {
 const _aicTrains = m => /contributor|train/i.test(String(m || ''));
 // 自动换的模型名 (这次开机记住, 不用每次都试错)
 const _aicModel = {};
-async function _aicPickModel(eng, bad) {
+async function _aicModels(eng) {
   const u = eng.url().replace(/\/chat\/completions\/?$/, '/models');
   const r = await fetch(u, { headers: { authorization: 'Bearer ' + eng.key() } });
   const b = await r.json().catch(() => ({}));
-  const ids = (b.data || b.models || []).map(m => typeof m === 'string' ? m : m.id).filter(x => x && x !== bad && !_aicTrains(x));
+  if (!r.ok) throw new Error(String((b.error && (b.error.message || b.error)) || 'HTTP ' + r.status).slice(0, 160));
+  return (b.data || b.models || []).map(m => typeof m === 'string' ? m : m && (m.id || m.name)).filter(Boolean);
+}
+async function _aicPickModel(eng, bad) {
+  const all = await _aicModels(eng);
+  const trains = all.filter(_aicTrains);
+  const ids = all.filter(x => x !== bad && !_aicTrains(x));
   const want = eng.id === 'muse' ? [/muse.*spark/i, /muse/i] : [/^gpt-\d/i];
-  for (const re of want) { const hit = ids.filter(x => re.test(x)).sort().reverse()[0]; if (hit) return hit; }
-  return '';
+  let pick = '';
+  for (const re of want) { const hit = ids.filter(x => re.test(x)).sort().reverse()[0]; if (hit) { pick = hit; break; } }
+  return { pick, ids, all, trains };
+}
+// 最新的 GPT: gpt-数字 开头, 去掉 mini / nano / 写代码 / 语音 / 图片 / 带日期的快照这些, 版本号最大的
+async function _aicBestGpt(eng) {
+  if (_aicModel._gptAt && Date.now() - _aicModel._gptAt < 6 * 3600e3) return _aicModel._gpt;
+  const all = await _aicModels(eng);
+  const ver = id => { const m = /^gpt-(\d+)(?:\.(\d+))?/i.exec(id); return m ? Number(m[1]) * 1000 + Number(m[2] || 0) : -1; };
+  const ok = all.filter(id => ver(id) >= 0 && !/mini|nano|codex|audio|realtime|search|transcribe|tts|image|oss|preview|instant|chat|turbo|\d{4}-\d{2}-\d{2}|-pro\b/i.test(id));
+  ok.sort((a, b) => ver(b) - ver(a) || a.length - b.length || a.localeCompare(b));
+  _aicModel._gpt = ok[0] || ''; _aicModel._gptAt = Date.now();
+  return _aicModel._gpt;
 }
 // GET: 拿上次跑的结果 (资料没变就还能用); POST: 跑 (force=1 不管有没有缓存都重跑)
 app.get('/api/acct/payouts/invoice/:id/ai-check', requireAdmin, requirePayout, (req, res) => {
