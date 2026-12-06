@@ -577,6 +577,7 @@ function cpaBody(id) {
     const share = n && pr ? money(Math.round(pr * c.qty / n * 100) / 100) + ' / 人' : '';
     const src = c.names_from === 'assign' ? '在这里选的' : c.names_from === 'invoice' ? '发票 / 扫码里写的' : '';
     return `<tr><td style="white-space:nowrap"><b>${esc(c.no || '（没柜号）')}</b> · ${c.type}${c.qty > 1 ? ' ×' + c.qty : ''}</td>
+      ${d.can_edit ? `<td style="white-space:nowrap">${c.bill != null ? `<b>${money(c.bill)}</b>${c.qty > 1 && c.bill_unit != null ? ` <span class="muted">(${money(c.bill_unit)}×${c.qty})</span>` : ''}` : '<span class="muted">—</span>'}</td>` : ''}
       <td>${d.can_edit ? `$<input type="number" step="0.01" min="0" value="${esc(e.price)}" style="width:5.5rem" ${can ? '' : 'disabled'} oninput="CPA.edit[${cpaQ(c.no)}].price=this.value;cpaDraw2()" placeholder="工人价">` : ''}</td>
       <td>${n ? (e.names || []).map(x => `<span class="pill" style="margin-right:.2rem">${esc(x)}${can ? ` <a href="javascript:void 0" style="color:#b91c1c;text-decoration:none" onclick="cpaDel(${cpaQ(c.no)}, ${cpaQ(x)})">×</a>` : ''}</span>`).join('') : '<span style="color:#b91c1c">没写人</span>'}
         ${src ? `<span class="muted" style="font-size:.75rem">（${src}）</span>` : ''}</td>
@@ -593,11 +594,16 @@ function cpaBody(id) {
         ${d.can_edit ? `每柜工人价 $<input id="cpaAllPrice" type="number" step="0.01" min="0" style="width:5.5rem">` : ''}
         <button class="btn btn-blue btn-sm" onclick="cpaUseAll()">② 应用到全部柜子</button></div>` : ''}
     </div>
-    <table class="tbl" style="width:100%;font-size:.85rem"><thead><tr><th>柜子</th><th>${d.can_edit ? '每柜给工人' : ''}</th><th>谁干的</th><th>每人分</th><th></th></tr></thead><tbody>${rowsH}</tbody></table>
+    <table class="tbl" style="width:100%;font-size:.85rem"><thead><tr><th>柜子</th>${d.can_edit ? '<th>发票上的价</th>' : ''}<th>${d.can_edit ? '每柜给工人' : ''}</th><th>谁干的</th><th>每人分</th><th></th></tr></thead><tbody>${rowsH}${d.can_edit && cs.some(c => c.bill != null) ? `<tr><td class="muted">合计</td><td><b>${money(cs.reduce((a, c) => a + (c.bill || 0), 0))}</b></td><td class="muted" id="cpaPaySum">${cpaPaySum()}</td><td colspan="3"></td></tr>` : ''}</tbody></table>
     ${d.paid ? '<div style="color:#b45309;margin-top:.4rem">这张发票已经有人付款了，柜子分工人改不了</div>' : can ? `<div class="row" style="margin-top:.5rem;gap:.4rem"><span class="muted">每个柜子的钱平分给干的人；保存后下面和付款清单都会按这个算</span>
       <button class="btn btn-blue btn-sm" style="margin-left:auto;background:#15803d;border-color:#15803d" onclick="cpaSave()">💾 保存柜子分工人</button></div>` : ''}`;
 }
+function cpaPaySum() {
+  const t = CPA.data.containers.reduce((a, c) => a + (Number(CPA.edit[c.no].price) || 0) * c.qty, 0);
+  return t ? '给工人共 ' + money(t) : '';
+}
 function cpaDraw2() {   // 只改「每人分」那一列, 不重画 (不然输入框会丢焦点)
+  const ps = document.getElementById('cpaPaySum'); if (ps) ps.textContent = cpaPaySum();
   for (const td of document.querySelectorAll('#cpaBox .cpaShare')) {
     const c = CPA.data.containers.find(x => x.no === td.dataset.no), e = CPA.edit[td.dataset.no], n = (e.names || []).length, pr = Number(e.price) || 0;
     td.textContent = n && pr ? money(Math.round(pr * c.qty / n * 100) / 100) + ' / 人' : '';
