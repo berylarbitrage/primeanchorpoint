@@ -2922,7 +2922,7 @@ function _refHrMgmt(r) {
     const amount = h == null ? REF_HR_MGMT_AMT : Math.round(REF_HR_MGMT_AMT * Math.min(h, 40) / 40 * 100) / 100;
     const note = n > 1 && h != null ? `（这张发票 ${n} 周 ${u.w.hours} 工时，这周算 ${h}）` : '';
     const calc = h == null ? `这张发票没工时，先按满 ${yuan(REF_HR_MGMT_AMT)}` : h >= 40 ? `${h} 工时 ≥ 40 · 给满${note}` : `${yuan(REF_HR_MGMT_AMT)} × ${h}/40 工时${note}`;
-    out.push({ k: 'mgmt' + k, label: `第 ${k} 周`, amt: REF_HR_MGMT_AMT, amount, st: 'done', calc, period: _refInvPer(u.w), row: (r.hr_bonus || {})['mgmt' + k] || null });
+    out.push({ k: 'mgmt' + k, wk: k, wid: u.w.id, label: `第 ${k} 周`, amt: REF_HR_MGMT_AMT, amount, st: 'done', calc, period: _refInvPer(u.w), row: (r.hr_bonus || {})['mgmt' + k] || null });
   }
   // 之前按日期确认过、但发票还没关联到那周的, 照样列出来 (可以撤销)
   Object.keys(r.hr_bonus || {}).map(k => /^mgmt(\d+)$/.exec(k)).filter(m => m && +m[1] > units.length).sort((a, b) => a[1] - b[1]).forEach(m => {
@@ -2930,6 +2930,57 @@ function _refHrMgmt(r) {
   });
   // 发票还没关联到第 6 周: 不列
   return out;
+}
+// 两周的发票: 管理奖励也跟每周付款表一样两周一组 (第 7–8 周 ¥50 × 工时/80);
+// 跨第 5 / 6 周的那张: 第 5 周奖励 ¥37.5 + 管理奖励第 6 周 ¥25 合成一行「第 5–6 周 ¥62.5 × 工时/80」。
+// 存的时候仍是每周一个节点 (m4_<行> / mgmtN), 金额按标准比例拆; 各周状态不一样 (之前分开确认过) 就不合并
+function _refHrMgmtMerge(r, f4, mg) {
+  const byW = {}, used = new Set(), groups = [];
+  mg.forEach(b => { if (b.wid != null && !b.undo) (byW[b.wid] = byW[b.wid] || []).push(b); });
+  for (const w of r.weeks || []) {
+    const ms = byW[w.id];
+    if (!ms) continue;
+    const m4 = f4.find(b => b.k === 'm4_' + w.id && !b.undo && b.cnt >= 1);
+    const parts = (m4 ? [m4] : []).concat(ms);
+    if (parts.length < 2) continue;
+    const a = parts[0].row;
+    const same = parts.every(b => !b.row) || parts.every(b => b.row && b.row.status === a.status && (b.row.pay_req || '') === (a.pay_req || ''));
+    if (!same) continue;
+    const n = (m4 ? m4.cnt : 0) + ms.length, sp = w.span_eff || 1;
+    const H = w.hours == null ? null : Number(w.hours), h = H == null ? null : n >= sp ? H : Math.round(H / sp * n * 100) / 100;
+    const base = 40 * n, amt = parts.reduce((t, b) => t + b.amt, 0);
+    const amount = h == null ? amt : Math.round(amt * Math.min(h, base) / base * 100) / 100;
+    const note = n < sp ? `（这张发票 ${sp} 周 ${H} 工时，这 ${n} 周算 ${h}）` : '';
+    const calc = h == null ? `这张发票没工时，先按满 ${yuan(amt)}` : h >= base ? `${h} 工时 ≥ ${base} · 给满${note}` : `${yuan(amt)}（${n} 周）× ${h}/${base} 工时${note}`;
+    const k = parts.map(b => b.k).join(',');
+    _refHrParts[`${r.id}|${k}`] = parts.map(b => ({ k: b.k, share: b.amt / amt }));
+    const s0 = m4 ? +(/第 (\d+)/.exec(m4.label) || [])[1] : ms[0].wk, s1 = ms[ms.length - 1].wk;
+    const row = a ? { ...a, amount: parts.reduce((t, b) => t + (Number(b.row.amount) || 0), 0) } : null;
+    groups.push({ k, label: `第 ${s0}–${s1} 周`, sub: m4 ? `第 ${s0} 周 ${yuan(m4.amt)} + 管理奖励 ${ms.map(b => `第 ${b.wk} 周`).join('、')} ${yuan(amt - m4.amt)}` : '',
+      amt, amount, calc, period: _refInvPer(w), st: m4 ? m4.st : 'done', hint: m4 ? m4.hint : '', row, cross: !!m4, first: ms[0].k });
+    parts.forEach(b => used.add(b.k));
+  }
+  return { used, groups };
+}
+// 卡片里 HR 奖励怎么分行: 招工奖励 (第 1–2 周可能合并) / 第 2–5 周 / 管理奖励 (按发票两周一组)
+// badOf(key): 合并行里的节点按合并行的合计核对 (拆开的金额差 1 分不算不对)
+function _refHrView(r) {
+  const hasW1 = _refWeekUnits(r).length > 0;
+  const items0 = _refHrBonus(r).filter(b => b.k !== 'week1' || hasW1 || b.row), f40 = _refHr4w(r), mg0 = _refHrMgmt(r);
+  const m12 = _refHrMerge12(r, items0, f40);
+  const f41 = m12 ? f40.filter(b => !m12.k.split(',').includes(b.k)) : f40;
+  const mm = _refHrMgmtMerge(r, f41, mg0);
+  const f4 = f41.filter(b => !mm.used.has(b.k)).concat(mm.groups.filter(g => g.cross));
+  const mg = [];
+  mg0.forEach(b => {
+    if (!mm.used.has(b.k)) return mg.push(b);
+    const g = mm.groups.find(g => !g.cross && g.first === b.k);
+    if (g) mg.push(g);
+  });
+  const items = m12 ? items0.map(b => b.k === 'week1' ? m12 : b) : items0;
+  const bad = {};
+  items.concat(f4, mg).forEach(b => { const x = _refHbBad(b); String(b.k).split(',').forEach(k => { bad[k] = x; }); });
+  return { items, f4, mg, raw: items0.concat(f40, mg0), m12, badOf: k => !!bad[k] };
 }
 // ⚠ 新规则之前确认的金额不对: 确认 / 已付的金额 ≠ 现在算出来的, 或这一条按新规则不该有 (undo) → 标红, 撤销后重新确认
 function _refHbBad(b) {
@@ -2948,12 +2999,8 @@ function _refWeekBad(w) {
 function _refBadN(r) {
   let n = (r.weeks || []).filter(_refWeekBad).length;
   if (_refHrOf(r)) {
-    const hasW1 = _refWeekUnits(r).length > 0;
-    const items0 = _refHrBonus(r).filter(b => b.k !== 'week1' || hasW1 || b.row), f4 = _refHr4w(r);
-    const m12 = _refHrMerge12(r, items0, f4);
-    const items = (m12 ? items0.map(b => b.k === 'week1' ? m12 : b) : items0)
-      .concat(m12 ? f4.filter(b => !m12.k.split(',').includes(b.k)) : f4, _refHrMgmt(r));
-    n += items.filter(_refHbBad).length;
+    const v = _refHrView(r);
+    n += v.items.concat(v.f4, v.mg).filter(_refHbBad).length;
   }
   return n;
 }
@@ -3026,15 +3073,11 @@ function _refHrBonusRow(r) {
       + (hopen ? `<tr><td colspan="5" style="background:#fff;padding:.35rem .9rem;font-size:.74rem;line-height:1.7;border-bottom:1px solid #f3e8ff">${_refTimeline(r, 'hb:' + b.k, '¥', _refHbSteps(row))}</td></tr>` : '');
   };
   // 满 1 周要关联了第 1 周发票才显示 (已经确认过的照样显示)
-  const hasW1 = _refWeekUnits(r).length > 0;
-  const items0 = _refHrBonus(r).filter(b => b.k !== 'week1' || hasW1 || b.row), f40 = _refHr4w(r);
-  const m12 = _refHrMerge12(r, items0, f40);
-  const items = (m12 ? items0.map(b => b.k === 'week1' ? m12 : b) : items0).map(line).join('');
-  const f4 = m12 ? f40.filter(b => !m12.k.split(',').includes(b.k)) : f40;
+  const view = _refHrView(r), m12 = view.m12, f4 = view.f4, mg = view.mg;
+  const items = view.items.map(line).join('');
   const f4Open = f4.filter(b => b.k && b.st === 'done' && !b.row);
   const f4All = isAdmin && f4Open.length > 1 ? ` <button class="btn btn-sm" style="background:#16a34a;color:#fff;padding:0 7px;font-size:.7rem" onclick="refHrConfirmAll(${r.id},'f4')">✅ 全部确认（${f4Open.length} 条 ${yuan(f4Open.reduce((t, b) => t + b.amount, 0))}）</button>` : '';
   const f4Items = f4.map(line).join('');
-  const mg = _refHrMgmt(r);
   const mgOpen = mg.filter(b => b.k && b.st === 'done' && !b.row);
   const mgAll = isAdmin && mgOpen.length > 1 ? ` <button class="btn btn-sm" style="background:#16a34a;color:#fff;padding:0 7px;font-size:.7rem" onclick="refHrConfirmAll(${r.id},'mgmt')">✅ 全部确认（${mgOpen.length} 周 ${yuan(mgOpen.reduce((t, b) => t + b.amount, 0))}）</button>` : '';
   const mgItems = mg.map(line).join('');
@@ -3046,7 +3089,7 @@ function _refHrBonusRow(r) {
       <th style="${th}">奖励</th><th style="${th}">标准</th><th style="${th}">怎么算</th><th style="${th};text-align:right">金额</th><th style="${th}">确认 / 付款</th></tr></thead><tbody>
       ${sub('🎯 招工奖励')}${items}
       ${f4.length ? sub(`📆 第 ${m12 ? REF_HR_4W_FROM + 1 : REF_HR_4W_FROM}–${REF_HR_4W_TO} 周 · 每周 ${yuan(REF_HR_4W_AMT)} × 工时/40（跟发票一样 1 周一组或 2 周一组）${f4All}`) + f4Items : ''}
-      ${mg.length ? sub(`🧑‍💼 管理奖励 · 第 ${REF_HR_MGMT_FROM} 周起每周 ${yuan(REF_HR_MGMT_AMT)} × 工时/40${mgAll}`) + mgItems : ''}
+      ${mg.length ? sub(`🧑‍💼 管理奖励 · 第 ${REF_HR_MGMT_FROM} 周起每周 ${yuan(REF_HR_MGMT_AMT)} × 工时/40（跟发票一样 1 周一组或 2 周一组，2 周 ${yuan(REF_HR_MGMT_AMT * 2)} × 工时/80）${mgAll}`) + mgItems : ''}
     </tbody></table></div>`;
 }
 // 一次全部确认: mgmt 管理奖励 / f4 前 4 周奖励 (还没确认、已达成的, 按算出来的金额)
@@ -3072,15 +3115,21 @@ function _refHrMerge12(r, items, f4) {
 async function refHrConfirmAll(id, grp) {
   const r = _refList.find(x => x.id === id);
   if (!r) return;
-  // 合进「第 1–2 周」那一行的不在这里一起确认
-  const merged = _refHrMerge12(r, _refHrBonus(r), _refHr4w(r));
-  const open = (grp === 'f4' ? _refHr4w(r) : _refHrMgmt(r)).filter(b => b.k && b.st === 'done' && !b.row && !(merged && merged.k.split(',').includes(b.k)));
+  // 跟卡片里一样分行 (合并行一起确认, 金额按比例拆); 合进「第 1–2 周」那一行的不在这里一起确认
+  const v = _refHrView(r);
+  const open = (grp === 'f4' ? v.f4 : v.mg).filter(b => b.k && b.st === 'done' && !b.row);
   const tot = open.reduce((t, b) => t + b.amount, 0);
   if (!open.length || !await pageConfirm(`确认 ${open.length} 条${grp === 'f4' ? '前 4 周奖励' : '管理奖励'}，共 ${yuan(tot)}？`)) return;
   try {
     for (const b of open) {
-      const x = await api(`/api/acct/referrals/${id}/hr-bonus`, { method: 'POST', body: JSON.stringify({ milestone: b.k, action: 'approve', amount: b.amount, hr_name: _refHrOf(r) }) });
-      if (x && x.error) throw new Error(x.error);
+      const parts = _refHrParts[`${id}|${b.k}`] || [{ k: b.k, share: 1 }];
+      let left = b.amount;
+      for (let i = 0; i < parts.length; i++) {
+        const amount = i === parts.length - 1 ? Math.round(left * 100) / 100 : Math.round(b.amount * parts[i].share * 100) / 100;
+        left -= amount;
+        const x = await api(`/api/acct/referrals/${id}/hr-bonus`, { method: 'POST', body: JSON.stringify({ milestone: parts[i].k, action: 'approve', amount, hr_name: _refHrOf(r) }) });
+        if (x && x.error) throw new Error(x.error);
+      }
     }
     toast(`✅ 已确认 ${open.length} 条`);
   } catch (e) { toast(e.message || '操作失败', true); }
@@ -3320,11 +3369,9 @@ function _refPayHrRows(list, allWeeks) {
     const hr = _refHrOf(r);
     if (!hr) return;
     const v0 = ((r.weeks || [])[0] || {}).invoice || {};
-    const hasW1 = _refWeekUnits(r).length > 0;
-    const items0 = _refHrBonus(r).filter(b => b.k !== 'week1' || hasW1 || b.row), f4 = _refHr4w(r);
-    // 卡片里「满 1 周 + 第 2 周」合成一行 (两周的第一张发票) 时按合计核对; 这里也一样, 两条拆开的金额差 1 分不算不对
-    const m12 = _refHrMerge12(r, items0, f4), m12Keys = m12 ? m12.k.split(',') : [], m12Bad = m12 ? _refHbBad(m12) : false;
-    items0.concat(f4, _refHrMgmt(r)).forEach(b => {
+    // 卡片里合成一行的 (第 1–2 周 / 两周一组的管理奖励) 按合计核对; 这里也一样, 拆开的金额差 1 分不算不对
+    const view = _refHrView(r);
+    view.raw.forEach(b => {
       const row = b.row;
       if (!b.k || (!row && (b.st !== 'done' || r.review_status === 'rejected'))) return;
       let [ps, pe] = b.period ? b.period.split(' ~ ').map(ymd) : [v0.period_start || v0.invoice_date || '', v0.period_end || ''];
@@ -3337,7 +3384,7 @@ function _refPayHrRows(list, allWeeks) {
       else if (row.pay_req === 'requested') st = 'review';
       else st = 'req';
       const lab = /^mgmt/.test(b.k) ? `管理奖励 ${b.label}` : /^m4_/.test(b.k) ? `${b.label}奖励` : b.label;
-      out.push({ hb: true, id: `h:${r.id}:${b.k}`, r, b, row, hr, bad: m12Keys.includes(b.k) ? m12Bad : _refHbBad(b), lab, ps, pe, payee: hr, amt, est: !row, st });
+      out.push({ hb: true, id: `h:${r.id}:${b.k}`, r, b, row, hr, bad: view.badOf(b.k), lab, ps, pe, payee: hr, amt, est: !row, st });
     });
   });
   return out;
