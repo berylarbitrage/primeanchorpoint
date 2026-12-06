@@ -58,10 +58,15 @@ function itemsAmount(items) {
 const METHOD_LABEL = { gusto: 'Gusto', cash: '现金', check: '支票', zelle: 'Zelle', cashapp: 'Cash App', ach: 'ACH' };
 
 // 收款方式那几行: 户主名字和工人对不上 (帮别人收) 才写户主
-function methodLines(method, accounts, note) {
+// gusto = { name: Gusto 上的收款人, shared_with: [和谁共用这个 Gusto (几个人发给了同一个人)] }
+function methodLines(method, accounts, note, gusto) {
   const out = [];
   const holder = z => (z.name && z.name_match !== 'ok' ? [z.name] : []);
-  if (method === 'gusto') out.push('Gusto');
+  if (method === 'gusto') {
+    out.push('Gusto');
+    if (gusto && gusto.name) out.push(`收款人: ${gusto.name}`);
+    if (gusto && (gusto.shared_with || []).length) out.push(`和 ${gusto.shared_with.join('、')} 共用 (都发给 ${gusto.name || '同一个人'})`);
+  }
   else if (method === 'zelle') for (const z of accounts) out.push(`zelle: ${z.account}`, ...holder(z));
   else if (method === 'cashapp') for (const z of accounts) out.push(`Cash App: ${z.account}`, ...holder(z));
   else if (method === 'ach') {
@@ -103,8 +108,8 @@ function splitAmount(amount, method, method2, split, fixedLeft) {
 function buildText(x) {
   const parts = x.parts && x.parts.length > 1 ? x.parts : null;
   const pay = parts
-    ? parts.flatMap((p, i) => [`${'①②③'[i] || i + 1} $${num(p.amount)}`, ...methodLines(p.method, p.accounts || [], x.note)])
-    : methodLines(x.method, x.accounts || [], x.note);
+    ? parts.flatMap((p, i) => [`${'①②③'[i] || i + 1} $${num(p.amount)}`, ...methodLines(p.method, p.accounts || [], x.note, x.gusto)])
+    : methodLines(x.method, x.accounts || [], x.note, x.gusto);
   return [
     x.company,
     `${mmdd(x.period_start)}-${mmdd(x.period_end)}`,

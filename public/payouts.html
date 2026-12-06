@@ -278,6 +278,7 @@ function rowHtml(v, r) {
     ${drop ? `<div class="drophint">📷 松手上传${hasCheck(p.pay_method) ? '支票照片' : '付款截图'}</div>` : ''}
     <div class="top"><span class="pill ${ST_CLS[r.status]}">${ST_LABEL[r.status]}</span><span class="nm">${esc(r.name)}</span>
       <span class="muted">${esc(r.method_text || D.method_label[r.method] || r.method || '')}</span><span class="amt">${money(amt)}</span></div>
+    ${r.gusto && (r.gusto.name || (r.gusto.shared_with || []).length) ? `<div class="muted" style="font-size:.78rem;margin:-.1rem 0 .25rem">Gusto 收款人：<b style="color:#374151">${esc(r.gusto.name || '—')}</b>${(r.gusto.shared_with || []).length ? ` <span style="background:#e0f2fe;color:#075985;border-radius:6px;padding:0 .35rem" title="几个人的 Gusto 邀请发到了同一个人的邮箱，钱都付给这个人">👥 和 ${esc(r.gusto.shared_with.join('、'))} 共用</span>` : ''}</div>` : ''}
     ${body}
     ${acts ? `<div class="acts">${acts}</div>` : ''}
   </div>`;
