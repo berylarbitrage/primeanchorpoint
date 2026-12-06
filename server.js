@@ -49386,9 +49386,9 @@ async function _wobNotifyBank() {
         return db.prepare(`SELECT name FROM partners WHERE id IN (${pids.map(() => '?').join(',')})`).all(...pids).some(p => companies.has(_canonCompanyName(p.name)));
       }).map(u => u.email);
       const who = w ? w.name : b.name;
-      const subject = `⚠ 工人银行信息${b.kind === 'bank_bad' ? '有误' : '已被更新'}: ${who}`;
+      const subject = `${_WOB_FWD_TAG} ⚠ 工人银行信息${b.kind === 'bank_bad' ? '有误' : '已被更新'}: ${who}`;
       const clears = b.clears && b.clears.length ? `之前还有 ${b.clears.length} 条「银行信息有误」提醒没处理，请到页面上确认要不要一起消除。\n` : '';
-      const text = `${who} — ${b.label}（Gusto 邮件 ${b.date}）\n${b.subject}\n${_wobDetailText(b.detail) ? _wobDetailText(b.detail) + '\n' : ''}\n${clears}${w ? '' : '系统里没对上是哪个工人，请到页面上看。\n'}请到新员工入职页处理: ${base}/onboarding`;
+      const text = `${_WOB_FWD_NOTE}${who} — ${b.label}（Gusto 邮件 ${b.date}）\n${b.subject}\n${_wobDetailText(b.detail) ? _wobDetailText(b.detail) + '\n' : ''}\n${clears}${w ? '' : '系统里没对上是哪个工人，请到页面上看。\n'}请到新员工入职页处理: ${base}/onboarding`;
       for (const addr of [...new Set(to)]) { try { await sendEmail(addr, subject, text); } catch (e) { console.log('[onboarding] 提醒邮件失败:', e.message); } }
     }
   } catch (e) { console.log('[onboarding] 银行提醒失败:', e.message); }
@@ -49632,6 +49632,9 @@ app.post('/api/hooks/gusto-mail', (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// 转发 Gusto 邮件都带上: 1099 合同工, 公司 Prime Anchor Point LLC (标题前缀 + 正文第一行)
+const _WOB_FWD_TAG = '[入职 · 1099 · Prime Anchor Point LLC]';
+const _WOB_FWD_NOTE = '备注：1099 合同工 · 公司：Prime Anchor Point LLC\n\n';
 // 入职相关的 Gusto 邮件 → 系统发给转发名单 (每封邮件一封, 带原邮件正文)
 async function _wobForwardMail(list, to) {
   const base = (process.env.BASE_URL || '').replace(/\/$/, '');
@@ -49639,8 +49642,8 @@ async function _wobForwardMail(list, to) {
   const evId = db.prepare('SELECT id FROM gusto_email_events WHERE kind=? AND name=? AND date=?');
   for (const r of list) {
     const ev = evId.get(r.kind, r.name, r._date) || {};
-    const subject = `[入职] ${r.label} · ${r.name} — ${r._subject}`.slice(0, 250);
-    const text = `Gusto 邮件 ${r._date}: ${r._subject}\n\n${r._body ? r._body.trim() + '\n\n' : ''}— 到新员工入职页查看 / 处理: ${base}/onboarding`;
+    const subject = `${_WOB_FWD_TAG} ${r.label} · ${r.name} — ${r._subject}`.slice(0, 250);
+    const text = `${_WOB_FWD_NOTE}Gusto 邮件 ${r._date}: ${r._subject}\n\n${r._body ? r._body.trim() + '\n\n' : ''}— 到新员工入职页查看 / 处理: ${base}/onboarding`;
     for (const addr of to) {
       let d; try { d = await sendEmailWithDetail(addr, subject, text); } catch (e) { d = { ok: false, error: e.message }; }
       if (d && d.ok) { ok++; _wobSendMark(ev.id, addr, 'auto'); }
@@ -50785,8 +50788,8 @@ app.post('/api/acct/onboarding-mails/forward', requireAdmin, requireRole('admin'
       const label = wob.EMAIL_KIND_LABEL[e.kind] || e.kind;
       for (const addr of to) {
         if (_wobSentTo.get(e.id, addr)) continue;
-        const d = await sendEmailWithDetail(addr, `[入职] ${label} · ${e.name} — ${e.subject}`.slice(0, 250),
-          `Gusto 邮件 ${e.date}: ${e.subject}\n${_wobDetailText(_wobJson(e.detail, null)) ? '\n' + _wobDetailText(_wobJson(e.detail, null)) + '\n' : ''}\n（补发：系统只存了邮件标题，没有原邮件正文）\n\n— 新员工入职页: ${base}/onboarding\n— 全部 Gusto 邮件: ${base}/gusto-mails`).catch(err => ({ ok: false, error: err.message }));
+        const d = await sendEmailWithDetail(addr, `${_WOB_FWD_TAG} ${label} · ${e.name} — ${e.subject}`.slice(0, 250),
+          `${_WOB_FWD_NOTE}Gusto 邮件 ${e.date}: ${e.subject}\n${_wobDetailText(_wobJson(e.detail, null)) ? '\n' + _wobDetailText(_wobJson(e.detail, null)) + '\n' : ''}\n（补发：系统只存了邮件标题，没有原邮件正文）\n\n— 新员工入职页: ${base}/onboarding\n— 全部 Gusto 邮件: ${base}/gusto-mails`).catch(err => ({ ok: false, error: err.message }));
         if (d && d.ok) { sent++; _wobSendMark(e.id, addr, 'resend'); } else fail = `${addr}: ${(d && d.error) || '发送失败'}`;
       }
     }
@@ -50837,11 +50840,11 @@ app.post('/api/acct/onboarding-mailhook/resend', requireAdmin, requireRole('admi
     const send = async (subject, text, ids) => { const d = await sendEmailWithDetail(to, subject, text).catch(e => ({ ok: false, error: e.message }));
       if (d && d.ok) { ok++; ids.forEach(id => _wobSendMark(id, to, mode === 'digest' ? 'resend-digest' : 'resend')); } else fail = (d && d.error) || '发送失败'; };
     if (mode === 'digest') {
-      await send(`[入职] Gusto 入职邮件汇总${range}（${rows.length} 封）`,
-        `以下是系统里记下的所有入职相关 Gusto 邮件（新的在前）。系统只存了邮件标题，没有原邮件正文。\n\n${rows.map(line).join('\n\n')}\n\n— 新员工入职页: ${base}/onboarding`, rows.map(r => r.id));
+      await send(`${_WOB_FWD_TAG} Gusto 入职邮件汇总${range}（${rows.length} 封）`,
+        `${_WOB_FWD_NOTE}以下是系统里记下的所有入职相关 Gusto 邮件（新的在前）。系统只存了邮件标题，没有原邮件正文。\n\n${rows.map(line).join('\n\n')}\n\n— 新员工入职页: ${base}/onboarding`, rows.map(r => r.id));
     } else {
-      for (const r of rows.slice(0, 300)) await send(`[入职] ${wob.EMAIL_KIND_LABEL[r.kind] || r.kind} · ${r.name} — ${r.subject}`.slice(0, 250),
-        `Gusto 邮件 ${r.date}: ${r.subject}\n\n（补发：系统只存了邮件标题，没有原邮件正文）\n\n— 新员工入职页: ${base}/onboarding`, [r.id]);
+      for (const r of rows.slice(0, 300)) await send(`${_WOB_FWD_TAG} ${wob.EMAIL_KIND_LABEL[r.kind] || r.kind} · ${r.name} — ${r.subject}`.slice(0, 250),
+        `${_WOB_FWD_NOTE}Gusto 邮件 ${r.date}: ${r.subject}\n\n（补发：系统只存了邮件标题，没有原邮件正文）\n\n— 新员工入职页: ${base}/onboarding`, [r.id]);
     }
     auditLog('gusto_mail_resend', req, { targetType: 'app_settings', targetId: 'gusto_mail_hook', details: { to, mode, from, until, count: rows.length, ok, fail } });
     if (!ok) return res.status(502).json({ error: '发送失败：' + fail });
