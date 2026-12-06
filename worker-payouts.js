@@ -588,12 +588,21 @@ function drawInvoiceAnnotated(doc, F, inv, rows, fmtDT) {
     const v = (r.car && r.car.days > 0 ? r.car.days * r.car.rate : 0) + (r.adjusts || []).filter(a => a.kind === 'car').reduce((t, a) => t + (Number(a.amount) || 0), 0);
     return Math.abs(v) >= 0.005 ? v : null; };
   const exRate = items.some(it => payRateOf(it.pay)), exCar = items.some(it => carOf(it.pay));
-  const extra = [...(exRate ? [['实付时薪', 58, 'right', 'rate']] : []), ...(exCar ? [['车补', 54, 'right', 'car']] : [])];
+  // 实付金额: 有人实发跟发票不一样就加这一列 (按新规则对的绿、对不上的橙、一样的黑)
+  const exPaid = diffs.length > 0;
+  const extra = [...(exRate ? [['实付时薪', 52, 'right', 'rate']] : []), ...(exCar ? [['车补', 48, 'right', 'car']] : []), ...(exPaid ? [['实付金额', 62, 'right', 'paid']] : [])];
   if (extra.length) {
     // 让出地方: 工时 / 时薪列窄一点, 新列放在 TOTAL 前面
     for (const c of cols) if (/RATE/.test(c[0])) c[1] -= hasOt ? 8 : 12;
     cols.splice(cols.length - 1, 0, ...extra);
+    // 名字那列至少留 96: 不够就把工时 / 时薪列再按比例缩
+    const fx = () => cols.reduce((t, c) => t + c[1], 0);
+    if (extra.length > 2) cols[0][1] = 20;
+    const need = fx() + 88 - IW;
+    if (need > 0) { const sh = cols.filter(c => /HOURS|RATE/.test(c[0])), tot = sh.reduce((t, c) => t + c[1], 0); for (const c of sh) c[1] -= need * c[1] / tot; }
   }
+  const tight = cols.some(c => /HOURS/.test(c[0]) && c[1] < 60);
+  const BF = tight ? 8 : 9;   // 挤的时候字小一点, 别换行
   const fixed = cols.reduce((t, c) => t + c[1], 0);
   cols.forEach(c => { if (!c[1]) c[1] = IW - fixed; });
   const RH = 26;
@@ -601,8 +610,8 @@ function drawInvoiceAnnotated(doc, F, inv, rows, fmtDT) {
     let x = IL;
     doc.font(HB).fontSize(7.5).fillColor('#0E7BB8');
     for (const [t, w, a, ex] of cols) {
-      if (ex) doc.font(F).fontSize(7.5).text(t, x + 2, y + 5, { width: w - 8, align: a, lineBreak: false, ...bt(ex === 'rate' ? RED : '#0E7BB8', 0.3) });
-      else doc.font(HB).fontSize(7.5).fillColor('#0E7BB8').text(t, x + 6, y + 6, { width: w - 12, align: a, lineBreak: false });
+      if (ex) doc.font(F).fontSize(7.5).text(t, x + 2, y + 5, { width: w - 8, align: a, lineBreak: false, ...bt(ex === 'rate' ? RED : ex === 'paid' ? (diffs.every(d => d.ok) ? GREEN : ORANGE) : '#0E7BB8', 0.3) });
+      else doc.font(HB).fontSize(tight ? 6.5 : 7.5).fillColor('#0E7BB8').text(t, x + 4, y + 6, { width: w - 8, align: a, lineBreak: false });
       x += w;
     }
     doc.moveTo(IL, y + 20).lineTo(IR, y + 20).lineWidth(1.6).stroke('#0E7BB8');
@@ -653,15 +662,18 @@ function drawInvoiceAnnotated(doc, F, inv, rows, fmtDT) {
     // 新加的列: 实付时薪 (加班不一样写 $17/$25.5) / 车补 (只写在这个人的第一行)
     const first1 = !it.pay || first.get(it.pay) === i;
     const pr = first1 ? payRateOf(it.pay) : null, cr = first1 ? carOf(it.pay) : null;
-    const exVals = extra.map(([, , , ex]) => ex === 'rate' ? (pr ? (ot > 0 && Math.abs(pr.ot - pr.reg) > 0.004 ? `${money(pr.reg)}/${money(pr.ot)}` : money(pr.reg)) : '')
+    const pk = it.pay ? kind(it.pay) : 'none', pd = first1 && it.pay ? diffOf.get(it.pay) : null;
+    const paidV = first1 && (pk === 'paid' || pk === 'unpaid') ? money(paidAmt(it.pay)) : '';
+    const paidC = pd ? (pd.ok ? GREEN : ORANGE) : INK;
+    const exVals = extra.map(([, , , ex]) => ex === 'paid' ? paidV : ex === 'rate' ? (pr ? (ot > 0 && Math.abs(pr.ot - pr.reg) > 0.004 ? `${money(pr.reg)}/${money(pr.ot)}` : money(pr.reg)) : '')
       : (cr != null ? `${cr < 0 ? '-' : '+'}${money(Math.abs(cr))}` : ''));
     vals.splice(vals.length - 1, 0, ...exVals);
     let x = IL;
     vals.forEach((v, j) => {
       const [, w, a, ex] = cols[j];
-      if (ex) { if (v) doc.font(HB).fontSize(9).fillColor(ex === 'rate' ? RED : GREEN).text(v, x + 2, y + 9, { width: w - 8, align: a, lineBreak: false, ellipsis: true }); }
-      else doc.font(j === vals.length - 1 ? HB : fnt(v)).fontSize(9).fillColor(j === 0 ? GRAY : INK)
-        .text(v, x + 6, y + 9, { width: w - 12, align: a, lineBreak: false, ellipsis: true });
+      if (ex) { if (v) doc.font(HB).fontSize(BF).fillColor(ex === 'rate' ? RED : ex === 'paid' ? paidC : GREEN).text(v, x + 2, y + 9, { width: w - 8, align: a, lineBreak: false, ellipsis: true }); }
+      else doc.font(j === vals.length - 1 ? HB : fnt(v)).fontSize(BF).fillColor(j === 0 ? GRAY : INK)
+        .text(v, x + (tight ? 3 : 6), y + 9, { width: w - (tight ? 6 : 12), align: a, lineBreak: false, ellipsis: true });
       x += w;
     });
     doc.moveTo(IL, y + RH).lineTo(IR, y + RH).lineWidth(0.5).stroke(LINE);
@@ -703,8 +715,8 @@ function drawInvoiceAnnotated(doc, F, inv, rows, fmtDT) {
   {
     // TOTAL 后面是工时合计 (跟发出去的发票一样)
     let x = IL; const show = hasOt ? ['', '', '', 'TOTAL', `${totReg.toFixed(2)}h`, `${totOt.toFixed(2)}h`, money(base)] : ['', '', 'TOTAL', `${(totReg + totOt).toFixed(2)}h`, money(base)];
-    show.splice(show.length - 1, 0, ...extra.map(() => ''));
-    show.forEach((v, j) => { const [, w, a] = cols[j]; if (v) doc.font(HB).fontSize(9).fillColor(INK).text(v, x + 6, y + 8, { width: w - 12, align: 'right', lineBreak: false }); x += w; });
+    show.splice(show.length - 1, 0, ...extra.map(([, , , ex]) => ex === 'paid' ? money(P.amt + U.amt) : ''));
+    show.forEach((v, j) => { const [, w, a, ex] = cols[j]; if (v) doc.font(HB).fontSize(BF).fillColor(ex === 'paid' ? (diffs.every(d => d.ok) ? GREEN : ORANGE) : INK).text(v, x + (ex || tight ? 2 : 6), y + 8, { width: w - (ex || tight ? 6 : 12), align: 'right', lineBreak: false }); x += w; });
   }
   // 右边合计 (跟 TOTAL 那一行对齐)
   doc.rect(SL, y, SW, 24).fill(LIGHT);
