@@ -9500,6 +9500,8 @@ function _isChangeRequest(req) {
   // 会计页「按 invoice 生成 Gusto 工资表」: 总监生成 CSV、上传名册、改收款人 / 实发时薪直接生效 (都记审计日志)
   if (p.startsWith('/api/acct/gusto-pay/')) return false;
   if (p === '/api/admin/gusto-pay-csv' || p === '/api/admin/gusto-pay-files') return false;
+  // 工资付款清单 (/payouts): 生成付款信息、上传付款截图是记录线下已经做的事, 直接生效 (都记日志); 撤销已付款接口里只让 admin
+  if (p.startsWith('/api/acct/payouts/')) return false;
   // 换号申请 / 批准本身就是一道审批, director 批准时不能再被拦去等审批
   if (p === '/api/device-sms/my-line' || p.startsWith('/api/device-sms/line-requests')) return false;
   if (_isWobGustoWork(req, p)) return false;
@@ -48995,6 +48997,288 @@ async function _wobForwardMail(list, to) {
 }
 
 // 设置: 所有能看页面的人都能看状态; 生成/换 token、改转发地址只有 admin (token 也只给 admin 看)
+// ═══ 工资付款清单 (/payouts) ═══
+// 付款方式定了的人, 按发票一键生成「复制就能付」的付款信息 (公司 / 周期 / 发票号 / 名字 / 时薪×工时=金额 / 收款方式);
+// 生成后标「已生成 · 待付款」, 付完上传付款截图才算「已付款」; 每天可以下载 PDF, 按发票列出每个人的付款情况
+const wpay = require('./worker-payouts');
+db.exec(`CREATE TABLE IF NOT EXISTS worker_payouts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  invoice_id INTEGER NOT NULL,
+  name_key TEXT NOT NULL,
+  worker_name TEXT DEFAULT '',
+  invoice_number TEXT DEFAULT '',
+  company TEXT DEFAULT '',
+  period_start TEXT DEFAULT '',
+  period_end TEXT DEFAULT '',
+  pay_method TEXT DEFAULT '',
+  amount REAL DEFAULT 0,
+  formula TEXT DEFAULT '',
+  pay_text TEXT DEFAULT '',
+  status TEXT DEFAULT 'generated',
+  generated_at TEXT DEFAULT '',
+  generated_by TEXT DEFAULT '',
+  paid_at TEXT DEFAULT '',
+  paid_by TEXT DEFAULT '',
+  proofs TEXT DEFAULT '[]',
+  note TEXT DEFAULT '',
+  UNIQUE(invoice_id, name_key)
+)`);
+const _payProofDir = path.join(dataDir, 'payout-proofs');
+try { fs.mkdirSync(_payProofDir, { recursive: true }); } catch (e) {}
+// 看金额和收款账号: 会计 / admin (含总监) / staff; manager、入职专员看不到
+const requirePayout = requireRole('accounting', 'admin', 'staff');
+// 撤销「已付款」(删付款截图): 只有 admin
+const _payCanUndo = req => req.userRole === 'admin' && !req.needsApproval;
+const _chiDate = d => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(d || new Date());
+const _chiTime = iso => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? String(iso) : d.toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
+const _payProofOk = f => /^[a-f0-9]{32}\.(jpg|png)$/.test(String(f || ''));
+
+// 发票 → 上面每个人 (付款记录里合并过的名字算一个人) 的工资行
+function _payInvoices(where, args) {
+  const merges = _payrollMerges();
+  const out = [];
+  for (const r of db.prepare(`SELECT id, invoice_number, company_name, period_start, period_end, invoice_date, items_json, profile_json
+      FROM invoices WHERE COALESCE(status,'')!='draft' ${where}`).all(...args)) {
+    const profile = _wobJson(r.profile_json, {});
+    if (profile && profile.invoice_mode === 'container') continue;   // 整柜分包计费没有按人工资行
+    const items = _wobJson(r.items_json, []);
+    const end = String(r.period_end || r.invoice_date || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) continue;
+    const people = new Map();
+    for (const it of (Array.isArray(items) ? items : [])) {
+      const raw = String((it && it.name) || '').replace(/\s+/g, ' ').trim();
+      if (!raw || (!(Number(it.total) || 0) && !(Number(it.hours) || 0))) continue;
+      const key = _payrollNameKey(merges[_payrollNameKey(raw)] || raw);
+      if (!key) continue;
+      if (!people.has(key)) people.set(key, { key, name: raw, items: [] });
+      people.get(key).items.push(it);
+    }
+    out.push({ id: r.id, invoice_number: r.invoice_number || '', company: r.company_name || '',
+      period_start: String(r.period_start || '').slice(0, 10), period_end: end, week: wob.weekStart(end), people: [...people.values()] });
+  }
+  return out.sort((a, b) => b.period_end.localeCompare(a.period_end) || a.company.localeCompare(b.company) || a.invoice_number.localeCompare(b.invoice_number));
+}
+function _payAccText(method, accs) {
+  return accs.map(z => method === 'ach' ? `路由 ${z.routing || '—'} 账号 ${z.account}${z.name ? '（' + z.name + '）' : ''}` : `${z.account}${z.name ? '（' + z.name + '）' : ''}`).join('\n');
+}
+// 每张发票上每个人: 能不能付 (付款方式定了没)、金额、复制用的文字、生成 / 付款记录
+function _payRows(invs) {
+  const byKey = new Map(_wobBuild().list.map(w => [w.key, w]));
+  const ids = invs.map(v => v.id);
+  const saved = new Map();
+  for (let i = 0; i < ids.length; i += 500) {
+    const part = ids.slice(i, i + 500);
+    for (const s of db.prepare(`SELECT * FROM worker_payouts WHERE invoice_id IN (${part.map(() => '?').join(',')})`).all(...part)) saved.set(s.invoice_id + '|' + s.name_key, s);
+  }
+  for (const v of invs) {
+    v.rows = v.people.map(p => {
+      const w = byKey.get(p.key);
+      const { amount, formula } = wpay.itemsAmount(p.items);
+      const method = w ? (w.pay_method || (w.gusto && w.gusto.link ? 'gusto' : '')) : '';
+      const accs = !w ? [] : method === 'zelle' ? w.zelle_accounts : method === 'cashapp' ? w.cashapp_accounts : method === 'ach' ? w.ach_accounts : [];
+      const okAccs = accs.filter(z => z.ok && !z.rejected);
+      // 「付款方式定了」: 选了方式、admin 确认过; Zelle / Cash App / ACH 账号审核通过; Gusto 入职走完 (能在 Gusto 付了)
+      let reason = '';
+      if (!w) reason = '入职页里找不到这个人';
+      else if (method === 'skip') reason = '标了不用处理';
+      else if (!method) reason = '付款方式待定';
+      else if (w.pay_confirm) reason = '付款方式等 admin 确认';
+      else if (['zelle', 'cashapp', 'ach'].includes(method) && !okAccs.length) reason = '收款账号还没审核通过';
+      else if (method === 'gusto' && !(w.checklist && w.checklist.done) && !w.first_payment) reason = 'Gusto 入职还没走完';
+      const text = reason ? '' : wpay.buildText({ company: v.company, period_start: v.period_start, period_end: v.period_end,
+        invoice_number: v.invoice_number, name: p.name, formula, amount, method, accounts: okAccs, note: w.pay_note });
+      const s = saved.get(v.id + '|' + p.key);
+      const proofs = s ? _wobJson(s.proofs, []) : [];
+      return { key: p.key, name: p.name, method, amount, formula, text, reason,
+        account: _payAccText(method, okAccs.length ? okAccs : accs),
+        status: s ? s.status : method === 'skip' ? 'skip' : reason ? 'blocked' : 'ready',
+        payout: s ? { id: s.id, status: s.status, pay_text: s.pay_text, amount: s.amount, pay_method: s.pay_method,
+          generated_at: s.generated_at, generated_by: s.generated_by, paid_at: s.paid_at, paid_by: s.paid_by, proofs, note: s.note || '' } : null,
+        // 生成之后付款信息又改了 (换了账号 / 改了工时), 还没付的提示重新生成
+        stale: !!(s && s.status !== 'paid' && text && s.pay_text !== text) };
+    });
+    v.counts = { ready: 0, generated: 0, paid: 0, blocked: 0, skip: 0, stale: 0 };
+    for (const r of v.rows) { v.counts[r.status] = (v.counts[r.status] || 0) + 1; if (r.stale) v.counts.stale++; }
+    v.total = Math.round(v.rows.reduce((t, r) => t + r.amount, 0) * 100) / 100;
+    delete v.people;
+  }
+  return invs;
+}
+function _payTodayPaid() {
+  const today = _chiDate();
+  const since = new Date(Date.now() - 2 * 86400000).toISOString();
+  const rows = db.prepare(`SELECT amount, paid_at FROM worker_payouts WHERE status='paid' AND paid_at >= ?`).all(since).filter(r => _chiDate(new Date(r.paid_at)) === today);
+  return { date: today, n: rows.length, amt: Math.round(rows.reduce((t, r) => t + (Number(r.amount) || 0), 0) * 100) / 100 };
+}
+const _payWeekWhere = `AND substr(COALESCE(NULLIF(period_end,''), invoice_date),1,10) BETWEEN ? AND ?`;
+
+app.get('/payouts', (req, res) => res.sendFile(path.join(__dirname, 'public', 'payouts.html')));
+
+app.get('/api/acct/payouts', requireAdmin, requirePayout, (req, res) => {
+  try {
+    const today = _chiDate();
+    const thisWeek = wob.weekStart(today);
+    const since = wob.addDays(thisWeek, -7 * 15);
+    const invs = _payRows(_payInvoices(_payWeekWhere, [since, wob.addDays(thisWeek, 6)]));
+    const weeks = [];
+    for (let i = 0; i < 16; i++) {
+      const wk = wob.addDays(thisWeek, -7 * i);
+      const vs = invs.filter(v => v.week === wk);
+      const c = { week: wk, invoices: vs.length, ready: 0, generated: 0, paid: 0, blocked: 0 };
+      for (const v of vs) for (const k of ['ready', 'generated', 'paid', 'blocked']) c[k] += v.counts[k] || 0;
+      weeks.push(c);
+    }
+    const view = req.query.view === 'todo' ? 'todo' : 'week';
+    let week = wob.weekStart(req.query.week);
+    if (!week) week = (weeks.slice(1).find(w => w.invoices) || weeks[0]).week;   // 默认上周 (这周的发票一般还没出)
+    const list = view === 'todo' ? invs.filter(v => v.counts.ready || v.counts.generated) : invs.filter(v => v.week === week);
+    res.json({ ok: true, view, week, weeks, invoices: list, today: _payTodayPaid(),
+      method_label: wpay.METHOD_LABEL, can_undo: _payCanUndo(req), user: req.userName || '' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// 生成: 选中的发票上「付款方式定了」的人 → 存一份付款信息, 标「已生成 · 待付款」; 已付款的不动; 信息有变的重新生成
+app.post('/api/acct/payouts/generate', requireAdmin, requirePayout, (req, res) => {
+  try {
+    const ids = [...new Set((Array.isArray((req.body || {}).invoice_ids) ? req.body.invoice_ids : []).map(n => parseInt(n, 10)).filter(n => n > 0))].slice(0, 500);
+    if (!ids.length) return res.status(400).json({ error: '先选发票' });
+    const invs = _payRows(_payInvoices(`AND id IN (${ids.map(() => '?').join(',')})`, ids));
+    const by = req.userName || '', now = new Date().toISOString();
+    const up = db.prepare(`INSERT INTO worker_payouts (invoice_id, name_key, worker_name, invoice_number, company, period_start, period_end, pay_method, amount, formula, pay_text, status, generated_at, generated_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?, 'generated', ?, ?)
+      ON CONFLICT(invoice_id, name_key) DO UPDATE SET worker_name=excluded.worker_name, invoice_number=excluded.invoice_number, company=excluded.company,
+        period_start=excluded.period_start, period_end=excluded.period_end, pay_method=excluded.pay_method, amount=excluded.amount, formula=excluded.formula,
+        pay_text=excluded.pay_text, generated_at=excluded.generated_at, generated_by=excluded.generated_by
+      WHERE worker_payouts.status != 'paid'`);
+    let created = 0, updated = 0;
+    const skipped = [];
+    db.transaction(() => {
+      for (const v of invs) for (const r of v.rows) {
+        if (r.status === 'ready' || r.stale) {
+          up.run(v.id, r.key, r.name, v.invoice_number, v.company, v.period_start, v.period_end, r.method, r.amount, r.formula, r.text, now, by);
+          if (r.stale) updated++; else created++;
+          _wobLog(r.key, by, r.stale ? '付款信息重新生成' : '生成付款信息', `${v.invoice_number} · ${wpay.METHOD_LABEL[r.method] || r.method} · ${r.formula}=${wpay.num(r.amount)}`);
+        } else if (r.status === 'blocked') skipped.push({ invoice_number: v.invoice_number, name: r.name, reason: r.reason });
+      }
+    })();
+    res.json({ ok: true, created, updated, skipped });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// 上传付款截图 = 确认已付款 (可以传好几张)
+app.post('/api/acct/payouts/:id/proof', requireAdmin, requirePayout, (req, res) => {
+  try {
+    const s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(parseInt(req.params.id, 10));
+    if (!s) return res.status(404).json({ error: '找不到这条付款' });
+    const m = String((req.body || {}).data || '').match(/^data:image\/(png|jpeg);base64,(.+)$/);
+    if (!m) return res.status(400).json({ error: '只支持 PNG / JPG 图片' });
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length > 8 * 1024 * 1024) return res.status(400).json({ error: '图片太大（最多 8MB）' });
+    const file = crypto.randomBytes(16).toString('hex') + '.' + (m[1] === 'jpeg' ? 'jpg' : 'png');
+    fs.writeFileSync(path.join(_payProofDir, file), buf);
+    const by = req.userName || '', now = new Date().toISOString();
+    const proofs = _wobJson(s.proofs, []);
+    proofs.push({ file, by, at: now });
+    db.prepare(`UPDATE worker_payouts SET proofs=?, status='paid', paid_at=CASE WHEN status='paid' THEN paid_at ELSE ? END, paid_by=CASE WHEN status='paid' THEN paid_by ELSE ? END WHERE id=?`)
+      .run(JSON.stringify(proofs), now, by, s.id);
+    _wobLog(s.name_key, by, s.status === 'paid' ? '补传付款截图' : '已付款（上传付款截图）', `${s.invoice_number} · ${wpay.METHOD_LABEL[s.pay_method] || s.pay_method} · $${wpay.num(s.amount)}`);
+    res.json({ ok: true, file });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 删一张付款截图 (admin); 删光了就回到「已生成 · 待付款」
+app.post('/api/acct/payouts/:id/proof-delete', requireAdmin, requirePayout, (req, res) => {
+  try {
+    if (!_payCanUndo(req)) return res.status(403).json({ error: '只有 admin 能撤销已付款' });
+    const s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(parseInt(req.params.id, 10));
+    if (!s) return res.status(404).json({ error: '找不到这条付款' });
+    const file = String((req.body || {}).file || '');
+    const proofs = _wobJson(s.proofs, []).filter(p => p.file !== file);
+    if (_payProofOk(file)) { try { fs.unlinkSync(path.join(_payProofDir, file)); } catch (e) {} }
+    if (proofs.length) db.prepare('UPDATE worker_payouts SET proofs=? WHERE id=?').run(JSON.stringify(proofs), s.id);
+    else db.prepare(`UPDATE worker_payouts SET proofs='[]', status='generated', paid_at='', paid_by='' WHERE id=?`).run(s.id);
+    _wobLog(s.name_key, req.userName, proofs.length ? '删了一张付款截图' : '撤销已付款', `${s.invoice_number} · $${wpay.num(s.amount)}`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 撤销生成 (还没付的才能撤)
+app.post('/api/acct/payouts/:id/cancel', requireAdmin, requirePayout, (req, res) => {
+  try {
+    const s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(parseInt(req.params.id, 10));
+    if (!s) return res.status(404).json({ error: '找不到这条付款' });
+    if (s.status === 'paid') return res.status(400).json({ error: '已经付款了，先让 admin 撤销已付款' });
+    db.prepare('DELETE FROM worker_payouts WHERE id=?').run(s.id);
+    _wobLog(s.name_key, req.userName, '撤销生成付款信息', `${s.invoice_number} · $${wpay.num(s.amount)}`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 付款备注 (PDF 里会带上)
+app.post('/api/acct/payouts/:id/note', requireAdmin, requirePayout, (req, res) => {
+  try {
+    const s = db.prepare('SELECT id FROM worker_payouts WHERE id=?').get(parseInt(req.params.id, 10));
+    if (!s) return res.status(404).json({ error: '找不到这条付款' });
+    db.prepare('UPDATE worker_payouts SET note=? WHERE id=?').run(String((req.body || {}).note || '').trim().slice(0, 500), s.id);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get('/api/acct/payouts/proof/:file', requireAdmin, requirePayout, (req, res) => {
+  const f = String(req.params.file || '');
+  if (!_payProofOk(f)) return res.status(400).end();
+  const fp = path.join(_payProofDir, f);
+  if (!fs.existsSync(fp)) return res.status(404).end();
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.sendFile(path.resolve(fp));
+});
+
+// 付款情况 PDF: scope = week (某一周) | recent (最近 N 周) | todo (还没付完的) | today (今天付的)
+app.get('/api/acct/payouts/report.pdf', requireAdmin, requirePayout, (req, res) => {
+  try {
+    const today = _chiDate();
+    const thisWeek = wob.weekStart(today);
+    const scope = ['week', 'recent', 'todo', 'today'].includes(req.query.scope) ? req.query.scope : 'week';
+    let from, to, title;
+    if (scope === 'week') {
+      from = wob.weekStart(req.query.week) || wob.addDays(thisWeek, -7); to = wob.addDays(from, 6);
+      title = `${wpay.mmdd(from)}-${wpay.mmdd(to)} 这周发票`;
+    } else {
+      const n = scope === 'recent' ? Math.min(16, Math.max(1, parseInt(req.query.weeks, 10) || 4)) : 16;
+      from = wob.addDays(thisWeek, -7 * (n - 1)); to = wob.addDays(thisWeek, 6);
+      title = scope === 'recent' ? `最近 ${n} 周发票` : scope === 'todo' ? '还没付完的发票' : `今天（${today}）付的`;
+    }
+    let invs = _payRows(_payInvoices(_payWeekWhere, [from, to]));
+    if (scope === 'todo') invs = invs.filter(v => v.counts.ready || v.counts.generated || v.counts.blocked);
+    if (scope === 'today') {
+      invs = invs.map(v => ({ ...v, rows: v.rows.filter(r => r.status === 'paid' && r.payout && _chiDate(new Date(r.payout.paid_at)) === today) })).filter(v => v.rows.length);
+      // 今天付的、但发票是 16 周以前的
+      const have = new Set(invs.map(v => v.id));
+      const old = [...new Set(db.prepare(`SELECT invoice_id, paid_at FROM worker_payouts WHERE status='paid' AND paid_at >= ?`).all(new Date(Date.now() - 2 * 86400000).toISOString())
+        .filter(r => _chiDate(new Date(r.paid_at)) === today && !have.has(r.invoice_id)).map(r => r.invoice_id))];
+      if (old.length) invs = invs.concat(_payRows(_payInvoices(`AND id IN (${old.map(() => '?').join(',')})`, old))
+        .map(v => ({ ...v, rows: v.rows.filter(r => r.status === 'paid' && r.payout && _chiDate(new Date(r.payout.paid_at)) === today) })).filter(v => v.rows.length));
+    }
+    const photos = req.query.photos === '1';
+    const data = { title: `工资付款情况 · ${title}`, subtitle: `生成时间 ${_chiTime(new Date().toISOString())}（芝加哥时间） · ${req.userName || ''}`,
+      today: _payTodayPaid(),
+      invoices: invs.map(v => ({ ...v, rows: v.rows.map(r => {
+        const p = r.payout || {};
+        let proof_buf = null;
+        const f = photos && p.proofs && p.proofs[0] && p.proofs[0].file;
+        if (f && _payProofOk(f)) { try { proof_buf = fs.readFileSync(path.join(_payProofDir, f)); } catch (e) {} }
+        return { name: r.name, amount: r.amount, formula: r.formula, method: r.method, account: r.account,
+          status: r.status, reason: r.status === 'blocked' ? r.reason : '', note: [r.stale ? '⚠ 生成后付款信息改了，要重新生成' : '', p.note].filter(Boolean).join('\n'),
+          paid_at: p.paid_at, paid_by: p.paid_by, generated_at: p.generated_at, generated_by: p.generated_by,
+          proofs: (p.proofs || []).length, proof_buf };
+      }) })) };
+    const cjkPath = [path.join(__dirname, 'fonts', 'NotoSansSC-Regular.ttf'), '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc'].find(p => fs.existsSync(p));
+    const doc = new PDFDocument({ size: 'LETTER', layout: 'landscape', margins: { top: 36, bottom: 36, left: 36, right: 36 } });
+    if (cjkPath) { if (cjkPath.endsWith('.ttc')) doc.registerFont('F', cjkPath, 'WenQuanYiZenHei'); else doc.registerFont('F', cjkPath); }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="payouts-${today}-${scope}.pdf"`);
+    doc.pipe(res);
+    wpay.drawReport(doc, cjkPath ? 'F' : 'Helvetica', data, _chiTime);
+    doc.end();
+  } catch (e) { if (!res.headersSent) res.status(500).json({ error: e.message }); }
+});
+
 app.get('/api/acct/onboarding-mailhook', requireAdmin, requireWobView, (req, res) => {
   const cfg = _mailHookCfg();
   const isAdmin = req.userRole === 'admin';

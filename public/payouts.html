@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>工资付款清单 · Prime Anchor</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%92%B5%3C/text%3E%3C/svg%3E">
+<style>
+:root{--g100:#f3f4f6;--g200:#e5e7eb;--g300:#d1d5db;--g400:#9ca3af;--g500:#6b7280;--g600:#4b5563;--g700:#374151;--blue:#29AAE1;--red:#dc2626;--green:#16a34a;--amber:#d97706}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;background:#eef3f8;color:#1f2937}
+.wrap{max-width:1400px;margin:0 auto;padding:18px 16px 60px}
+h1{font-size:1.25rem;font-weight:800;color:#fff;margin:0}
+.btn{display:inline-flex;align-items:center;gap:.25rem;border:none;border-radius:8px;padding:.5rem .9rem;font-size:.85rem;font-weight:700;cursor:pointer;white-space:nowrap;font-family:inherit;text-decoration:none}
+.btn-blue{background:var(--blue);color:#fff}.btn-blue:hover{background:#1d8fc0}
+.btn-green{background:var(--green);color:#fff}
+.btn-outline{background:#fff;color:var(--g600);border:1px solid var(--g300)}
+.btn-sm{padding:.25rem .55rem;font-size:.76rem;border-radius:6px}
+.btn:disabled{opacity:.5;cursor:default}
+.card{background:#fff;border:1px solid var(--g200);border-radius:12px;padding:14px 16px}
+input,select,textarea{padding:.38rem .5rem;border:1px solid var(--g300);border-radius:6px;font-size:.84rem;background:#fff;font-family:inherit;color:inherit}
+.hero{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:12px;padding:16px 18px;background:linear-gradient(135deg,#0f4c6b 0%,#1679a6 100%);border:none;color:#e0f2fe}
+.hero .sub{color:#bae6fd;margin-top:.25rem;font-size:.8rem}
+.hero .btn-outline{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.3)}
+.hero select{background:#fff;color:#1f2937;font-size:.78rem;padding:.25rem .4rem}
+.hero label{font-size:.78rem;display:inline-flex;align-items:center;gap:.25rem}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.stat{background:#fff;border:1px solid var(--g200);border-radius:12px;padding:.7rem .9rem;display:flex;align-items:center;gap:.75rem}
+.stat .ic2{width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:1.1rem;flex:none}
+.stat .num{font-size:1.3rem;font-weight:800;line-height:1.1;color:#0f172a}
+.stat .t2{font-size:.78rem;color:var(--g500);font-weight:600}
+@media (max-width:800px){.stats{grid-template-columns:1fr 1fr}}
+.weekbar{display:flex;align-items:center;gap:.4rem;padding:8px 10px;margin-bottom:12px}
+.weeks{display:flex;gap:.4rem;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0}
+.weeks::-webkit-scrollbar{display:none}
+.arrow{border:1px solid var(--g200);background:#fff;border-radius:8px;width:30px;height:30px;cursor:pointer;color:var(--g600);font-size:1rem;flex:none}
+.wk{border:1px solid transparent;background:var(--g100);border-radius:9px;padding:.35rem .7rem;cursor:pointer;font-family:inherit;font-size:.72rem;color:var(--g500);text-align:left;white-space:nowrap;flex:none}
+.wk:hover{background:#e0f2fe}
+.wk b{display:block;font-size:.84rem;color:#0f4c6b;margin-bottom:.1rem}
+.wk.on{background:#0f4c6b;color:#e0f2fe}.wk.on b{color:#fff}
+.wk.todo{background:#fff7ed;border-color:#fdba74}.wk.todo.on{background:#9a3412}
+.pill{display:inline-block;border-radius:999px;padding:0 .4rem;font-weight:700;margin-right:.15rem;font-size:.7rem}
+.p-ready{background:#e0f2fe;color:#075985}.p-gen{background:#fef3c7;color:#92400e}.p-paid{background:#dcfce7;color:#166534}.p-block{background:#fee2e2;color:#991b1b}.p-skip{background:var(--g100);color:var(--g500)}
+.bar{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.chip{border:1px solid var(--g300);background:#fff;border-radius:999px;padding:.2rem .65rem;font-size:.76rem;cursor:pointer;font-family:inherit;color:var(--g600)}
+.chip.on{background:#0f4c6b;color:#fff;border-color:#0f4c6b}
+.inv{margin-bottom:10px;padding:0;overflow:hidden}
+.inv-h{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap;padding:.6rem .9rem;background:#f8fafc;border-bottom:1px solid var(--g200)}
+.inv-h .co{font-weight:800;color:#0f172a}
+.inv-h .no{font-weight:700;color:#0f4c6b;font-size:.85rem}
+.muted{color:var(--g500);font-size:.76rem}
+.rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:8px;padding:10px}
+.row{border:1px solid var(--g200);border-left:4px solid var(--g300);border-radius:10px;padding:.55rem .65rem;font-size:.8rem;display:flex;flex-direction:column;gap:.35rem}
+.row.ready{border-left-color:#38bdf8}.row.generated{border-left-color:var(--amber);background:#fffdf5}.row.paid{border-left-color:var(--green);background:#f7fef9}.row.blocked{border-left-color:#fca5a5}.row.skip{opacity:.6}
+.row .top{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
+.row .nm{font-weight:800;font-size:.88rem}
+.row .amt{margin-left:auto;font-weight:800;color:#0f172a}
+pre.txt{margin:0;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.76rem;background:#f8fafc;border:1px dashed var(--g300);border-radius:8px;padding:.45rem .55rem;line-height:1.4}
+pre.txt.dim{color:var(--g400)}
+.acts{display:flex;gap:.3rem;flex-wrap:wrap;align-items:center}
+.thumbs{display:flex;gap:.35rem;flex-wrap:wrap}
+.th{position:relative}
+.th img{width:52px;height:52px;object-fit:cover;border-radius:6px;border:1px solid #86efac;display:block;cursor:zoom-in}
+.th button{position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;border:none;background:#dc2626;color:#fff;font-size:.75rem;line-height:1;cursor:pointer;padding:0}
+.warn{background:#fff7ed;color:#9a3412;border:1px solid #fdba74;border-radius:6px;padding:.2rem .45rem;font-size:.74rem}
+.empty{text-align:center;color:var(--g500);padding:2rem}
+.modal{position:fixed;inset:0;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center;z-index:2000;padding:16px}
+.modal .card{max-width:620px;width:100%;max-height:88vh;overflow:auto}
+#imgView{position:fixed;inset:0;background:rgba(15,23,42,.88);display:none;align-items:center;justify-content:center;z-index:3000;cursor:zoom-out}
+#imgView img{max-width:94vw;max-height:92vh;border-radius:8px;background:#fff}
+</style>
+</head>
+<body>
+<div id="gate" style="position:fixed;inset:0;background:#eef3f8;display:none;align-items:center;justify-content:center;z-index:1000;padding:16px">
+  <div class="card" style="max-width:360px;width:100%;text-align:center;padding:26px 22px">
+    <img src="/logo.svg" style="height:52px" alt="Logo">
+    <div style="font-weight:800;font-size:1.05rem;margin:.5rem 0">💵 工资付款清单</div>
+    <input type="text" id="loginUser" placeholder="用户名或邮箱" style="width:100%;margin-bottom:.5rem" autocomplete="username">
+    <input type="password" id="loginPw" placeholder="密码" style="width:100%" autocomplete="current-password" onkeydown="if(event.key==='Enter')login()">
+    <div id="gateErr" style="color:var(--red);font-size:.8rem;min-height:1.1em;margin-top:.4rem"></div>
+    <button class="btn btn-blue" style="width:100%;justify-content:center;margin-top:.4rem" onclick="login()">登录</button>
+  </div>
+</div>
+
+<div class="wrap" id="main" style="display:none">
+  <div class="card hero">
+    <div>
+      <h1>💵 工资付款清单</h1>
+      <div class="sub">付款方式定了的人，按发票一键生成付款信息 → 📋 复制去付 → 📷 上传付款截图确认已付。每天可以下载 PDF 看每张发票的付款情况。</div>
+    </div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center">
+      <select id="pdfScope" title="PDF 包括哪些发票">
+        <option value="week">PDF：选中的这周</option>
+        <option value="todo">PDF：还没付完的</option>
+        <option value="today">PDF：今天付的</option>
+        <option value="recent">PDF：最近 4 周</option>
+      </select>
+      <label><input type="checkbox" id="pdfPhotos"> 附截图</label>
+      <button class="btn btn-outline btn-sm" id="pdfBtn" onclick="downloadPdf()">📄 下载付款情况 PDF</button>
+      <a class="btn btn-outline btn-sm" href="/onboarding">← 新员工入职</a>
+    </div>
+  </div>
+  <div class="stats" id="stats"></div>
+  <div class="card weekbar">
+    <button class="arrow" onclick="document.getElementById('weeks').scrollBy({left:-320})">‹</button>
+    <div class="weeks" id="weeks"></div>
+    <button class="arrow" onclick="document.getElementById('weeks').scrollBy({left:320})">›</button>
+  </div>
+  <div class="bar" id="bar"></div>
+  <div id="list"><div class="empty">加载中…</div></div>
+</div>
+
+<div class="modal" id="resModal" onclick="if(event.target===this)this.style.display='none'">
+  <div class="card"><div id="resBody"></div>
+    <div style="text-align:right;margin-top:.6rem"><button class="btn btn-blue" onclick="document.getElementById('resModal').style.display='none'">好的</button></div>
+  </div>
+</div>
+<div id="imgView" onclick="this.style.display='none'"><img id="imgViewImg"></div>
+
+<script>
+let TOKEN = localStorage.getItem('acct_token') || localStorage.getItem('adminToken') || '';
+let D = null, VIEW = 'week', WEEK = '', FILTER = 'all';
+const SEL = new Set();          // 勾选的发票
+const COPIED = new Set();       // 这次复制过的付款 id
+const ST_LABEL = { ready: '可以生成', generated: '已生成 · 待付款', paid: '✓ 已付款', blocked: '还不能付', skip: '不用付' };
+const ST_CLS = { ready: 'p-ready', generated: 'p-gen', paid: 'p-paid', blocked: 'p-block', skip: 'p-skip' };
+
+function esc(s) { if (s == null) return ''; const d = document.createElement('div'); d.textContent = String(s); return d.innerHTML; }
+function money(v) { return '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function md(d) { return d ? `${+d.slice(5, 7)}/${+d.slice(8, 10)}` : ''; }
+function wkLabel(w) { const e = new Date(w + 'T00:00:00Z'); e.setUTCDate(e.getUTCDate() + 6); return `${md(w)}–${md(e.toISOString().slice(0, 10))}`; }
+function fmtTime(t) { if (!t) return ''; const d = new Date(t); return isNaN(d) ? String(t) : d.toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+function toast(msg, bad) {
+  const t = document.createElement('div');
+  t.textContent = msg;
+  t.style.cssText = `position:fixed;left:50%;top:18px;transform:translateX(-50%);background:${bad ? '#dc2626' : '#16a34a'};color:#fff;padding:.5rem 1rem;border-radius:8px;font-size:.85rem;z-index:6000;box-shadow:0 6px 20px rgba(0,0,0,.25)`;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2600);
+}
+async function api(path, opts = {}) {
+  const r = await fetch(path, { method: opts.method || 'GET',
+    headers: { ...(TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {}), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined });
+  if (r.status === 401) { showGate(); throw new Error('请先登录'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok && !j.error) j.error = r.status === 403 ? '这个账号没有权限看付款清单（会计 / admin / staff 才能看）' : 'HTTP ' + r.status;
+  return j;
+}
+function showGate() { document.getElementById('gate').style.display = 'flex'; document.getElementById('main').style.display = 'none'; }
+async function login() {
+  const username = document.getElementById('loginUser').value.trim(), password = document.getElementById('loginPw').value;
+  const err = document.getElementById('gateErr');
+  err.textContent = '';
+  const r = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) }).then(x => x.json()).catch(() => ({}));
+  if (r.mfa_required) { location.href = '/mfa?token=' + encodeURIComponent(r.mfa_token) + '&next=' + encodeURIComponent(location.pathname + location.search) + (r.phone_hint ? '&hint=' + encodeURIComponent(r.phone_hint) : ''); return; }
+  if (!r.success) { err.textContent = r.error || '登录失败'; return; }
+  TOKEN = r.token;
+  localStorage.setItem('acct_token', TOKEN);
+  document.getElementById('gate').style.display = 'none';
+  load();
+}
+
+async function load() {
+  const q = VIEW === 'todo' ? '?view=todo' : (WEEK ? '?week=' + WEEK : '');
+  let j;
+  try { j = await api('/api/acct/payouts' + q); } catch (e) { return; }
+  if (j.error) { document.getElementById('main').style.display = ''; document.getElementById('list').innerHTML = `<div class="card empty" style="color:var(--red)">${esc(j.error)}</div>`; return; }
+  const ctx = j.view + '|' + j.week;
+  if (D && (D.view + '|' + D.week) !== ctx) SEL.clear();
+  D = j; WEEK = j.week;
+  for (const id of [...SEL]) if (!D.invoices.some(v => v.id === id)) SEL.delete(id);
+  document.getElementById('main').style.display = '';
+  render();
+}
+function render() { renderStats(); renderWeeks(); renderBar(); renderList(); }
+
+function allRows() { return D.invoices.flatMap(v => v.rows.map(r => ({ ...r, inv: v }))); }
+function renderStats() {
+  const rows = allRows();
+  const c = st => rows.filter(r => r.status === st);
+  const sum = a => a.reduce((t, r) => t + (r.payout ? r.payout.amount : r.amount), 0);
+  const stat = (icon, bg, num, label, cap) => `<div class="stat"><span class="ic2" style="background:${bg}">${icon}</span><span><span class="num">${num}</span><br><span class="t2">${label}</span> <span class="muted">${cap}</span></span></div>`;
+  const scope = VIEW === 'todo' ? '还没付完的发票' : wkLabel(WEEK) + ' 这周';
+  document.getElementById('stats').innerHTML =
+    stat('⚡', '#e0f2fe', c('ready').length, '可以生成', scope) +
+    stat('⏳', '#fef3c7', c('generated').length, '已生成 · 待付款', money(sum(c('generated')))) +
+    stat('✅', '#dcfce7', c('paid').length, '已付款', money(sum(c('paid')))) +
+    stat('📅', '#ede9fe', D.today.n, `今天已付（${D.today.date}）`, money(D.today.amt));
+}
+function renderWeeks() {
+  const todo = D.weeks.reduce((t, w) => t + w.ready + w.generated, 0);
+  const thisWk = D.weeks[0] && D.weeks[0].week;
+  const el = document.getElementById('weeks');
+  el.innerHTML = `<button class="wk todo ${VIEW === 'todo' ? 'on' : ''}" onclick="VIEW='todo';load()"><b>📋 所有没付完的</b><span class="pill p-gen">${todo} 人</span></button>` +
+    D.weeks.map(w => `<button class="wk ${VIEW === 'week' && w.week === WEEK ? 'on' : ''}" style="${w.invoices ? '' : 'opacity:.5'}" onclick="VIEW='week';WEEK='${w.week}';load()">
+      <b>${w.week === thisWk ? '本周 · ' : w.week === (D.weeks[1] || {}).week ? '上周 · ' : ''}${wkLabel(w.week)}</b>${w.invoices ? `<span class="pill" style="background:#fff;color:var(--g600)">${w.invoices} 张</span>` : '<span class="pill">没有发票</span>'}${w.ready ? `<span class="pill p-ready">可生成 ${w.ready}</span>` : ''}${w.generated ? `<span class="pill p-gen">待付 ${w.generated}</span>` : ''}${w.paid ? `<span class="pill p-paid">已付 ${w.paid}</span>` : ''}</button>`).join('');
+  const on = el.querySelector('.wk.on');
+  if (on) el.scrollLeft = on.offsetLeft - el.clientWidth / 2 + on.offsetWidth / 2;
+}
+function selInvs() { return D.invoices.filter(v => SEL.has(v.id)); }
+function renderBar() {
+  const n = D.invoices.length;
+  const selReady = selInvs().reduce((t, v) => t + v.counts.ready + v.counts.stale, 0);
+  const allReady = D.invoices.reduce((t, v) => t + v.counts.ready + v.counts.stale, 0);
+  const pend = pendingRows();
+  const chip = (f, label, num) => `<button class="chip ${FILTER === f ? 'on' : ''}" onclick="FILTER='${f}';renderBar();renderList()">${label}${num != null ? ' ' + num : ''}</button>`;
+  const rows = allRows();
+  document.getElementById('bar').innerHTML = n ? `
+    <label class="muted" style="display:inline-flex;gap:.3rem;align-items:center;font-weight:700"><input type="checkbox" ${SEL.size && SEL.size === n ? 'checked' : ''} onchange="selAll(this.checked)"> 全选发票（${SEL.size}/${n}）</label>
+    <button class="btn btn-blue btn-sm" ${SEL.size ? '' : 'disabled'} onclick="generate(selInvs().map(v=>v.id))" title="勾选的发票上，付款方式定了的人都生成付款信息">⚡ 生成选中的发票${SEL.size ? `（${selReady} 人）` : ''}</button>
+    <button class="btn btn-outline btn-sm" ${allReady ? '' : 'disabled'} onclick="generate(D.invoices.map(v=>v.id))">⚡ ${VIEW === 'todo' ? '全部' : '这周全部'}生成（${allReady} 人）</button>
+    <button class="btn btn-green btn-sm" ${pend.length ? '' : 'disabled'} onclick="copyAll()" title="${SEL.size ? '勾选的发票上' : '下面所有'}已生成、还没付的，一次复制">📋 复制全部待付款（${pend.length}）</button>
+    <span style="margin-left:auto;display:flex;gap:.3rem;flex-wrap:wrap">
+      ${chip('all', '全部', rows.length)}${chip('generated', '待付款', rows.filter(r => r.status === 'generated').length)}${chip('ready', '可以生成', rows.filter(r => r.status === 'ready').length)}${chip('paid', '已付款', rows.filter(r => r.status === 'paid').length)}${chip('blocked', '还不能付', rows.filter(r => r.status === 'blocked').length)}
+    </span>` : '';
+}
+function selAll(on) { SEL.clear(); if (on) D.invoices.forEach(v => SEL.add(v.id)); renderBar(); renderList(); }
+function selOne(id, on) { if (on) SEL.add(id); else SEL.delete(id); renderBar(); }
+function pendingRows() {
+  const invs = SEL.size ? selInvs() : D.invoices;
+  return invs.flatMap(v => v.rows.filter(r => r.status === 'generated' && r.payout));
+}
+
+function renderList() {
+  const el = document.getElementById('list');
+  if (!D.invoices.length) { el.innerHTML = `<div class="card empty">${VIEW === 'todo' ? '🎉 最近 16 周的发票都付完了' : wkLabel(WEEK) + ' 这周没有发票'}</div>`; return; }
+  el.innerHTML = D.invoices.map(v => {
+    const rows = v.rows.filter(r => FILTER === 'all' || r.status === FILTER);
+    if (FILTER !== 'all' && !rows.length) return '';
+    const c = v.counts;
+    return `<div class="card inv">
+      <div class="inv-h">
+        <input type="checkbox" ${SEL.has(v.id) ? 'checked' : ''} onchange="selOne(${v.id},this.checked)">
+        <span class="co">${esc(v.company || '—')}</span><span class="no">📄 ${esc(v.invoice_number)}</span>
+        <span class="muted">${md(v.period_start)}–${md(v.period_end)} · ${v.rows.length} 人 · ${money(v.total)}</span>
+        ${c.ready ? `<span class="pill p-ready">可生成 ${c.ready}</span>` : ''}${c.generated ? `<span class="pill p-gen">待付 ${c.generated}</span>` : ''}${c.paid ? `<span class="pill p-paid">已付 ${c.paid}</span>` : ''}${c.blocked ? `<span class="pill p-block">还不能付 ${c.blocked}</span>` : ''}${c.stale ? `<span class="pill" style="background:#9a3412;color:#fff">⚠ 信息有变 ${c.stale}</span>` : ''}
+        <span style="margin-left:auto;display:flex;gap:.3rem">
+          ${c.ready || c.stale ? `<button class="btn btn-blue btn-sm" onclick="generate([${v.id}])">⚡ 生成这张（${c.ready + c.stale}）</button>` : ''}
+          <a class="btn btn-outline btn-sm" href="/accounting?invoice=${v.id}" target="_blank">打开发票 ↗</a>
+        </span>
+      </div>
+      <div class="rows">${rows.map(r => rowHtml(v, r)).join('') || '<div class="muted">没有</div>'}</div>
+    </div>`;
+  }).join('') || `<div class="card empty">这个筛选下没有</div>`;
+}
+function rowHtml(v, r) {
+  const p = r.payout;
+  const amt = p ? p.amount : r.amount;
+  let body = '', acts = '';
+  if (r.status === 'blocked') body = `<div class="muted" style="color:#991b1b">⛔ ${esc(r.reason)}</div><div class="muted">${esc(r.formula)}=${esc(String(r.amount))} · 去 <a href="/onboarding" target="_blank">新员工入职</a> 把付款方式定下来</div>`;
+  else if (r.status === 'skip') body = `<div class="muted">${esc(r.reason)}</div>`;
+  else if (r.status === 'ready') body = `<pre class="txt dim">${esc(r.text)}</pre><div class="muted">生成后才能复制</div>`;
+  else {
+    body = `<pre class="txt">${esc(p.pay_text)}</pre>`;
+    if (r.stale) body += `<div class="warn">⚠ 生成之后付款信息改了（账号 / 工时），点上面「⚡ 生成这张」更新<pre class="txt" style="margin-top:.3rem;background:#fff">${esc(r.text)}</pre></div>`;
+    if (r.status === 'paid') body += `<div class="muted" style="color:#166534">✓ ${esc(p.paid_by)} ${esc(fmtTime(p.paid_at))} 确认已付</div>`;
+    else body += `<div class="muted">生成：${esc(p.generated_by)} ${esc(fmtTime(p.generated_at))}${COPIED.has(p.id) ? ' · <b style="color:#0369a1">已复制</b>' : ''}</div>`;
+    const thumbs = (p.proofs || []).map(f => `<span class="th"><img src="/api/acct/payouts/proof/${esc(f.file)}" title="${esc(f.by)} ${esc(fmtTime(f.at))}" onclick="viewImg(this.src)">${D.can_undo ? `<button title="删掉这张（删光了就回到待付款）" onclick="delProof(${p.id},'${esc(f.file)}')">×</button>` : ''}</span>`).join('');
+    if (thumbs) body += `<div class="thumbs">${thumbs}</div>`;
+    acts = `<button class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-green'} btn-sm" onclick="copyOne(${p.id})">📋 复制</button>
+      <label class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-blue'} btn-sm" style="cursor:pointer">📷 ${r.status === 'paid' ? '补传截图' : '上传付款截图 = 已付'}<input type="file" accept="image/*" multiple style="display:none" onchange="upload(${p.id},this)"></label>
+      ${r.status === 'generated' ? `<button class="btn btn-outline btn-sm" onclick="cancelGen(${p.id})">↩ 撤销生成</button>` : ''}
+      <input placeholder="备注（会写进 PDF）" value="${esc(p.note)}" style="flex:1;min-width:120px;font-size:.76rem;padding:.2rem .4rem" onchange="saveNote(${p.id},this.value)">`;
+  }
+  return `<div class="row ${r.status}">
+    <div class="top"><span class="pill ${ST_CLS[r.status]}">${ST_LABEL[r.status]}</span><span class="nm">${esc(r.name)}</span>
+      <span class="muted">${esc(D.method_label[p ? p.pay_method : r.method] || (r.method ? r.method : ''))}</span><span class="amt">${money(amt)}</span></div>
+    ${body}
+    ${acts ? `<div class="acts">${acts}</div>` : ''}
+  </div>`;
+}
+
+function findPayout(id) { for (const v of D.invoices) for (const r of v.rows) if (r.payout && r.payout.id === id) return r; return null; }
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; }
+  catch (e) {
+    const ta = document.createElement('textarea'); ta.value = t; ta.style.cssText = 'position:fixed;left:-9999px';
+    document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (_) {}
+    ta.remove(); return ok;
+  }
+}
+async function copyOne(id) {
+  const r = findPayout(id);
+  if (!r) return;
+  if (await copyText(r.payout.pay_text)) { COPIED.add(id); toast(`已复制 ${r.name}`); renderList(); } else toast('复制失败，手动选中文字复制', true);
+}
+async function copyAll() {
+  const rows = pendingRows();
+  if (!rows.length) return;
+  if (await copyText(rows.map(r => r.payout.pay_text).join('\n\n\n'))) { rows.forEach(r => COPIED.add(r.payout.id)); toast(`已复制 ${rows.length} 个人的付款信息`); renderList(); }
+  else toast('复制失败', true);
+}
+async function generate(ids) {
+  if (!ids.length) return;
+  const j = await api('/api/acct/payouts/generate', { method: 'POST', body: { invoice_ids: ids } });
+  if (j.error) return toast(j.error, true);
+  await load();
+  const sk = j.skipped || [];
+  document.getElementById('resBody').innerHTML = `<div style="font-weight:800;margin-bottom:.4rem">⚡ 生成好了</div>
+    <div>新生成 <b>${j.created}</b> 个人${j.updated ? `，重新生成（信息有变）<b>${j.updated}</b> 个` : ''}。已付款的不会动。</div>
+    ${sk.length ? `<div style="margin-top:.6rem;font-weight:700;color:#991b1b">这些人付款方式还没定，没生成（${sk.length}）：</div>
+      <div style="font-size:.8rem;max-height:40vh;overflow:auto">${sk.map(s => `<div>• ${esc(s.name)} <span class="muted">${esc(s.invoice_number)} · ${esc(s.reason)}</span></div>`).join('')}</div>` : ''}`;
+  document.getElementById('resModal').style.display = 'flex';
+}
+function shrinkImage(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, 1800 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); resolve(c.toDataURL('image/jpeg', 0.88));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('读不了这张图片')); };
+    img.src = url;
+  });
+}
+async function upload(id, input) {
+  const files = [...(input.files || [])];
+  input.value = '';
+  if (!files.length) return;
+  let n = 0;
+  for (const f of files) {
+    try {
+      const data = await shrinkImage(f);
+      const j = await api(`/api/acct/payouts/${id}/proof`, { method: 'POST', body: { data } });
+      if (j.error) { toast(j.error, true); break; }
+      n++;
+    } catch (e) { toast(e.message, true); break; }
+  }
+  if (n) { toast(`✓ 已上传 ${n} 张，标为已付款`); load(); }
+}
+async function delProof(id, file) {
+  if (!confirm('删掉这张付款截图？删光了这条就回到「待付款」。')) return;
+  const j = await api(`/api/acct/payouts/${id}/proof-delete`, { method: 'POST', body: { file } });
+  if (j.error) return toast(j.error, true);
+  load();
+}
+async function cancelGen(id) {
+  if (!confirm('撤销生成？这条回到「可以生成」。')) return;
+  const j = await api(`/api/acct/payouts/${id}/cancel`, { method: 'POST', body: {} });
+  if (j.error) return toast(j.error, true);
+  load();
+}
+async function saveNote(id, note) {
+  const j = await api(`/api/acct/payouts/${id}/note`, { method: 'POST', body: { note } });
+  if (j.error) return toast(j.error, true);
+  const r = findPayout(id); if (r) r.payout.note = note;
+  toast('备注已保存');
+}
+function viewImg(src) { document.getElementById('imgViewImg').src = src; document.getElementById('imgView').style.display = 'flex'; }
+async function downloadPdf() {
+  const scope = document.getElementById('pdfScope').value;
+  const qs = new URLSearchParams({ scope });
+  if (scope === 'week') qs.set('week', WEEK);
+  if (scope === 'recent') qs.set('weeks', '4');
+  if (document.getElementById('pdfPhotos').checked) qs.set('photos', '1');
+  const btn = document.getElementById('pdfBtn');
+  btn.disabled = true; btn.textContent = '生成中…';
+  try {
+    const r = await fetch('/api/acct/payouts/report.pdf?' + qs, { headers: TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {} });
+    if (r.status === 401) return showGate();
+    if (!r.ok) { const j = await r.json().catch(() => ({})); return toast(j.error || 'PDF 生成失败', true); }
+    const blob = await r.blob();
+    const m = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = m ? m[1] : 'payouts.pdf';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } finally { btn.disabled = false; btn.textContent = '📄 下载付款情况 PDF'; }
+}
+load();
+</script>
+</body>
+</html>
