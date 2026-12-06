@@ -991,6 +991,10 @@ try { db.exec(`ALTER TABLE referrals ADD COLUMN transfer_by TEXT DEFAULT ''`); }
 try { db.exec(`ALTER TABLE referrals ADD COLUMN transfer_at TEXT DEFAULT NULL`); } catch(e) {}
 // 审核时写的备注 (是换仓库 / 其他什么原因手机号一样)
 try { db.exec(`ALTER TABLE referrals ADD COLUMN transfer_note TEXT DEFAULT ''`); } catch(e) {}
+// 客服录入时发现这个人已经在上班 (同名 / 同手机号): 不另建一条, 合并进原来那条 —
+// 换仓库 (之前的仓库标中途不去了, 仓库 / 岗位 / 工资换成新的, 推荐金接着算) / 兼职 (原来的不变, 加一个兼职仓库)。
+// wh_history = JSON [{type:'transfer'|'parttime', 新仓库信息..., prev:{之前的仓库信息, end_date}}]
+try { db.exec(`ALTER TABLE referrals ADD COLUMN wh_history TEXT DEFAULT ''`); } catch(e) {}
 // 上班后要确认的: 车补 (NULL/''=没确认, 'none'=没有, 其他=金额说明) / 付款方式 (gusto|zelle|cash|check|other) /
 // 关联的 Gusto 收款人 (gusto_contractors.uuid; 空 = 按姓名 + 收款人对照表自动对)
 try { db.exec(`ALTER TABLE referrals ADD COLUMN car_allowance TEXT DEFAULT NULL`); } catch(e) {}
@@ -9566,7 +9570,7 @@ function _isWobGustoWork(req, p) {
 // (每周金额 admin 确认过就锁住改不了, 见 PUT /api/acct/referral-weeks/:id)
 function _isReferralWork(req, p) {
   // transfer = 手机号重复的审核 (是不是换仓库 + 备注), director 审核直接生效
-  if (req.method === 'POST') return p === '/api/acct/referrals' || /^\/api\/acct\/referrals\/\d+\/(interview-status|profile|invoices|start|quit|transfer)$/.test(p);
+  if (req.method === 'POST') return p === '/api/acct/referrals' || /^\/api\/acct\/referrals\/\d+\/(interview-status|profile|invoices|start|quit|transfer|merge)$/.test(p);
   if (req.method === 'PUT') return /^\/api\/acct\/(referrals|referral-weeks)\/\d+$/.test(p);
   return false;
 }
@@ -46225,6 +46229,65 @@ app.post('/api/acct/referrals/:id/transfer', requireAdmin, requireRole('admin'),
   db.prepare("UPDATE referrals SET transfer=?, transfer_by=?, transfer_at=datetime('now'), transfer_note=? WHERE id=?").run(t, req.userName || '', note, cur.id);
   res.json({ success: true });
 });
+// 录入前查重: 已经在上班中的 (开始上班了、没标中途不去了、没满 13 周) 有没有同名或同手机号的
+// (只回卡片上要用的几项; 客服只能看自己的记录, 这里不限, 不然查不到别人录的)
+app.get('/api/acct/referral-dup-check', requireAdmin, requireRole('accounting', 'admin', 'cs'), (req, res) => {
+  const p10 = s => String(s || '').replace(/\D/g, '').slice(-10);
+  const nm = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const phone = p10(req.query.phone), name = nm(req.query.name);
+  if (phone.length < 10 && !name) return res.json({ items: [] });
+  const today = new Date().toISOString().slice(0, 10);
+  const items = db.prepare(`SELECT id, worker_name, worker_phone, worker_wage, warehouse_name, warehouse_address, job_title,
+      work_start_date, foreman_name, hr_self, hr_name, created_by FROM referrals
+    WHERE COALESCE(work_start_date,'') <> '' AND COALESCE(work_end_date,'') = '' AND COALESCE(review_status,'') <> 'rejected'`).all()
+    .filter(r => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(r.work_start_date)) return false;
+      const end = new Date(r.work_start_date + 'T00:00:00Z'); end.setUTCDate(end.getUTCDate() + 91);
+      return today < end.toISOString().slice(0, 10);   // 满 13 周的不算上班中
+    })
+    .map(r => ({ ...r, match: [phone.length >= 10 && p10(r.worker_phone) === phone ? 'phone' : '', name && nm(r.worker_name) === name ? 'name' : ''].filter(Boolean) }))
+    .filter(r => r.match.length);
+  res.json({ items });
+});
+// 合并进已经在上班的那条: merge_type = transfer (换仓库) / parttime (兼职); 表单字段跟新增介绍一样 (这次的仓库 / 岗位 / 工资…)
+app.post('/api/acct/referrals/:id/merge', requireAdmin, requireRole('accounting', 'admin', 'cs'), claimUpload.array('invoice', 20), (req, res) => {
+  const cur = db.prepare('SELECT * FROM referrals WHERE id=?').get(parseInt(req.params.id));
+  if (!cur) return res.status(404).json({ error: '记录不存在' });
+  const b = req.body || {}, type = b.merge_type === 'parttime' ? 'parttime' : 'transfer';
+  const f = _referralBody(b), jb = _referralJob(b);
+  if (!jb.job_id && !jb.recruit_job_id) return res.status(400).json({ error: '请选择新仓库的岗位' });
+  if (!f.worker_wage) return res.status(400).json({ error: '请填写新仓库的工资' });
+  let end = '';
+  if (type === 'transfer') {
+    end = String(b.prev_end_date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) return res.status(400).json({ error: '请填写之前那个仓库最后上班那天' });
+    if (cur.work_start_date && end < cur.work_start_date) return res.status(400).json({ error: '最后上班那天不能早于开始上班的日期' });
+  }
+  let hist = []; try { hist = JSON.parse(cur.wh_history || '[]') || []; } catch (e) { hist = []; }
+  if (!Array.isArray(hist)) hist = [];
+  const entry = {
+    type, at: new Date().toISOString(), by: req.userName || '',
+    warehouse_name: f.warehouse_name, warehouse_address: f.warehouse_address, job_id: jb.job_id || null, job_title: jb.job_title || '',
+    recruit_job_id: jb.recruit_job_id || null, recruit_shift: jb.recruit_shift || '', worker_wage: f.worker_wage,
+    interview_at: f.interview_at, description: f.description, foreman_name: f.foreman_name, hr_self: f.hr_self, hr_name: f.hr_name,
+  };
+  const atts = _claimAtts(cur);
+  (Array.isArray(req.files) ? req.files : []).forEach(fl => atts.push({ path: `/uploads/${fl.filename}`, name: _claimFname(fl) }));
+  if (type === 'transfer') {
+    entry.prev = { warehouse_name: cur.warehouse_name || '', warehouse_address: cur.warehouse_address || '', job_id: cur.job_id || null, job_title: cur.job_title || '',
+      recruit_job_id: cur.recruit_job_id || null, recruit_shift: cur.recruit_shift || '', worker_wage: cur.worker_wage || '', end_date: end };
+    hist.push(entry);
+    db.prepare(`UPDATE referrals SET warehouse_name=?, warehouse_address=?, job_id=?, job_title=?, recruit_job_id=?, recruit_shift=?, worker_wage=?,
+        wh_history=?, attachments=?, updated_at=datetime('now') WHERE id=?`)
+      .run(f.warehouse_name, f.warehouse_address, jb.job_id || null, jb.job_title || '', jb.recruit_job_id || null, jb.recruit_shift || '', f.worker_wage,
+        JSON.stringify(hist), JSON.stringify(atts), cur.id);
+  } else {
+    hist.push(entry);
+    db.prepare(`UPDATE referrals SET wh_history=?, attachments=?, updated_at=datetime('now') WHERE id=?`).run(JSON.stringify(hist), JSON.stringify(atts), cur.id);
+  }
+  res.json({ success: true, id: cur.id });
+});
+
 // 还没审核的手机号重复的介绍 (比之前某条晚录、手机号后 10 位一样), admin / director 右下角弹窗一条一条审
 app.get('/api/acct/referral-transfer-pending', requireAdmin, requireRole('admin'), (req, res) => {
   const rows = db.prepare(`SELECT id, worker_name, worker_phone, warehouse_name, job_title, work_start_date, interview_at,
