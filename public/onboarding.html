@@ -641,7 +641,7 @@ function card(w, k) {
         <span class="muted">${w.checklist.done_count}/${w.checklist.steps.length}</span></div>${emailProps}
         ${(w.emails || []).map(e => `<div class="row" style="margin:.2rem 0 0">${e.admin_ok
           ? `<span class="tag" style="background:#dcfce7;color:#166534">✓ 邮件 ${esc(e.date)} · ${esc(e.label)} · ${esc(e.name)}</span>`
-          : `${D.can_confirm ? rvMark(`${e.by || '别人'} 手动选的`) : ''}<span class="tag" style="background:#fef3c7;color:#92400e">邮件 ${esc(e.date)} · ${esc(e.label)} · ${esc(e.name)}</span>`}${sentTag(e)}<span class="muted">${e.by ? esc(e.by) + ' 通过' : ''}${e.admin_ok ? (e.admin_ok !== e.by ? ` · ${esc(e.admin_ok)} 确认` : '') : '，等 admin 确认'}</span>${!e.admin_ok && D.can_confirm ? `<button class="btn btn-blue btn-sm" onclick="confirmEmail(${k},${e.id},true)">✓ 对，确认</button><button class="btn btn-outline btn-sm" style="color:#dc2626" onclick="confirmEmail(${k},${e.id},false)">✗ 不是这个人</button>` : ''}${D.can_approve ? `<button class="btn btn-outline btn-sm" onclick="undoApprove(${k},'email',${e.id})">↩ 撤销通过</button>` : ''}</div>`).join('')}</div>
+          : `${D.can_confirm ? rvMark(`${e.by || '别人'} 手动选的`) : ''}<span class="tag" style="background:#fef3c7;color:#92400e">邮件 ${esc(e.date)} · ${esc(e.label)} · ${esc(e.name)}</span>`}${(e.shared_with || []).length ? `<span class="tag" style="background:#e0f2fe;color:#075985" title="几个人的 Gusto 邀请发到了同一个人的邮箱，这封邮件这几个人共用">👥 和 ${esc(e.shared_with.join('、'))} 共用</span>` : ''}${sentTag(e)}<span class="muted">${e.by ? esc(e.by) + ' 通过' : ''}${e.admin_ok ? (e.admin_ok !== e.by ? ` · ${esc(e.admin_ok)} 确认` : '') : '，等 admin 确认'}</span>${!e.admin_ok && D.can_confirm ? `<button class="btn btn-blue btn-sm" onclick="confirmEmail(${k},${e.id},true)">✓ 对，确认</button><button class="btn btn-outline btn-sm" style="color:#dc2626" onclick="confirmEmail(${k},${e.id},false)">✗ 不是这个人</button>` : ''}${D.can_approve ? `<button class="btn btn-outline btn-sm" onclick="undoApprove(${k},'email',${e.id})">↩ 撤销通过</button>` : ''}</div>`).join('')}</div>
       <div class="ck" style="grid-template-columns:repeat(3,minmax(0,1fr))">${steps}</div>`;
   }
   const bankBox = w.bank_alerts.length ? `<div class="ck" style="grid-template-columns:1fr;background:#fef2f2">${w.bank_alerts.map(b => `<div class="row" style="margin:0">
@@ -1586,7 +1586,7 @@ function confirmEmail(k, evId, ok) {
   if (!rvGate(D.rows[k].key, 'email:' + evId)) return;
   const w = D.rows[k], e = (w.emails || []).find(x => x.id === evId) || {};
   const run = async () => {
-    const j = await api(`/api/acct/onboarding-mails/${evId}/confirm`, { method: 'POST', body: { ok } }).catch(x => ({ error: x.message }));
+    const j = await api(`/api/acct/onboarding-mails/${evId}/confirm`, { method: 'POST', body: { ok, key: w.key } }).catch(x => ({ error: x.message }));
     if (j.error) { toast(j.error, true); return false; }
     toast(ok ? `已确认：${e.name || ''} → ${w.name}` : '已取消关联'); load(); return true;
   };
@@ -1959,30 +1959,33 @@ function gnRender(k) {
       <div style="flex:1;min-width:0"><b>${esc(g.name)}</b>
         ${g.best ? '<span class="tag" style="background:#16a34a;color:#fff">⭐ 最合适</span>' : g.score ? `<span class="tag" style="background:var(--g100);color:var(--g600)">像 ${g.score}%</span>` : ''}
         ${g.mine ? '<span class="tag" style="background:#dcfce7;color:#166534">已关联到这个人</span>' : ''}
-        <div style="margin-top:.15rem">${g.events.map(e => `<span class="tag" style="background:#e0f2fe;color:#075985">${esc(e.date)} ${esc(e.label)}</span>${e.worker_key && e.worker_key !== D.rows[k].key ? `<span class="muted"> 已关联给 ${esc(e.worker_name)}</span>` : ''}`).join(' ')}</div></div>
-      ${GN.can_assign && !g.mine ? `<button class="btn ${g.best ? 'btn-blue' : 'btn-outline'} btn-sm" onclick="gnAssign(${k},${i})">关联</button>` : ''}</div>`).join('')
+        <div style="margin-top:.15rem">${g.events.map(e => `<span class="tag" style="background:#e0f2fe;color:#075985">${esc(e.date)} ${esc(e.label)}</span>${e.worker_key && e.worker_key !== D.rows[k].key ? `<span class="muted"> 已关联给 ${esc([e.worker_name, ...(e.shared_names || [])].join('、'))}</span>` : ''}`).join(' ')}</div></div>
+      ${GN.can_assign && !g.mine ? `<div style="display:flex;flex-direction:column;gap:.2rem;align-items:flex-end">
+        ${g.events.some(e => e.worker_key) ? `<button class="btn ${g.best ? 'btn-blue' : 'btn-outline'} btn-sm" title="几个人的 Gusto 邀请发到了同一个人的邮箱：这封邮件同时算这几个人的" onclick="gnAssign(${k},${i},true)">＋ 也关联给 ${esc(D.rows[k].name)}（共用）</button>
+          <button class="btn btn-outline btn-sm" onclick="gnAssign(${k},${i})">改关联到这个人</button>` : `<button class="btn ${g.best ? 'btn-blue' : 'btn-outline'} btn-sm" onclick="gnAssign(${k},${i})">关联</button>`}</div>` : ''}</div>`).join('')
     || `<div class="muted">没有「${esc(GN.kindTxt || '')}」的 Gusto 邮件。邮件同步正常的话，Gusto 发了这封邮件后这里就会有。</div>`;
   if (!GN.can_assign) el.insertAdjacentHTML('afterbegin', '<div class="muted" style="margin-bottom:.3rem">关联 Gusto 邮件要 manager / admin 来做</div>');
 }
-function gnAssign(k, i) {
+function gnAssign(k, i, share) {
   const w = D.rows[k], g = GN.names[i];
-  const others = [...new Set(g.events.filter(e => e.worker_key && e.worker_key !== w.key).map(e => e.worker_name))];
+  const others = [...new Set(g.events.filter(e => e.worker_key && e.worker_key !== w.key).flatMap(e => [e.worker_name, ...(e.shared_names || [])]))];
   const evs = g.events.map(e => `${esc(e.date)} ${esc(e.label)}`).join('、');
   document.getElementById('gModal').style.display = 'none';
   // 第一次确认
   confirmBox('关联 Gusto 邮件', `<div style="font-size:.88rem">把 ${evs} 的 Gusto 邮件「<b>${esc(g.name)}</b>」关联到工人 <b>${esc(w.name)}</b>？</div>
     ${g.best ? '' : '<div style="margin-top:.35rem;color:#b45309;font-size:.82rem">⚠ 系统觉得这个名字不是最合适的，请仔细核对</div>'}
-    ${others.length ? `<div style="margin-top:.35rem;color:#991b1b;font-size:.82rem">⚠ 这些邮件现在关联给了 ${esc(others.join('、'))}，关联后会改到 ${esc(w.name)}</div>` : ''}`, () => {
+    ${others.length ? (share ? `<div style="margin-top:.35rem;color:#0369a1;font-size:.82rem">这封邮件已经关联给了 ${esc(others.join('、'))}，那边不变；${esc(w.name)} 也算这一封（几个人的邀请发到了同一个人），系统里会记下来</div>`
+      : `<div style="margin-top:.35rem;color:#991b1b;font-size:.82rem">⚠ 这些邮件现在关联给了 ${esc(others.join('、'))}，关联后会改到 ${esc(w.name)}（要几个人共用这封邮件，点「也关联给」）</div>`) : ''}`, () => {
     // 第二次确认
     confirmBox('再确认一次', `<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:.55rem .7rem;font-size:.88rem;color:#991b1b">
         确定「<b>${esc(g.name)}</b>」就是 <b>${esc(w.name)}</b>？<br>关联后 Gusto 清单的「工人接受邀请 / 入职完成」会按这些邮件打勾。</div>`, async () => {
       let pend = false;
       for (const e of g.events) {
-        const j = await api('/api/acct/onboarding-email-assign', { method: 'POST', body: { event_id: e.id, key: w.key } }).catch(x => ({ error: x.message }));
+        const j = await api('/api/acct/onboarding-email-assign', { method: 'POST', body: { event_id: e.id, key: w.key, ...(share && e.worker_key && e.worker_key !== w.key ? { share: true } : {}) } }).catch(x => ({ error: x.message }));
         if (j.pending) { pend = true; continue; }
         if (j.error) { document.getElementById('pmErr').textContent = j.error; return false; }
       }
-      toast(pend ? '📝 已提交审批，等 staff / admin 同意后才会生效' : `已关联：${g.name} → ${w.name}`);
+      toast(pend ? '📝 已提交审批，等 staff / admin 同意后才会生效' : `已关联：${g.name} → ${w.name}${share ? '（共用）' : ''}`);
       load();
       return true;
     });

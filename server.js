@@ -47443,6 +47443,7 @@ function _wobCascadeReady(key, by) {
   if (!st || st.done || st.awaiting) return;
   const now = new Date().toISOString();
   const okAdmins = new Set(db.prepare("SELECT username FROM admin_users WHERE role='admin' AND COALESCE(needs_approval,0)=0").all().map(u => u.username));
+  _wobSharedDrop(key, by, ['ready'], '第二步没通过，第三步跟着取消');
   for (const ev of db.prepare("SELECT id, name, date, review_by, admin_ok_by FROM gusto_email_events WHERE worker_key=? AND kind='ready'").all(key)) {
     if (ev.admin_ok_by || okAdmins.has(ev.review_by)) continue;
     db.prepare("UPDATE gusto_email_events SET worker_key='', review_by=?, review_at=?, admin_ok_by='', admin_ok_at='' WHERE id=?").run(by || '', now, ev.id);
@@ -47450,7 +47451,18 @@ function _wobCascadeReady(key, by) {
   }
 }
 // 前面一步被否掉: 跟着先做的、还没 admin 确认的后面几步邮件一起取消关联 (回到待审核)
+// 共用邮件里这个人的关联 (还没 admin 确认的) 跟着取消
+function _wobSharedDrop(key, by, kinds, why) {
+  const okAdmins = new Set(db.prepare("SELECT username FROM admin_users WHERE role='admin' AND COALESCE(needs_approval,0)=0").all().map(u => u.username));
+  for (const ev of db.prepare(`SELECT id, kind, name, date, shared_keys FROM gusto_email_events WHERE kind IN (${kinds.map(() => '?').join(',')}) AND shared_keys LIKE ?`).all(...kinds, '%' + key + '%')) {
+    const arr = _wobShared(ev), x = arr.find(s => s.key === key);
+    if (!x || x.admin_ok_by || okAdmins.has(x.by)) continue;
+    _wobSharedSave(ev.id, arr.filter(s => s.key !== key));
+    _wobLog(key, by, why, `${ev.date} ${wob.EMAIL_KIND_LABEL[ev.kind] || ev.kind} · ${ev.name}（共用邮件）`);
+  }
+}
 function _wobCascadeAfter(key, by, kinds, why) {
+  _wobSharedDrop(key, by, kinds, `${why}，后面的步骤跟着取消`);
   const now = new Date().toISOString();
   const okAdmins = new Set(db.prepare("SELECT username FROM admin_users WHERE role='admin' AND COALESCE(needs_approval,0)=0").all().map(u => u.username));
   for (const ev of db.prepare(`SELECT id, kind, name, date, review_by, admin_ok_by FROM gusto_email_events WHERE worker_key=? AND kind IN (${kinds.map(() => '?').join(',')})`).all(key, ...kinds)) {
@@ -47459,6 +47471,10 @@ function _wobCascadeAfter(key, by, kinds, why) {
     _wobLog(key, by, `${why}，后面的步骤跟着取消`, `${ev.date} ${wob.EMAIL_KIND_LABEL[ev.kind] || ev.kind} · ${ev.name}`);
   }
 }
+// 一封 Gusto 邮件可以同时关联给好几个人 (几个人的邀请发到了同一个人的邮箱): worker_key 是第一个,
+// 其他的记在 shared_keys = [{key, by, at, admin_ok_by, admin_ok_at}]
+const _wobShared = ev => { const a = _wobJson(ev && ev.shared_keys, []); return Array.isArray(a) ? a.filter(x => x && x.key) : []; };
+const _wobSharedSave = (id, arr) => db.prepare('UPDATE gusto_email_events SET shared_keys=? WHERE id=?').run(JSON.stringify(arr), id);
 function _wobLog(key, by, action, detail) {
   try { db.prepare('INSERT INTO new_hire_onboarding_log (name_key, by_user, action, detail) VALUES (?, ?, ?, ?)').run(key, by || '', action, String(detail || '').slice(0, 1000)); }
   catch (e) { console.log('[onboarding] log error:', e.message); }
@@ -47474,6 +47490,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS gusto_email_events (
   created_at TEXT DEFAULT (datetime('now')),
   UNIQUE(kind, name, date)
 )`);
+try { db.exec("ALTER TABLE gusto_email_events ADD COLUMN shared_keys TEXT DEFAULT '[]'"); } catch (e) {}
 // 邮件对到哪个人: 通过后记 worker_key; 否掉的人记 rejected_keys (JSON 数组)
 // 银行信息邮件 (有误 / 已更新) 是提醒: admin / manager 点「知道了」记 ack_by / ack_at; notified_at = 已发邮件提醒
 for (const col of ["worker_key TEXT DEFAULT ''", "rejected_keys TEXT DEFAULT '[]'", "review_by TEXT DEFAULT ''", "review_at TEXT DEFAULT ''",
@@ -47768,7 +47785,7 @@ function _wobBuild() {
     });
   }
   // 邮件事件按名字对到人也只是建议: 通过后 (worker_key) 才进清单; 否掉的人记在 rejected_keys
-  const events = db.prepare("SELECT id, kind, name, date, subject, worker_key, rejected_keys, review_by, ack_by, ack_at, ignored_by, ignored_at, added_by, created_at, detail, admin_ok_by FROM gusto_email_events ORDER BY date, id").all();
+  const events = db.prepare("SELECT id, kind, name, date, subject, worker_key, rejected_keys, review_by, ack_by, ack_at, ignored_by, ignored_at, added_by, created_at, detail, admin_ok_by, shared_keys FROM gusto_email_events ORDER BY date, id").all();
   // 跟 /gusto-mails 一样: admin 审核过的才算数 (记了 admin_ok_by, 或者以前审核人本身是 admin 账号); director / manager 关联的要 admin 再确认
   const okAdmins = new Set(db.prepare("SELECT username FROM admin_users WHERE role='admin' AND COALESCE(needs_approval,0)=0").all().map(u => u.username));
   // 每封发给过谁; 记录是后来才有的, 之前「邮箱自动同步」收到的新邮件当时自动转发过 (发给当时的转发名单, 具体是谁没记)
@@ -47797,7 +47814,11 @@ function _wobBuild() {
     }
     if (ev.worker_key) {
       const adminOk = ev.admin_ok_by || (okAdmins.has(ev.review_by) ? ev.review_by : '');
-      (approved[ev.worker_key] = approved[ev.worker_key] || []).push({ ...e, by: ev.review_by || '', admin_ok: adminOk });
+      // 共用邮件: 几个人都关联这一封, 每个人那里都写上还和谁共用
+      const sh = _wobShared(ev), all = [ev.worker_key, ...sh.map(x => x.key)];
+      const withOf = k => all.filter(x => x !== k).map(x => nameOf[x] || x);
+      (approved[ev.worker_key] = approved[ev.worker_key] || []).push({ ...e, by: ev.review_by || '', admin_ok: adminOk, shared_with: withOf(ev.worker_key) });
+      for (const x of sh) (approved[x.key] = approved[x.key] || []).push({ ...e, by: x.by || '', admin_ok: x.admin_ok_by || (okAdmins.has(x.by) ? x.by : ''), shared: true, shared_with: withOf(x.key) });
       continue;
     }
     const rej = _wobJson(ev.rejected_keys, []);
@@ -48134,7 +48155,7 @@ function _wobPendingChanges() {
       if (b.step) { const st = wob.GUSTO_STEPS.find(x => x.id === b.step); out.items.push(`清单${b.checked ? '打勾' : '取消打勾'}：${st ? st.label : b.step}`); }
     } else if (p === '/api/acct/onboarding-email-assign') {
       out.kind = 'email'; out.key = _payrollNameKey(b.key); out.event_ids.push(parseInt(b.event_id, 10));
-      out.items.push(`把邮件 ${evTxt(evOf(b.event_id))} 关联到工人`);
+      out.items.push(`把邮件 ${evTxt(evOf(b.event_id))} ${b.share ? '也关联给工人（共用，几个人发给了同一个人）' : '关联到工人'}`);
     } else if (p === '/api/acct/onboarding-email-ignore') {
       out.kind = 'email'; out.event_ids.push(parseInt(b.event_id, 10));
       out.items.push(`${b.ignore === false ? '取消忽略' : '暂时忽略'}邮件 ${evTxt(evOf(b.event_id))}`);
@@ -48443,9 +48464,16 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       if (b.unapprove === 'employee') Object.assign(next, { emp_ok: 0, emp_ok_by: '', emp_ok_at: '' });
       else if (b.unapprove === 'gusto') Object.assign(next, { gusto_ok: 0, gusto_ok_by: '', gusto_ok_at: '' });
       else if (b.unapprove === 'email') {
-        const ev = db.prepare('SELECT id, worker_key FROM gusto_email_events WHERE id=?').get(parseInt(b.event_id, 10) || 0);
-        if (!ev || ev.worker_key !== key) return res.status(404).json({ error: '这封邮件没有关联到这个人' });
-        db.prepare("UPDATE gusto_email_events SET worker_key='', review_by=?, review_at=?, admin_ok_by='', admin_ok_at='' WHERE id=?").run(req.userName || '', now, ev.id);
+        const ev = db.prepare('SELECT id, worker_key, shared_keys FROM gusto_email_events WHERE id=?').get(parseInt(b.event_id, 10) || 0);
+        const sh = _wobShared(ev);
+        if (ev && ev.worker_key !== key && sh.some(x => x.key === key)) _wobSharedSave(ev.id, sh.filter(x => x.key !== key));   // 共用的: 只去掉这个人
+        else if (!ev || ev.worker_key !== key) return res.status(404).json({ error: '这封邮件没有关联到这个人' });
+        // 第一个人撤销: 共用名单里的下一个人顶上 (别人的关联不受影响)
+        else if (sh.length) {
+          const [nx, ...rest] = sh;
+          db.prepare('UPDATE gusto_email_events SET worker_key=?, review_by=?, review_at=?, admin_ok_by=?, admin_ok_at=?, shared_keys=? WHERE id=?')
+            .run(nx.key, nx.by || '', nx.at || now, nx.admin_ok_by || '', nx.admin_ok_at || '', JSON.stringify(rest), ev.id);
+        } else db.prepare("UPDATE gusto_email_events SET worker_key='', review_by=?, review_at=?, admin_ok_by='', admin_ok_at='' WHERE id=?").run(req.userName || '', now, ev.id);
       } else return res.status(400).json({ error: '不知道撤销什么' });
     }
     if (b.approve === 'email' || b.reject === 'email') {
@@ -48743,10 +48771,11 @@ app.get('/api/acct/onboarding-email-names', requireAdmin, requireWobView, (req, 
     const groups = new Map();
     // kind=accepted / ready: 只列这一步的邮件 (第二步没完成看「接受邀请」, 完成了看「可以付款」)
     const kinds = ['accepted', 'ready'].includes(String(req.query.kind)) ? [String(req.query.kind)] : ['accepted', 'ready'];
-    for (const ev of db.prepare(`SELECT id, kind, name, date, worker_key FROM gusto_email_events WHERE kind IN (${kinds.map(() => '?').join(',')}) ORDER BY date DESC, id DESC`).all(...kinds)) {
-      // 一封邮件一行: 同一个名字不同日期的邮件是不同的人 (一个邀请不可能被接受两次)
+    for (const ev of db.prepare(`SELECT id, kind, name, date, worker_key, shared_keys FROM gusto_email_events WHERE kind IN (${kinds.map(() => '?').join(',')}) ORDER BY date DESC, id DESC`).all(...kinds)) {
+      // 一封邮件一行: 同一个名字不同日期的邮件是不同的人 (一个邀请不可能被接受两次; 几个人的邀请发到同一个人的邮箱可以共用)
+      const sh = _wobShared(ev).map(x => x.key);
       groups.set(ev.id, { name: ev.name, events: [{ id: ev.id, kind: ev.kind, label: wob.EMAIL_KIND_LABEL[ev.kind] || ev.kind, date: ev.date,
-        worker_key: ev.worker_key || '', worker_name: ev.worker_key ? nameOf(ev.worker_key) : '' }] });
+        worker_key: ev.worker_key || '', worker_name: ev.worker_key ? nameOf(ev.worker_key) : '', shared_keys: sh, shared_names: sh.map(nameOf) }] });
     }
     // 像不像: 名字里的词有几个对得上 (邮件常常只写名 + 姓, 发票上可能多一个中间名)
     const score = n => {
@@ -48754,7 +48783,7 @@ app.get('/api/acct/onboarding-email-names', requireAdmin, requireWobView, (req, 
       if (!ws.length) return 0;
       return Math.max(0, ...myWords.map(m => { const hit = ws.filter(x => m.has(x)).length; return hit ? Math.round(100 * (2 * hit) / (ws.length + m.size)) : 0; }));
     };
-    const out = [...groups.values()].map(g => ({ ...g, score: score(g.name), mine: g.events.some(e => e.worker_key === key) }))
+    const out = [...groups.values()].map(g => ({ ...g, score: score(g.name), mine: g.events.some(e => e.worker_key === key || e.shared_keys.includes(key)) }))
       .sort((a, b) => b.score - a.score || String(b.events[0].date).localeCompare(String(a.events[0].date)));
     if (out.length && out[0].score >= 50) out[0].best = true;
     res.json({ ok: true, worker: w.name, names: out.slice(0, 300), can_assign: _wobCanApprove(req) });
@@ -48764,15 +48793,31 @@ app.post('/api/acct/onboarding-email-assign', requireAdmin, requireWobWrite, (re
   try {
     if (!_wobCanApprove(req)) return res.status(403).json({ error: '只有 manager / admin 能关联邮件' });
     const id = parseInt(req.body && req.body.event_id, 10) || 0;
-    const ev = db.prepare('SELECT id, kind, name, date FROM gusto_email_events WHERE id=?').get(id);
+    const ev = db.prepare('SELECT id, kind, name, date, worker_key, shared_keys FROM gusto_email_events WHERE id=?').get(id);
     if (!ev) return res.status(404).json({ error: '找不到这封邮件' });
     const key = _payrollNameKey(req.body.key);
     const w = _wobScoped(req).list.find(x => x.key === key);
     if (!w) return res.status(404).json({ error: '找不到这个员工' });
     const adm = _wobAdminOk(req), at = new Date().toISOString();
+    const what = `${ev.date} ${wob.EMAIL_KIND_LABEL[ev.kind] || ev.kind} · 邮件里的名字「${ev.name}」`;
+    const sh = _wobShared(ev);
+    // 共用: 这封邮件已经关联给别人了, 再加上这个人 (几个人的邀请发到了同一个人的邮箱), 原来的不动
+    if (req.body.share && ev.worker_key && ev.worker_key !== key) {
+      if (!sh.some(x => x.key === key)) {
+        sh.push({ key, by: req.userName || '', at, admin_ok_by: adm, admin_ok_at: adm ? at : '' });
+        _wobSharedSave(id, sh);
+        const nm = k => { const x = _wobBuild().list.find(y => y.key === k); return x ? x.name : k; };
+        const others = [ev.worker_key, ...sh.map(x => x.key)].filter(k => k !== key).map(nm);
+        _wobLog(key, req.userName, '手动关联 Gusto 邮件（共用）', `${what}；这封邮件也关联给 ${others.join('、')}（几个人的邀请发到了同一个人）`);
+        for (const k of [ev.worker_key, ...sh.map(x => x.key)].filter(k => k !== key)) _wobLog(k, req.userName, 'Gusto 邮件也关联给了别人', `${what} → 也关联给 ${w.name}（共用）`);
+      }
+      return res.json({ ok: true, worker: w.name, shared: true });
+    }
+    // 改关联到这个人: 共用名单里有他的话去掉 (变成第一个)
+    if (sh.some(x => x.key === key)) _wobSharedSave(id, sh.filter(x => x.key !== key));
     db.prepare("UPDATE gusto_email_events SET worker_key=?, review_by=?, review_at=?, admin_ok_by=?, admin_ok_at=?, ignored_by='', ignored_at='' WHERE id=?")
       .run(key, req.userName || '', at, adm, adm ? at : '', id);
-    _wobLog(key, req.userName, '手动关联 Gusto 邮件', `${ev.date} ${wob.EMAIL_KIND_LABEL[ev.kind] || ev.kind} · 邮件里的名字「${ev.name}」`);
+    _wobLog(key, req.userName, '手动关联 Gusto 邮件', what);
     res.json({ ok: true, worker: w.name });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -49615,7 +49660,7 @@ app.get('/api/acct/onboarding-mails', requireAdmin, requireWobView, (req, res) =
     // (以前 director 关联、还没确认的不自动算; 现在 director 关联的会直接记 admin_ok_by)
     const admins = new Set(db.prepare("SELECT username FROM admin_users WHERE role='admin' AND COALESCE(needs_approval,0)=0").all().map(u => u.username));
     for (const ev of db.prepare(`SELECT id, kind, name, date, subject, worker_key, review_by, review_at, rejected_keys, ignored_by, ignored_at,
-        ack_by, ack_at, added_by, created_at, admin_ok_by, admin_ok_at, detail FROM gusto_email_events ORDER BY date DESC, id DESC`).all()) {
+        ack_by, ack_at, added_by, created_at, admin_ok_by, admin_ok_at, detail, shared_keys FROM gusto_email_events ORDER BY date DESC, id DESC`).all()) {
       let status = 'none', worker = '', key = '', by = '', candidates = [];
       const adminOk = ev.admin_ok_by || (admins.has(ev.review_by) ? ev.review_by : '');
       const lk = () => adminOk ? 'linked' : 'confirm';
@@ -49631,7 +49676,7 @@ app.get('/api/acct/onboarding-mails', requireAdmin, requireWobView, (req, res) =
       // manager 只看自己仓库的人 (对不上人的不给)
       if (scoped && !(key && nameOf[key])) continue;
       rows.push({ id: ev.id, kind: ev.kind, label: wob.EMAIL_KIND_LABEL[ev.kind] || ev.kind, name: ev.name, date: ev.date, subject: ev.subject,
-        detail: _wobJson(ev.detail, null), status, key, worker, by, admin_ok: ev.worker_key ? adminOk : '', admin_ok_at: ev.worker_key && adminOk ? (ev.admin_ok_at || ev.review_at || '') : '', candidates, ignored_by: ev.ignored_by || '', ack_by: ev.ack_by || '', ack_at: ev.ack_at || '',
+        detail: _wobJson(ev.detail, null), status, key, worker, by, shared: _wobShared(ev).map(x => nameOf[x.key] || x.key), admin_ok: ev.worker_key ? adminOk : '', admin_ok_at: ev.worker_key && adminOk ? (ev.admin_ok_at || ev.review_at || '') : '', candidates, ignored_by: ev.ignored_by || '', ack_by: ev.ack_by || '', ack_at: ev.ack_at || '',
         source: ev.added_by || '', sent: sentBy[ev.id] || (ev.added_by === '邮箱自动同步' ? [{ to: '转发名单', at: ev.created_at, guess: true }] : []) });
     }
     // 其他 Gusto 邮件 (不是入职相关的): 只有标题
@@ -49645,10 +49690,25 @@ app.get('/api/acct/onboarding-mails', requireAdmin, requireWobView, (req, res) =
 // admin 确认别人 (manager / director) 关联的邮件: ok=true 记上 admin 审核; ok=false 关联错了, 取消关联并记下不是这个人
 app.post('/api/acct/onboarding-mails/:id/confirm', requireAdmin, requireRole('admin'), (req, res) => {
   try {
-    const ev = db.prepare('SELECT id, kind, name, date, worker_key, rejected_keys FROM gusto_email_events WHERE id=?').get(parseInt(req.params.id, 10) || 0);
+    const ev = db.prepare('SELECT id, kind, name, date, worker_key, rejected_keys, shared_keys FROM gusto_email_events WHERE id=?').get(parseInt(req.params.id, 10) || 0);
     if (!ev) return res.status(404).json({ error: '找不到这封邮件' });
     if (!ev.worker_key) return res.status(400).json({ error: '这封邮件已经没有关联了，刷新再看' });
     const now = new Date().toISOString(), what = `${ev.date} ${wob.EMAIL_KIND_LABEL[ev.kind] || ev.kind} · ${ev.name}`;
+    // 共用邮件里的其他人: 只确认 / 否掉这个人的关联
+    const sk = req.body && req.body.key ? _payrollNameKey(req.body.key) : '';
+    const sh = _wobShared(ev), x = sk && sk !== ev.worker_key ? sh.find(s => s.key === sk) : null;
+    if (sk && sk !== ev.worker_key) {
+      if (!x) return res.status(400).json({ error: '这封邮件已经没有关联到这个人了，刷新再看' });
+      if (req.body.ok) { Object.assign(x, { admin_ok_by: req.userName || 'admin', admin_ok_at: now }); _wobSharedSave(ev.id, sh); _wobLog(sk, req.userName, 'admin 确认 Gusto 邮件关联（共用）', what); }
+      else {
+        _wobSharedSave(ev.id, sh.filter(s => s.key !== sk));
+        const rej = _wobJson(ev.rejected_keys, []);
+        if (!rej.includes(sk)) { rej.push(sk); db.prepare('UPDATE gusto_email_events SET rejected_keys=? WHERE id=?').run(JSON.stringify(rej), ev.id); }
+        _wobLog(sk, req.userName, 'admin 否掉 Gusto 邮件关联（共用）', what);
+        if (ev.kind === 'accepted') _wobCascadeReady(sk, req.userName);
+      }
+      return res.json({ ok: true });
+    }
     if (req.body && req.body.ok) {
       db.prepare('UPDATE gusto_email_events SET admin_ok_by=?, admin_ok_at=? WHERE id=?').run(req.userName || 'admin', now, ev.id);
       _wobLog(ev.worker_key, req.userName, 'admin 确认 Gusto 邮件关联', what);
