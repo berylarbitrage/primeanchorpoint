@@ -49371,11 +49371,15 @@ function _payRows(invs) {
         reason = `${parts.filter(pt => REG_TYPES.includes(pt.method) && !pt.accounts.length).map(pt => (parts.length > 1 ? '①②'[pt.part - 1] + ' ' : '') + wpay.METHOD_LABEL[pt.method]).join(' / ')} ${parts.every(pt => pt.method === 'check' || !REG_TYPES.includes(pt.method) || pt.accounts.length) ? '登记的支票' : '收款账号'}还没审核通过`;
       else if (parts.some(pt => pt.method === 'gusto') && !gustoDone) reason = 'Gusto 入职还没走完';
       else if (car && !car.auto && car.days == null) reason = '车补：这周几天还没确认';
+      // Gusto 收款人: 关联的 Gusto 邮件上的名字 (最新那封); 几个人共用同一个 Gusto 邮件的, 写上和谁共用
+      const gEm = w ? [...(w.emails || [])].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))) : [];
+      const gusto = gEm.length ? { name: gEm[0].name || '', shared_with: [...new Set(gEm.flatMap(e => e.shared_with || []))] } : null;
       const text = reason ? '' : wpay.buildText({ company: v.company, period_start: v.period_start, period_end: v.period_end,
-        invoice_number: v.invoice_number, name: p.name, formula, amount, method: parts[0] ? parts[0].method : main, accounts: parts[0] ? parts[0].accounts : [], parts, note: w.pay_note });
+        invoice_number: v.invoice_number, name: p.name, formula, amount, method: parts[0] ? parts[0].method : main, accounts: parts[0] ? parts[0].accounts : [], parts, note: w.pay_note, gusto });
       const s = saved.get(v.id + '|' + p.key);
       const proofs = s ? _wobJson(s.proofs, []) : [];
       return { key: p.key, name: p.name, method: method === 'skip' ? 'skip' : method, method_text: methodText, amount, formula, text, reason, car,
+        gusto: parts.some(pt => pt.method === 'gusto') ? gusto : null,
         account: parts.map(pt => _payAccText(pt.method, pt.accounts.length ? pt.accounts : pt.all)).filter(Boolean).join('\n'),
         status: s ? s.status : method === 'skip' ? 'skip' : reason ? 'blocked' : 'ready',
         payout: s ? { id: s.id, status: s.status, pay_text: s.pay_text, amount: s.amount, pay_method: s.pay_method,
