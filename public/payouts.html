@@ -13,6 +13,7 @@ body{margin:0;font-family:-apple-system,'Segoe UI',Roboto,'PingFang SC','Microso
 h1{font-size:1.25rem;font-weight:800;color:#fff;margin:0}
 .btn{display:inline-flex;align-items:center;gap:.25rem;border:none;border-radius:8px;padding:.5rem .9rem;font-size:.85rem;font-weight:700;cursor:pointer;white-space:nowrap;font-family:inherit;text-decoration:none}
 .btn-blue{background:var(--blue);color:#fff}.btn-blue:hover{background:#1d8fc0}
+.btn-red{background:#dc2626;color:#fff}.btn-red:hover{background:#b91c1c}
 .btn-green{background:var(--green);color:#fff}
 .btn-outline{background:#fff;color:var(--g600);border:1px solid var(--g300)}
 .btn-sm{padding:.25rem .55rem;font-size:.76rem;border-radius:6px}
@@ -169,6 +170,14 @@ pre.txt.dim{color:var(--g400)}
     <div id="aiBody"></div>
   </div>
 </div>
+<div class="modal" id="pcModal" style="z-index:5000">
+  <div class="card" style="max-width:440px">
+    <div id="pcTitle" style="font-weight:700;font-size:1rem;margin-bottom:.45rem"></div>
+    <div id="pcMsg" style="white-space:pre-line;font-size:.88rem;line-height:1.55;color:#334155"></div>
+    <div style="display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem">
+      <button class="btn btn-outline btn-sm" id="pcNo">取消</button><button class="btn btn-blue btn-sm" id="pcOk">确定</button></div>
+  </div>
+</div>
 <div id="imgView" onclick="this.style.display='none'"><img id="imgViewImg"></div>
 
 <script>
@@ -190,6 +199,22 @@ function toast(msg, bad) {
   t.style.cssText = `position:fixed;left:50%;top:18px;transform:translateX(-50%);background:${bad ? '#dc2626' : '#16a34a'};color:#fff;padding:.5rem 1rem;border-radius:8px;font-size:.85rem;z-index:6000;box-shadow:0 6px 20px rgba(0,0,0,.25)`;
   document.body.appendChild(t);
   setTimeout(() => t.remove(), 2600);
+}
+// 页内确认框 (代替浏览器 confirm): 第一行当标题, 返回 Promise<boolean>
+function pageConfirm(msg, ok = '确定', danger) {
+  return new Promise(resolve => {
+    const m = document.getElementById('pcModal'), lines = String(msg).split('\n');
+    document.getElementById('pcTitle').textContent = lines[0];
+    document.getElementById('pcMsg').textContent = lines.slice(1).join('\n');
+    const y = document.getElementById('pcOk'), n = document.getElementById('pcNo');
+    y.textContent = ok; y.className = 'btn btn-sm ' + (danger ? 'btn-red' : 'btn-blue');
+    const done = v => { m.style.display = 'none'; document.removeEventListener('keydown', key); resolve(v); };
+    const key = e => { if (e.key === 'Escape') done(false); else if (e.key === 'Enter') done(true); };
+    y.onclick = () => done(true); n.onclick = () => done(false);
+    m.onclick = e => { if (e.target === m) done(false); };
+    document.addEventListener('keydown', key);
+    m.style.display = 'flex'; y.focus();
+  });
 }
 async function api(path, opts = {}) {
   const r = await fetch(path, { method: opts.method || 'GET',
@@ -236,7 +261,7 @@ function render() { renderStats(); renderWeeks(); renderBar(); renderList(); aiA
 function aiUnread() {
   const ids = new Set(); let n = 0, busy = 0;
   for (const v of D.invoices) for (const r of v.rows) for (const y of (r.payout && r.payout.payments) || []) for (const f of y.files) {
-    if (!f.ai || f.ai.status === 'error') { ids.add(r.payout.id); n++; } else if (f.ai.status === 'pending') busy++;
+    if (!f.ai || f.ai.status === 'error' || (f.ai.status === 'done' && f.ai.amount == null && !f.ai.payee && !f.ai.date)) { ids.add(r.payout.id); n++; } else if (f.ai.status === 'pending') busy++;
   }
   return { ids: [...ids], n, busy };
 }
@@ -249,7 +274,7 @@ function aiAllBtn() {
 async function proofAiAll() {
   const u = aiUnread();
   if (!u.n) return toast('这一页的截图都识别过了');
-  if (!confirm(`让 AI 读这一页 ${u.n} 张还没读过的付款截图？\n每张都会用一次 Claude（几美分），后台读，读完自动显示。`)) return;
+  if (!await pageConfirm(`🤖 让 AI 读这一页 ${u.n} 张截图？\n这些是还没读过、或者上次没读成功的付款截图。\n每张约 1 美分，后台读，读完自动显示在每张截图旁边。`, '开始识别')) return;
   const j = await api('/api/acct/payouts/proof-ai-all', { method: 'POST', body: { ids: u.ids } });
   if (j.error) return toast(j.error, true);
   toast(`🤖 ${j.queued} 张截图开始识别，读完自动显示`);
@@ -550,7 +575,7 @@ async function editPay(id, pid) {
 }
 async function markFull(id, pid, full = true) {
   const r = findPayout(id);
-  if (full && r && !confirm(`${r.name}：这一笔算「全部付清」？一共付了 ${money(r.payout.paid_sum)}，应付 ${money(r.payout.amount)}。`)) return;
+  if (full && r && !await pageConfirm(`${r.name}：这一笔算「全部付清」？\n一共付了 ${money(r.payout.paid_sum)}，应付 ${money(r.payout.amount)}。`, '算全部付清')) return;
   const j = await api(`/api/acct/payouts/${id}/payment`, { method: 'POST', body: { pid, full } });
   if (j.error) return toast(j.error, true);
   toast(full ? '✓ 已付清' : '已改成部分付款（还没完结）'); load();
@@ -580,8 +605,8 @@ async function uploadFiles(id, files) {
     if (!(amount > 0)) { if (ai) { ai.focus(); ai.style.borderColor = '#dc2626'; } return toast('先填「这次付了 $」多少钱，再上传这笔的付款截图', true); }
     const due = r.payout.amount, sum = Math.round(((r.payout.paid_sum || 0) + amount) * 100) / 100;
     if (full && Math.abs(sum - due) >= 0.005
-      && !confirm(`${r.name}：${(r.payout.payments || []).length ? `前面已付 ${money(r.payout.paid_sum)}，` : ''}这笔 ${money(amount)}，一共 ${money(sum)}；应付 ${money(due)}，${sum > due ? '多' : '少'}了 ${money(Math.abs(sum - due))}。\n确定算「全部付清」吗？（取消 = 回去改，或者选「部分付款」）`)) return;
-    if (!full && sum >= due - 0.005 && confirm(`${r.name}：一共付了 ${money(sum)}，已经够应付的 ${money(due)} 了。\n要标成「全部付清」吗？`)) full = true;
+      && !await pageConfirm(`${r.name}：金额跟应付的不一样，确定算「全部付清」？\n${(r.payout.payments || []).length ? `前面已付 ${money(r.payout.paid_sum)}，` : ''}这笔 ${money(amount)}，一共 ${money(sum)}；应付 ${money(due)}，${sum > due ? '多' : '少'}了 ${money(Math.abs(sum - due))}。\n取消 = 回去改金额，或者选「部分付款」。`, '算全部付清')) return;
+    if (!full && sum >= due - 0.005 && await pageConfirm(`${r.name}：要标成「全部付清」吗？\n一共付了 ${money(sum)}，已经够应付的 ${money(due)} 了。`, '标成全部付清')) full = true;
   }
   const pid = paidRow ? '' : Math.random().toString(36).slice(2, 12);
   let n = 0;
@@ -599,13 +624,13 @@ async function uploadFiles(id, files) {
 const canDel = f => D.can_del_any || (f.by === D.user && Date.now() - new Date(f.at).getTime() < (D.own_del_ms || 0));
 async function delProof(id, file) {
   const r = findPayout(id), last = r && (r.payout.proofs || []).length <= 1;
-  if (!confirm(last ? '删掉这张付款证据？这是最后一张，删了这条就回到「待付款」，要重新上传。' : '删掉这张付款证据？')) return;
+  if (!await pageConfirm(last ? '删掉这张付款证据？\n这是最后一张，删了这条就回到「待付款」，要重新上传。' : '删掉这张付款证据？', '删掉', true)) return;
   const j = await api(`/api/acct/payouts/${id}/proof-delete`, { method: 'POST', body: { file } });
   if (j.error) return toast(j.error, true);
   load();
 }
 async function cancelGen(id) {
-  if (!confirm('撤销生成？这条回到「可以生成」。')) return;
+  if (!await pageConfirm('撤销生成？\n这条回到「可以生成」。', '撤销', true)) return;
   const j = await api(`/api/acct/payouts/${id}/cancel`, { method: 'POST', body: {} });
   if (j.error) return toast(j.error, true);
   load();

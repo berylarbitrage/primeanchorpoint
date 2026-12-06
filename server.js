@@ -49765,6 +49765,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS payout_proof_ai (
   method TEXT DEFAULT '', ref TEXT DEFAULT '', success TEXT DEFAULT '', name_match TEXT DEFAULT '', note TEXT DEFAULT '', error TEXT DEFAULT '', model TEXT DEFAULT '', at TEXT DEFAULT ''
 )`);
 const _proofAiOn = () => !!process.env.ANTHROPIC_API_KEY;
+// 以前 max_tokens 太小, 有的「读完」了但什么都没读到: 当没读过
+const _proofAiEmpty = a => a.status === 'done' && a.amount == null && !a.payee && !a.date;
 const _proofAiOf = file => db.prepare('SELECT * FROM payout_proof_ai WHERE file=?').get(file) || null;
 async function _proofAiRun(file, payoutId) {
   if (!_payProofOk(file) || !_proofAiOn()) return;
@@ -49790,12 +49792,15 @@ ${String(s.pay_text || '').slice(0, 800)}
     try {
       r = await fetch(process.env.ANTHROPIC_API_URL || 'https://api.anthropic.com/v1/messages', { method: 'POST', signal: ctl.signal,
         headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model, max_tokens: 600, messages: [{ role: 'user', content: [doc, { type: 'text', text: prompt }] }] }) });
+        // Sonnet 5.5 默认会先思考: max_tokens 太小会被思考用光、一个字都不输出 → 给够、用 low effort
+        body: JSON.stringify({ model, max_tokens: 4000, output_config: { effort: 'low' }, messages: [{ role: 'user', content: [doc, { type: 'text', text: prompt }] }] }) });
       b = await r.json().catch(() => ({}));
     } finally { clearTimeout(tm); }
     if (!r.ok) throw new Error((b.error && b.error.message) || 'HTTP ' + r.status);
     const text = (b.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
-    const j = JSON.parse((text.match(/\{[\s\S]*\}/) || ['{}'])[0]);
+    const jm = text.match(/\{[\s\S]*\}/);
+    if (!jm) throw new Error(b.stop_reason === 'max_tokens' ? 'AI 没读完就停了，点「重新读」再试' : b.stop_reason === 'refusal' ? 'AI 拒绝读这张图' : 'AI 没给出结果，点「重新读」再试');
+    const j = JSON.parse(jm[0]);
     const amt = j.amount == null || j.amount === '' ? null : Number(String(j.amount).replace(/[$,\s]/g, ''));
     const yn = v => ['yes', 'no', 'unclear'].includes(String(v)) ? String(v) : 'unclear';
     db.prepare(`UPDATE payout_proof_ai SET status='done', payee=?, amount=?, date=?, method=?, ref=?, success=?, name_match=?, note=?, error='', at=? WHERE file=?`)
@@ -49827,7 +49832,7 @@ app.post('/api/acct/payouts/proof-ai-all', requireAdmin, requirePayout, (req, re
       for (const f of _wobJson(s.proofs, [])) {
         if (!_payProofOk(f.file) || queued.has(f.file)) continue;
         const a = _proofAiOf(f.file);
-        if (a && a.status !== 'error') continue;   // 读过的 / 正在读的不重复
+        if (a && a.status !== 'error' && !_proofAiEmpty(a)) continue;   // 读过的 / 正在读的不重复 (以前读了个空的要重读)
         db.prepare(`INSERT INTO payout_proof_ai (file, payout_id, status, at) VALUES (?,?,'pending',?)
           ON CONFLICT(file) DO UPDATE SET status='pending', error='', at=excluded.at`).run(f.file, s.id, new Date().toISOString());
         _proofAiQ.push([f.file, s.id]); queued.add(f.file); n++;
