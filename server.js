@@ -49306,7 +49306,8 @@ const requirePayout = requireRole('accounting', 'admin', 'staff');
 const _payCanUndo = req => req.userRole === 'admin' && !req.needsApproval;
 const _chiDate = d => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(d || new Date());
 const _chiTime = iso => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? String(iso) : d.toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
-const _payProofOk = f => /^[a-f0-9]{32}\.(jpg|png)$/.test(String(f || ''));
+// 付款证明: 截图 / 照片 (jpg、png) 或者 PDF (银行回单之类)
+const _payProofOk = f => /^[a-f0-9]{32}\.(jpg|png|pdf)$/.test(String(f || ''));
 
 // 发票 → 上面每个人 (付款记录里合并过的名字算一个人) 的工资行
 function _payInvoices(where, args) {
@@ -49535,8 +49536,8 @@ app.post('/api/acct/payouts/:id/proof', requireAdmin, requirePayout, (req, res) 
   try {
     const s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(parseInt(req.params.id, 10));
     if (!s) return res.status(404).json({ error: '找不到这条付款' });
-    const m = String((req.body || {}).data || '').match(/^data:image\/(png|jpeg);base64,(.+)$/);
-    if (!m) return res.status(400).json({ error: '只支持 PNG / JPG 图片' });
+    const m = String((req.body || {}).data || '').match(/^data:(?:image\/(png|jpeg)|application\/(pdf));base64,(.+)$/);
+    if (!m) return res.status(400).json({ error: '只支持 PNG / JPG 图片或 PDF' });
     // 付支票的: 要先填这次的支票号, 上传的是支票照片
     const checkNo = String((req.body || {}).check_no || s.check_no || '').replace(/\D/g, '').slice(0, 20);
     if (_payHasCheck(s.pay_method) && !checkNo) return res.status(400).json({ error: '付支票：先填支票号，再上传支票照片' });
@@ -49545,9 +49546,10 @@ app.post('/api/acct/payouts/:id/proof', requireAdmin, requirePayout, (req, res) 
       if (dup) return res.status(400).json({ error: `支票号 ${checkNo} 已经用在 ${dup.invoice_number} ${dup.worker_name} 了` });
       db.prepare('UPDATE worker_payouts SET check_no=? WHERE id=?').run(checkNo, s.id);
     }
-    const buf = Buffer.from(m[2], 'base64');
-    if (buf.length > 8 * 1024 * 1024) return res.status(400).json({ error: '图片太大（最多 8MB）' });
-    const file = crypto.randomBytes(16).toString('hex') + '.' + (m[1] === 'jpeg' ? 'jpg' : 'png');
+    const buf = Buffer.from(m[3], 'base64');
+    if (buf.length > 8 * 1024 * 1024) return res.status(400).json({ error: '文件太大（最多 8MB）' });
+    if (m[2] && buf.slice(0, 5).toString() !== '%PDF-') return res.status(400).json({ error: '这个 PDF 打不开' });
+    const file = crypto.randomBytes(16).toString('hex') + '.' + (m[2] ? 'pdf' : m[1] === 'jpeg' ? 'jpg' : 'png');
     fs.writeFileSync(path.join(_payProofDir, file), buf);
     const by = req.userName || '', now = new Date().toISOString();
     const proofs = _wobJson(s.proofs, []);
@@ -49683,7 +49685,7 @@ app.get('/api/acct/payouts/report.pdf', requireAdmin, requirePayout, (req, res) 
       invoices: invs.map(v => ({ ...v, rows: v.rows.map(r => {
         const p = r.payout || {};
         let proof_buf = null;
-        const f = photos && p.proofs && p.proofs[0] && p.proofs[0].file;
+        const f = photos && (p.proofs || []).map(x => x.file).find(x => !/\.pdf$/.test(String(x || '')));   // PDF 证明放不进缩略图, 用第一张图片
         if (f && _payProofOk(f)) { try { proof_buf = fs.readFileSync(path.join(_payProofDir, f)); } catch (e) {} }
         return { name: r.name, amount: r.amount, formula: r.formula, method: r.method, method_text: r.method_text, account: r.account,
           status: r.status, reason: r.status === 'blocked' ? r.reason : '', note: [r.stale ? '⚠ 生成后付款信息改了，要重新生成' : '', p.check_no ? '支票号 ' + p.check_no : '', p.note].filter(Boolean).join('\n'),
