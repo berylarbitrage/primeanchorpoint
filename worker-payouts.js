@@ -116,6 +116,8 @@ function buildText(x) {
     x.invoice_number,
     x.name,
     `${x.formula}=${num(x.amount)}`,
+    // 内部工资规则 (例: Looife 发票 $19, 实付 $17)
+    ...(x.rule ? [x.rule.note] : []),
     // 工资调整: 每笔写原因
     ...(x.adjusts || []).map(a => a.kind ? `${a.note}（${a.amount < 0 ? '减' : '加'} $${num(Math.abs(a.amount))}）` : `${a.amount < 0 ? '减' : '加'} $${num(Math.abs(a.amount))}: ${a.note}`),
     ...pay,
@@ -486,6 +488,7 @@ function drawInvoiceAnnotated(doc, F, inv, rows, fmtDT) {
     if (!['paid', 'unpaid'].includes(kind(r)) || Math.abs(paidAmt(r) - b) < 0.015) continue;
     const lines = [];
     let rest = paidAmt(r) - b;
+    if (r.rule && Math.abs(r.rule.amount) >= 0.005) { lines.push([r.rule.note, r.rule.amount]); rest -= r.rule.amount; }
     if (r.car && r.car.days > 0) { const v = r.car.days * r.car.rate; lines.push([`车补 $${num(r.car.rate)} × ${num(r.car.days)} 天`, v]); rest -= v; }
     for (const a of r.adjusts || []) { lines.push([a.kind ? a.note : `调整：${a.note || '没写原因'}`, Number(a.amount) || 0]); rest -= Number(a.amount) || 0; }
     if (Math.abs(rest) >= 0.015) lines.push([r.actual_set ? `实际${rest > 0 ? '多' : '少'}发${r.note ? '：' + r.note : '（没写原因）'}` : r.paid_amount != null ? '付款时的金额（付款后发票有改动）' : '其他', rest]);
