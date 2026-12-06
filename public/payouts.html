@@ -130,6 +130,7 @@ pre.txt.dim{color:var(--g400)}
       <label><input type="checkbox" id="pdfPhotos"> 附截图</label>
       <button class="btn btn-outline btn-sm" id="pdfBtn" onclick="downloadPdf()">📄 下载付款情况 PDF</button>
       <button class="btn btn-outline btn-sm" onclick="rulesOpen()" title="某个公司发票上的时薪和实际付给员工的不一样（例：Looife 发票 $19，实付 $17）">⚙ 内部工资规则</button>
+      <button class="btn btn-outline btn-sm" id="aiAllBtn" onclick="proofAiAll()" title="这一页所有还没让 AI 读过（或者读失败）的付款截图，一次全读">🤖 一键识别全部截图</button>
       <a class="btn btn-outline btn-sm" href="/onboarding">← 新员工入职</a>
     </div>
   </div>
@@ -224,13 +225,36 @@ async function load() {
   for (const id of [...SEL]) if (!D.invoices.some(v => v.id === id)) SEL.delete(id);
   document.getElementById('main').style.display = '';
   render();
-  // 有截图 AI 还在读: 过几秒再刷新一次 (最多等 2 分钟)
+  // 有截图 AI 还在读: 过几秒再刷新一次 (最多等 10 分钟)
   const pending = D.invoices.some(v => v.rows.some(r => r.payout && (r.payout.payments || []).some(y => y.files.some(f => f.ai && f.ai.status === 'pending'))));
   clearTimeout(load._t);
-  if (pending && (load._n = (load._n || 0) + 1) <= 24) load._t = setTimeout(load, 5000);
+  if (pending && (load._n = (load._n || 0) + 1) <= 120) load._t = setTimeout(load, 5000);
   else if (!pending) load._n = 0;
 }
-function render() { renderStats(); renderWeeks(); renderBar(); renderList(); }
+function render() { renderStats(); renderWeeks(); renderBar(); renderList(); aiAllBtn(); }
+// 这一页还没读过 / 读失败的截图 (按付款)
+function aiUnread() {
+  const ids = new Set(); let n = 0, busy = 0;
+  for (const v of D.invoices) for (const r of v.rows) for (const y of (r.payout && r.payout.payments) || []) for (const f of y.files) {
+    if (!f.ai || f.ai.status === 'error') { ids.add(r.payout.id); n++; } else if (f.ai.status === 'pending') busy++;
+  }
+  return { ids: [...ids], n, busy };
+}
+function aiAllBtn() {
+  const b = document.getElementById('aiAllBtn'); if (!b || !D) return;
+  const u = aiUnread();
+  b.disabled = !u.n;
+  b.textContent = u.busy ? `🤖 AI 正在读 ${u.busy} 张…${u.n ? `（还有 ${u.n} 张没读）` : ''}` : u.n ? `🤖 一键识别全部截图（${u.n} 张没读）` : '🤖 截图都识别过了';
+}
+async function proofAiAll() {
+  const u = aiUnread();
+  if (!u.n) return toast('这一页的截图都识别过了');
+  if (!confirm(`让 AI 读这一页 ${u.n} 张还没读过的付款截图？\n每张都会用一次 Claude（几美分），后台读，读完自动显示。`)) return;
+  const j = await api('/api/acct/payouts/proof-ai-all', { method: 'POST', body: { ids: u.ids } });
+  if (j.error) return toast(j.error, true);
+  toast(`🤖 ${j.queued} 张截图开始识别，读完自动显示`);
+  load._n = 0; load();
+}
 
 function allRows() { return D.invoices.flatMap(v => v.rows.map(r => ({ ...r, inv: v }))); }
 function renderStats() {
