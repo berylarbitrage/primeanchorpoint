@@ -49805,6 +49805,38 @@ ${String(s.pay_text || '').slice(0, 800)}
     db.prepare(`UPDATE payout_proof_ai SET status='error', error=?, at=? WHERE file=?`).run(e.name === 'AbortError' ? '超时了' : String(e.message || e).slice(0, 200), now(), file);
   }
 }
+// 一键识别: 这些付款里还没读过 / 读失败的截图, 全部排队后台读 (同时最多 3 张)
+const _proofAiQ = [];
+let _proofAiBusy = 0;
+function _proofAiPump() {
+  while (_proofAiBusy < 3 && _proofAiQ.length) {
+    const [file, id] = _proofAiQ.shift();
+    _proofAiBusy++;
+    _proofAiRun(file, id).catch(() => {}).finally(() => { _proofAiBusy--; _proofAiPump(); });
+  }
+}
+app.post('/api/acct/payouts/proof-ai-all', requireAdmin, requirePayout, (req, res) => {
+  try {
+    if (!_proofAiOn()) return res.status(400).json({ error: '还没配置 ANTHROPIC_API_KEY' });
+    const ids = (Array.isArray((req.body || {}).ids) ? req.body.ids : []).map(Number).filter(n => n > 0).slice(0, 1000);
+    const queued = new Set(_proofAiQ.map(q => q[0]));
+    let n = 0;
+    for (const id of ids) {
+      const s = db.prepare('SELECT id, proofs FROM worker_payouts WHERE id=?').get(id);
+      if (!s) continue;
+      for (const f of _wobJson(s.proofs, [])) {
+        if (!_payProofOk(f.file) || queued.has(f.file)) continue;
+        const a = _proofAiOf(f.file);
+        if (a && a.status !== 'error') continue;   // 读过的 / 正在读的不重复
+        db.prepare(`INSERT INTO payout_proof_ai (file, payout_id, status, at) VALUES (?,?,'pending',?)
+          ON CONFLICT(file) DO UPDATE SET status='pending', error='', at=excluded.at`).run(f.file, s.id, new Date().toISOString());
+        _proofAiQ.push([f.file, s.id]); queued.add(f.file); n++;
+      }
+    }
+    _proofAiPump();
+    res.json({ ok: true, queued: n });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 // 手动 (重新) 识别一张: 以前传的、或者识别失败的
 app.post('/api/acct/payouts/:id/proof-ai', requireAdmin, requirePayout, async (req, res) => {
   try {
