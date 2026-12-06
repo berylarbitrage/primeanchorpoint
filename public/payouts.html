@@ -290,14 +290,26 @@ function carHtml(r) {
   const days = c.days != null ? c.days : c.default_days;
   const tot = v => '$' + (Math.round(v * c.rate * 100) / 100);
   const note = c.other_invoices ? `<span class="muted">（这周还有 ${c.other_invoices} 张发票，车补只加在这张）</span>` : '';
+  // Elogistek: 按工时自动算 ((常规 + 加班) / 8 取整, 最多 7 天, $15/天), 不用确认; 可以手动改 / 恢复自动
+  if (c.auto && !CAR_EDIT.has(id)) {
+    const h = Math.round(c.hours * 100) / 100;
+    return `<div class="car ok">🚗 车补 <b>${c.days}</b> 天 × $${c.rate} = <b>${tot(c.days)}</b>
+      <span class="muted">${c.confirmed ? `· ${esc(c.by)} ${esc(fmtTime(c.at))} 手动改的（自动算是 ${c.auto_days} 天）` : `· Elogistek 自动：工时 ${h} ÷ 8 = ${Math.floor(h / 8)} 天${Math.floor(h / 8) > 7 ? '，最多算 7 天' : ''}`}</span>${note}
+      ${paid ? '' : `<button class="btn btn-outline btn-sm" onclick="CAR_EDIT.add('${id}');renderList()">改天数</button>${c.confirmed ? `<button class="btn btn-outline btn-sm" onclick="carReset('${esc(r.key)}','${c.week}')">恢复自动</button>` : ''}`}</div>`;
+  }
   if (c.days != null && !CAR_EDIT.has(id)) return `<div class="car ok">🚗 车补 这周 <b>${c.days}</b> 天 × $${c.rate} = <b>${tot(c.days)}</b> <span class="muted">· ${esc(c.by)} ${esc(fmtTime(c.at))} 确认</span>${note}
     ${paid ? '' : `<button class="btn btn-outline btn-sm" onclick="CAR_EDIT.add('${id}');renderList()">改天数</button>`}</div>`;
   return `<div class="car">🚗 车补 这周 <input id="${id}" type="number" min="0" max="7" step="1" value="${esc(days)}" style="width:56px"> 天 × $${c.rate}
-    <span class="muted">（默认每周 ${c.default_days} 天，这周不一样就改；没有就填 0）</span>${note}
+    <span class="muted">${c.auto ? `（自动算是 ${c.auto_days} 天；没有就填 0）` : `（默认每周 ${c.default_days} 天，这周不一样就改；没有就填 0）`}</span>${note}
     <button class="btn btn-blue btn-sm" onclick="carConfirm('${esc(r.key)}','${c.week}','${id}')">✓ 确认这周</button>
-    ${c.days != null ? `<button class="btn btn-outline btn-sm" onclick="CAR_EDIT.delete('${id}');renderList()">取消</button>` : ''}</div>`;
+    ${c.days != null || c.auto ? `<button class="btn btn-outline btn-sm" onclick="CAR_EDIT.delete('${id}');renderList()">取消</button>` : ''}</div>`;
 }
 const CAR_EDIT = new Set();
+async function carReset(key, week) {
+  const j = await api('/api/acct/payouts/car', { method: 'POST', body: { key, week, reset: true } });
+  if (j.error) return toast(j.error, true);
+  toast('✓ 车补恢复按工时自动算'); load();
+}
 async function carConfirm(key, week, id) {
   const v = document.getElementById(id).value;
   const j = await api('/api/acct/payouts/car', { method: 'POST', body: { key, week, days: v } });

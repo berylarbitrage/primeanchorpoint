@@ -49133,6 +49133,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS worker_payouts (
 )`);
 // 付支票的: 这次付款的支票号 (付款时填, 和支票照片一起才算已付款)
 try { db.exec("ALTER TABLE worker_payouts ADD COLUMN check_no TEXT DEFAULT ''"); } catch (e) {}
+// 车补: Elogistek 的发票自动按工时算天数 ((常规 + 加班) / 8 取整, 最多 7 天), 一天 $15
+const _payCarAuto = company => /elogist/i.test(String(company || ''));
+const _PAY_CAR_RATE = 15;
+const _payHours = items => (items || []).reduce((t, it) => {
+  const reg = Number(it && it.regHours) || 0, ot = Number(it && it.otHours) || 0;
+  return t + (reg || ot ? reg + ot : Number(it && it.hours) || 0);
+}, 0);
 // 车补每周确认: 这个人这一周车补几天 (入职页填的每周天数是默认, 每周都要在付款清单确认一次)
 db.exec(`CREATE TABLE IF NOT EXISTS worker_car_weeks (
   name_key TEXT NOT NULL, week TEXT NOT NULL, days REAL DEFAULT 0, rate REAL DEFAULT 0,
@@ -49197,13 +49204,14 @@ function _payRows(invs) {
         for (const p of v.people) {
           const k = p.key + '|' + v.week;
           if (!weekly.has(k)) weekly.set(k, []);
-          weekly.get(k).push({ id: v.id, end: v.period_end, amount: wpay.itemsAmount(p.items).amount });
+          weekly.get(k).push({ id: v.id, end: v.period_end, company: v.company, hours: _payHours(p.items), amount: wpay.itemsAmount(p.items).amount });
         }
       for (const arr of weekly.values()) arr.sort((a, b) => a.end.localeCompare(b.end) || a.id - b.id);
-      // 车补加在这周第一张发票上: 每周固定额度也要把它算进去
+      // 车补加在这周的一张发票上: 每周固定额度也要把它算进去
       for (const [k, arr] of weekly) {
-        const [nk, wk] = k.split('|'), w = byKey.get(nk), c = carWeeks.get(k);
-        if (w && w.car_allow && c && c.days > 0 && arr[0]) arr[0].amount += c.days * c.rate;
+        const [nk, wk] = k.split('|'), car = carFor(nk, wk, byKey.get(nk));
+        const x = car && car.days > 0 && arr.find(a => a.id === car.inv_id);
+        if (x) x.amount += car.days * car.rate;
       }
     }
     return weekly.get(key + '|' + week) || [];
@@ -49212,6 +49220,27 @@ function _payRows(invs) {
     let left = value;
     for (const x of weekOf(key, week)) { if (x.id === invId) return left; left = Math.max(0, left - Math.min(left, x.amount)); }
     return left;
+  };
+  // 车补 (入职页勾了车补的人才有), 每周一次:
+  //   这周有 Elogistek 的发票: 加在那张上, 自动算天数 = (常规 + 加班工时) / 8 取整, 最多 7 天, $15/天
+  //   其他公司: 加在这周第一张发票上, 默认入职页填的每周天数, 每周要在付款清单确认 (没确认不能生成)
+  //   确认 / 改过的天数存在 worker_car_weeks, 比自动算的优先
+  const carCache = new Map();
+  const carFor = (key, week, w) => {
+    const k = key + '|' + week;
+    if (carCache.has(k)) return carCache.get(k);
+    let r = null;
+    const ca = w && w.car_allow;
+    if (ca && ca.rate > 0) {
+      const wk = weekOf(key, week), c = carWeeks.get(k), el = wk.find(x => _payCarAuto(x.company));
+      if (el) {
+        const auto = Math.min(7, Math.floor(el.hours / 8));
+        r = { inv_id: el.id, auto: true, auto_days: auto, hours: el.hours, rate: c ? c.rate : _PAY_CAR_RATE, days: c ? c.days : auto, confirmed: !!c };
+      } else r = { inv_id: wk[0] ? wk[0].id : null, auto: false, default_days: ca.days, rate: c ? c.rate : ca.rate, days: c ? c.days : null, confirmed: !!c };
+      Object.assign(r, { week, by: c ? c.by : '', at: c ? c.at : '', other_invoices: Math.max(0, wk.length - 1) });
+    }
+    carCache.set(k, r);
+    return r;
   };
   // 车补: 这一周确认过的天数
   const carWeeks = new Map();
@@ -49224,21 +49253,12 @@ function _payRows(invs) {
     v.rows = v.people.map(p => {
       const w = byKey.get(p.key);
       let { amount, formula } = wpay.itemsAmount(p.items);
-      // 车补每周一次, 加在这一周第一张发票上; 每周要确认这周几天 (没确认不能生成)
-      let car = null;
-      const ca = w && w.car_allow;
-      if (ca && ca.rate > 0) {
-        const wk = weekOf(p.key, v.week);
-        if (!wk.length || wk[0].id === v.id) {
-          const c = carWeeks.get(p.key + '|' + v.week);
-          car = { week: v.week, default_days: ca.days, rate: c ? c.rate : ca.rate, days: c ? c.days : null, by: c ? c.by : '', at: c ? c.at : '',
-            other_invoices: Math.max(0, wk.length - 1) };
-          if (c && c.days > 0) {
-            const add = Math.round(c.days * c.rate * 100) / 100;
-            amount = Math.round((amount + add) * 100) / 100;
-            formula = `${formula}+车补$${wpay.num(c.rate)}*${wpay.num(c.days)}`;
-          }
-        }
+      // 车补每周一次 (见上面 carFor)
+      let car = carFor(p.key, v.week, w);
+      if (car && car.inv_id !== v.id) car = null;
+      if (car && car.days > 0) {
+        amount = Math.round((amount + car.days * car.rate) * 100) / 100;
+        formula = `${formula}+车补$${wpay.num(car.rate)}*${wpay.num(car.days)}`;
       }
       const main = w ? (w.pay_method || (w.gusto && w.gusto.link ? 'gusto' : '')) : '';
       const accsOf = m => !w ? [] : m === 'zelle' ? w.zelle_accounts : m === 'cashapp' ? w.cashapp_accounts : m === 'ach' ? w.ach_accounts : m === 'check' ? w.check_accounts : [];
@@ -49264,7 +49284,7 @@ function _payRows(invs) {
       else if (parts.some(pt => REG_TYPES.includes(pt.method) && !pt.accounts.length))
         reason = `${parts.filter(pt => REG_TYPES.includes(pt.method) && !pt.accounts.length).map(pt => (parts.length > 1 ? '①②'[pt.part - 1] + ' ' : '') + wpay.METHOD_LABEL[pt.method]).join(' / ')} ${parts.every(pt => pt.method === 'check' || !REG_TYPES.includes(pt.method) || pt.accounts.length) ? '登记的支票' : '收款账号'}还没审核通过`;
       else if (parts.some(pt => pt.method === 'gusto') && !gustoDone) reason = 'Gusto 入职还没走完';
-      else if (car && car.days == null) reason = '车补：这周几天还没确认';
+      else if (car && !car.auto && car.days == null) reason = '车补：这周几天还没确认';
       const text = reason ? '' : wpay.buildText({ company: v.company, period_start: v.period_start, period_end: v.period_end,
         invoice_number: v.invoice_number, name: p.name, formula, amount, method: parts[0] ? parts[0].method : main, accounts: parts[0] ? parts[0].accounts : [], parts, note: w.pay_note });
       const s = saved.get(v.id + '|' + p.key);
@@ -49405,14 +49425,24 @@ app.post('/api/acct/payouts/car', requireAdmin, requirePayout, (req, res) => {
     const b = req.body || {};
     const key = String(b.key || ''), week = wob.weekStart(b.week);
     if (!key || !week) return res.status(400).json({ error: '缺少人或周' });
+    // 恢复自动 (Elogistek): 删掉手动改过的天数
+    if (b.reset) {
+      const paidR = db.prepare(`SELECT invoice_number FROM worker_payouts WHERE name_key=? AND status='paid' AND period_end BETWEEN ? AND ?`).get(key, week, wob.addDays(week, 6));
+      if (paidR) return res.status(400).json({ error: `这周 ${paidR.invoice_number} 已经付款了，车补改不了` });
+      db.prepare('DELETE FROM worker_car_weeks WHERE name_key=? AND week=?').run(key, week);
+      _wobLog(key, req.userName, '车补恢复自动计算', `${wpay.mmdd(week)} 这周`);
+      return res.json({ ok: true });
+    }
     const days = Math.round(Number(b.days) * 10) / 10;
     if (!(days >= 0 && days <= 7) || String(b.days).trim() === '') return res.status(400).json({ error: '车补天数填 0–7' });
     const w = _wobBuild().list.find(x => x.key === key);
-    if (!w || !w.car_allow) return res.status(400).json({ error: '这个人没有车补（去入职页加）' });
+    if (!w || !w.car_allow) return res.status(400).json({ error: '这个人没有车补（去入职页勾上）' });
+    let carNow = null;
+    for (const v of _payRows(_payInvoices(_payWeekWhere, [week, wob.addDays(week, 6)]))) for (const r of v.rows) if (r.key === key && r.car) carNow = r.car;
     const paid = db.prepare(`SELECT invoice_number FROM worker_payouts WHERE name_key=? AND status='paid' AND period_end BETWEEN ? AND ?`).get(key, week, wob.addDays(week, 6));
     const old = db.prepare('SELECT * FROM worker_car_weeks WHERE name_key=? AND week=?').get(key, week);
     if (paid && old) return res.status(400).json({ error: `这周 ${paid.invoice_number} 已经付款了，车补改不了（先让 admin 撤销已付款）` });
-    const rate = old ? old.rate : w.car_allow.rate, by = req.userName || '', now = new Date().toISOString();
+    const rate = old ? old.rate : carNow ? carNow.rate : w.car_allow.rate, by = req.userName || '', now = new Date().toISOString();
     db.prepare(`INSERT INTO worker_car_weeks (name_key, week, days, rate, by, at) VALUES (?,?,?,?,?,?)
       ON CONFLICT(name_key, week) DO UPDATE SET days=excluded.days, by=excluded.by, at=excluded.at`).run(key, week, days, rate, by, now);
     _wobLog(key, by, '确认车补', `${wpay.mmdd(week)} 这周 ${old ? old.days + ' 天 → ' : ''}${days} 天 × $${wpay.num(rate)} = $${wpay.num(days * rate)}`);
