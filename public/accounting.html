@@ -1710,6 +1710,7 @@ if (REF_ONLY) {
   document.getElementById('gateSub').textContent = '客服登录；没有账号点下面「注册」，管理员批准后就能用';
 }
 function enterMain() {
+  setTimeout(refTransferPopupLoad, 800);   // admin / director: 手机号重复的介绍待审核, 右下角弹窗
   document.getElementById('gate').style.display = 'none';
   document.getElementById('main').style.display = '';
   document.getElementById('whoami').textContent = `${USER.display_name || USER.username}（${USER.role === 'accounting' ? '会计' : USER.role === 'cs' ? '客服' : USER.role === 'admin' ? '管理员' : USER.role}）`;
@@ -2778,26 +2779,103 @@ function _refSamePhone(r, list = _refList) {
 const _refWhName = x => x.warehouse_name || String(x.job_title || '').split(' — ').pop() || '';
 const _refPrevTxt = x => `${x.worker_name || '—'} · ${_refWhName(x) || '?'}${x.work_start_date ? ` · ${x.work_start_date} 上班` : x.interview_at ? ` · ${String(x.interview_at).slice(0, 10)} 面试` : ''}`;
 // 卡片里: 手机号跟之前的介绍一样、还没审核 → 提醒审核是不是换仓库; 已标换仓库 → 显示
+// 手机号跟之前的介绍一样、还没审核 (admin / director 写备注审核过 = transfer_by 有值)
+const _refTransferPending = r => !r.transfer_by && _refSamePhone(r).length > 0;
+// 卡片里: 换仓库 / 手机号重复待审核 / 审核过的备注
 function _refTransferChip(r) {
-  const prev = _refSamePhone(r), canDo = ['accounting', 'admin'].includes(USER.role);
+  const prev = _refSamePhone(r), isAdmin = USER.role === 'admin';
   const at = r.transfer_by ? ` <span style="font-weight:400;font-size:.68rem;color:var(--g400)">${esc(r.transfer_by)} ${esc(_refAt(r.transfer_at))}</span>` : '';
-  const chg = canDo ? ` <a style="cursor:pointer;color:var(--g400);text-decoration:underline;font-size:.68rem" onclick="refSetTransfer(${r.id}, ${r.transfer ? 0 : 1})">改</a>` : '';
-  if (r.transfer) return `<div style="margin-top:3px"><span style="display:inline-block;font-size:.72rem;font-weight:700;color:#c2410c;background:#fff7ed;border:1px solid #fed7aa;border-radius:999px;padding:1px 8px">🔁 换仓库${prev.length ? ` · 之前：${esc(_refPrevTxt(prev[prev.length - 1]))}` : ''}</span>${at}${chg}</div>`;
+  const note = r.transfer_note ? ` <span style="font-size:.7rem;color:#9a3412">📝 ${esc(r.transfer_note)}</span>` : '';
+  const chg = isAdmin && (prev.length || r.transfer) ? ` <a style="cursor:pointer;color:var(--g400);text-decoration:underline;font-size:.68rem" onclick="refTransferReview(${r.id})">${r.transfer_by ? '改' : '审核'}</a>` : '';
+  if (r.transfer) return `<div style="margin-top:3px"><span style="display:inline-block;font-size:.72rem;font-weight:700;color:#c2410c;background:#fff7ed;border:1px solid #fed7aa;border-radius:999px;padding:1px 8px">🔁 换仓库${prev.length ? ` · 之前：${esc(_refPrevTxt(prev[prev.length - 1]))}` : ''}</span>${note}${at}${chg}</div>`;
   if (!prev.length) return '';
-  if (r.transfer_by) return `<div style="margin-top:3px;font-size:.7rem;color:var(--g500)">✔ 手机号跟之前的介绍一样，审核过：不是换仓库${at}${chg}</div>`;
+  if (r.transfer_by) return `<div style="margin-top:3px;font-size:.7rem;color:var(--g500)">✔ 手机号跟之前的介绍一样 · 审核过：不是换仓库${note}${at}${chg}</div>`;
   return `<div style="margin-top:4px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:4px 8px;font-size:.74rem;line-height:1.6">
     <b style="color:#c2410c">⚠ 手机号跟之前的介绍一样，要审核是不是换仓库</b>
     ${prev.map(x => `<div style="color:var(--g500)">· <a style="cursor:pointer;color:#1d4ed8" onclick="document.getElementById('refCard${x.id}')?.scrollIntoView({behavior:'smooth',block:'center'})">#${x.id}</a> ${esc(_refPrevTxt(x))}</div>`).join('')}
-    ${canDo ? `<div style="margin-top:2px"><button class="btn btn-sm" style="background:#ea580c;color:#fff;padding:0 7px;font-size:.7rem" onclick="refSetTransfer(${r.id},1)">🔁 是换仓库</button>
-      <button class="btn btn-sm btn-outline" style="padding:0 7px;font-size:.7rem" onclick="refSetTransfer(${r.id},0)">不是，算新招的</button></div>` : '<div style="color:var(--g400)">等会计 / 管理员审核</div>'}</div>`;
+    ${isAdmin ? `<div style="margin-top:2px"><button class="btn btn-sm" style="background:#ea580c;color:#fff;padding:0 7px;font-size:.7rem" onclick="refTransferReview(${r.id})">📝 审核</button></div>` : '<div style="color:var(--g400)">等 admin / director 审核</div>'}</div>`;
 }
-async function refSetTransfer(id, v) {
-  if (!await pageConfirm(v ? '标成「换仓库」？HR 没有「过面试」和「满 1 周」；工头没有「过面试 $5」，第一周按之后每周的价。' : '标成「不是换仓库」（算新招的）？')) return;
+// ── 右下角弹窗: admin / director 一条一条审核手机号重复的介绍 (换仓库 / 其他原因 + 必须写备注) ──
+let _refTr = { items: [], idx: 0, min: false, extra: null };
+try { _refTr.min = sessionStorage.getItem('ref_tr_min') === '1'; } catch (e) {}
+async function refTransferPopupLoad() {
+  if (USER.role !== 'admin') return;
   try {
-    const x = await api(`/api/acct/referrals/${id}/transfer`, { method: 'POST', body: JSON.stringify({ transfer: v }) });
+    const j = await api('/api/acct/referral-transfer-pending');
+    _refTr.items = (j && j.items) || [];
+    if (_refTr.idx >= _refTr.items.length) _refTr.idx = 0;
+  } catch (e) { return; }
+  refTransferPopupRender();
+}
+// 卡片上点「审核 / 改」: 不在待审核里的 (审核过要改) 也能在弹窗里改
+function refTransferReview(id) {
+  const k = _refTr.items.findIndex(x => x.id === id);
+  if (k >= 0) { _refTr.idx = k; _refTr.extra = null; }
+  else {
+    const r = _refList.find(x => x.id === id);
+    if (!r) return;
+    _refTr.extra = { ...r, prev: _refSamePhone(r) };
+  }
+  _refTr.min = false;
+  refTransferPopupRender();
+}
+function refTransferMin(v) {
+  _refTr.min = v; if (v) _refTr.extra = null;
+  try { sessionStorage.setItem('ref_tr_min', v ? '1' : '0'); } catch (e) {}
+  refTransferPopupRender();
+}
+function refTransferGo(id) {
+  const go = () => { const el = document.getElementById('refCard' + id); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.style.outline = '3px solid #fb923c'; setTimeout(() => { el.style.outline = ''; }, 2500); } return !!el; };
+  if (go()) return;
+  // 不在当前页: 切到「换仓库」页签再找
+  _refStageSel = 'transfer';
+  showTab('ref');
+  try { if (_refList.length) renderRefList(); } catch (e) {}
+  setTimeout(go, 600); setTimeout(go, 1500);
+}
+function refTransferPopupRender() {
+  let el = document.getElementById('refTrPop');
+  if (!el) { el = document.createElement('div'); el.id = 'refTrPop'; el.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:95;max-width:400px;width:calc(100vw - 32px)'; document.body.appendChild(el); }
+  const n = _refTr.items.length, x = _refTr.extra || _refTr.items[_refTr.idx];
+  if (!x) { el.innerHTML = ''; return; }
+  if (_refTr.min && !_refTr.extra) {
+    el.style.width = 'auto';
+    el.innerHTML = `<button onclick="refTransferMin(false)" style="float:right;background:#ea580c;color:#fff;border:0;border-radius:999px;padding:.45rem .9rem;font-weight:800;font-size:.8rem;box-shadow:0 4px 14px rgba(0,0,0,.2);cursor:pointer">⚠ ${n} 条手机号重复的介绍待审核</button>`;
+    return;
+  }
+  el.style.width = 'calc(100vw - 32px)';
+  const who = x.hr_self ? `HR 自己招的${x.hr_name ? ' · ' + x.hr_name : ''}` : x.foreman_name ? `工头 ${x.foreman_name}` : '';
+  const t = r => `<b>#${r.id}</b> ${esc(r.worker_name || '—')} · ${esc(_refWhName(r) || '?')}${r.work_start_date ? ` · ${esc(r.work_start_date)} 上班` : r.interview_at ? ` · ${esc(String(r.interview_at).slice(0, 10))} 面试` : ''}`;
+  const sel = x.transfer_by ? (x.transfer ? '1' : '0') : '1';
+  el.innerHTML = `<div class="card" style="padding:.8rem .9rem;box-shadow:0 10px 30px rgba(0,0,0,.25);border:2px solid #fb923c;background:#fff">
+    <div style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem"><b style="color:#c2410c">⚠ 手机号重复的介绍 · ${_refTr.extra ? '改审核' : `待审核 ${_refTr.idx + 1} / ${n}`}</b><span style="flex:1"></span>
+      ${_refTr.extra ? `<a style="cursor:pointer;color:var(--g400);font-size:.8rem" onclick="_refTr.extra=null;refTransferPopupRender()">✕</a>` : `<a style="cursor:pointer;color:var(--g400);font-size:.8rem" title="收起，点右下角按钮再打开" onclick="refTransferMin(true)">— 收起</a>`}</div>
+    <div style="font-size:.8rem;line-height:1.6">这条：${t(x)} <a style="cursor:pointer;color:#1d4ed8;font-size:.72rem" onclick="refTransferGo(${x.id})">去看 →</a>
+      <div style="color:var(--g500)">📞 ${esc(x.worker_phone || '')}${who ? ` · ${esc(who)}` : ''}${x.created_by ? ` · ${esc(x.created_by)} 录的` : ''}</div>
+      <div style="margin-top:.25rem;color:var(--g500)">之前的介绍（手机号一样）：</div>
+      ${(x.prev || []).map(r => `<div style="color:#334155">· ${t(r)} <a style="cursor:pointer;color:#1d4ed8;font-size:.72rem" onclick="refTransferGo(${r.id})">去看 →</a></div>`).join('')}</div>
+    <div style="display:flex;gap:.8rem;margin:.5rem 0 .35rem;font-size:.82rem">
+      <label style="cursor:pointer"><input type="radio" name="refTrSel" value="1" ${sel === '1' ? 'checked' : ''}> 🔁 <b>换仓库</b></label>
+      <label style="cursor:pointer"><input type="radio" name="refTrSel" value="0" ${sel === '0' ? 'checked' : ''}> <b>其他原因</b>（不是换仓库）</label></div>
+    <textarea id="refTrNote" rows="2" placeholder="备注（必填）：比如 从 A 仓库换到 B 仓库 / 同一个人回来重新招 / 家人共用电话 / 录重复了…" style="width:100%;font-size:.8rem;padding:.35rem .45rem;box-sizing:border-box">${esc(x.transfer_note || '')}</textarea>
+    <div style="font-size:.7rem;color:var(--g400);margin:.2rem 0 .45rem">换仓库：HR 没有过面试 / 满 1 周；工头没有过面试 $5，第一周按之后每周的价。</div>
+    <div style="display:flex;gap:.4rem;justify-content:flex-end">
+      ${!_refTr.extra && n > 1 ? `<button class="btn btn-sm btn-outline" onclick="_refTr.idx=(_refTr.idx+1)%_refTr.items.length;refTransferPopupRender()">下一条 →</button>` : ''}
+      <button class="btn btn-sm" style="background:#ea580c;color:#fff" onclick="refTransferSave(${x.id})">✅ 确定</button></div></div>`;
+}
+async function refTransferSave(id) {
+  const v = (document.querySelector('input[name="refTrSel"]:checked') || {}).value;
+  const note = (document.getElementById('refTrNote').value || '').trim();
+  if (v == null) return toast('请选：换仓库 / 其他原因', true);
+  if (!note) { document.getElementById('refTrNote').focus(); return toast('请写备注', true); }
+  try {
+    const x = await api(`/api/acct/referrals/${id}/transfer`, { method: 'POST', body: JSON.stringify({ transfer: Number(v), note }) });
     if (x && x.error) throw new Error(x.error);
-    toast(v ? '🔁 已标换仓库' : '✔ 已标不是换仓库');
-    loadRefList();
+    if (x && x.pending) return;   // 进了审批
+    toast(v === '1' ? '🔁 已标换仓库' : '✔ 已标其他原因（不是换仓库）');
+    _refTr.extra = null;
+    await refTransferPopupLoad();
+    if (_refList.length) loadRefList();
   } catch (e) { toast(e.message || '操作失败', true); }
 }
 function _refHrOf(r) {
@@ -3967,11 +4045,13 @@ function renderRefList() {
     + stBtn('ended', '⏹ 已满三个月', '满 13 周 · referral 期结束')
     + stBtn('quit', '🚪 中途不去了', '上班后没做满 13 周就不去了')
     + stBtn('noshow', '🚫 没去 / 没通过', '约了面试没去、或去了没通过的人')
+    + (() => { const trN = list.filter(r => r.transfer || _refTransferPending(r)).length, pn = list.filter(_refTransferPending).length;
+        return `<button class="ref-stage${_refStageSel === 'transfer' ? ' on' : ''}" onclick="refSetStage('transfer')">🔁 换仓库<b>${trN}</b><small>${pn ? `<span style="background:#ea580c;color:#fff;border-radius:4px;padding:0 5px;font-weight:800">⚠ ${pn} 个手机号重复待审核</span>` : '换仓库的 · 手机号重复的'}</small></button>`; })()
     + `<button class="ref-stage${_refStageSel === 'payweeks' ? ' on' : ''}" onclick="refSetStage('payweeks')">💰 每周付款<b>${_refPayWeekRows(list).concat(_refPayHrRows(list)).filter(x => !['paid', 'nopay'].includes(x.st)).length}</b><small>每周付给哪些工头 / HR、多少钱 · 付款记录</small></button>`;
   const pwMode = _refStageSel === 'payweeks';
   // 筛「金额不对」时不分阶段: 不对的可能在任何一页 (没去 / 中途不去了 / 已满三个月…), 全部一起列出来
   const badAll = flt === 'bad';
-  if (!pwMode && !badAll) list = list.filter(r => _refStage(r) === _refStageSel);
+  if (!pwMode && !badAll) list = _refStageSel === 'transfer' ? list.filter(r => r.transfer || _refTransferPending(r)) : list.filter(r => _refStage(r) === _refStageSel);
   // 默认按通过面试 (到场) 的时间排 (没到场的按约的面试时间), 新的在上; 下拉框换字段, 「⇅」按钮反过来 (记在本机)
   const desc = _refSortDesc(), sortBy = _refSortBy(), sortType = _REF_SORTS[sortBy][0];
   const sb = document.getElementById('refSortBtn');
@@ -5717,6 +5797,7 @@ async function loadRefList() {
     const rows = await api('/api/acct/referrals');
     _refList = Array.isArray(rows) ? rows : [];
     renderRefList();
+    refTransferPopupLoad();
   } catch (e) {
     document.getElementById('refBody').innerHTML = `<div class="card" style="color:#dc2626">${esc(e.message || '加载失败')}</div>`;
   }
