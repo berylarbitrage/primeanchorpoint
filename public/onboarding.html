@@ -180,6 +180,8 @@ input,select,textarea{padding:.38rem .5rem;border:1px solid var(--g300);border-r
 textarea{width:100%}
 @media (max-width:1000px){.w-main{grid-template-columns:1fr 1fr}.w-main>div:last-child{grid-column:1/-1}}
 @media (max-width:640px){.w-main{grid-template-columns:1fr}}
+#cpaBox .pill{display:inline-block;background:#e0f2fe;color:#0c4a6e;border-radius:999px;padding:.05rem .5rem;font-size:.8rem}
+#cpaBox table{border-collapse:collapse}#cpaBox th,#cpaBox td{padding:.3rem .4rem;border-bottom:1px solid #e5e7eb;text-align:left;vertical-align:middle}#cpaBox th{color:#64748b;font-weight:600;font-size:.78rem}
 </style>
 </head>
 <body>
@@ -541,6 +543,101 @@ function renderInvs() {
       <span class="cnt">${v.unsettled ? `<span class="tag" style="background:#fef3c7;color:#92400e" title="还没选付款方式">待定 ${v.unsettled}</span>` : ''}${v.progress ? `<span class="tag" style="background:#dbeafe;color:#1e40af" title="选了付款方式，步骤或审核还没做完">进行中 ${v.progress}</span>` : ''}<span class="tag" style="background:#dcfce7;color:#166534" title="全部做完、都审核过了">已定 ${v.settled}</span>${v.new ? `<span class="tag" style="background:#e0f2fe;color:#075985">🆕 新 ${v.new}</span>` : ''}${v.review_people ? `<span class="tag" style="${RV_PEOPLE}" title="有人选的 / 填的，等你确认">👤 ${v.review_people}</span>` : ''}${v.review_system ? `<span class="tag" style="${RV_SYSTEM}" title="系统匹配的，等你认">🤖 ${v.review_system}</span>` : ''}${v.state_bad ? `<span class="tag" style="background:#dc2626;color:#fff" title="关联的员工档案和发票（${esc(v.state)}）不是一个州">⚠ 州不对 ${v.state_bad}</span>` : ''}</span>
     </button>`).join('') + '</div>';
 }
+// ---- 🚢 柜子分工人: 整柜发票上的柜子没写谁干的, 从同一家公司的员工里选人, 每柜的钱平分 ----
+let CPA = null;
+const cpaQ = x => esc(JSON.stringify(x)).replace(/"/g, '&quot;');   // { id, data, pick: Set(选中的人), edit: { 柜号: { names: [..], price } }, open, busy, err }
+async function cpaLoad(id) {
+  CPA = { id, data: null, pick: new Set(), edit: {}, open: false, busy: true };
+  const j = await api('/api/acct/onboarding-containers/' + id).catch(e => ({ error: e.message }));
+  if (!CPA || CPA.id !== id) return;
+  CPA.busy = false;
+  if (j.error) { CPA.err = j.error; } else {
+    CPA.data = j;
+    for (const c of j.containers) CPA.edit[c.no] = { names: c.names.slice(), price: c.price != null ? c.price : '' };
+    CPA.open = j.containers.some(c => !c.names.length || c.missing_price);
+  }
+  cpaDraw();
+}
+function cpaDraw() { const b = document.getElementById('cpaBox'); if (b && CPA) b.innerHTML = cpaBody(CPA.id); }
+function cpaBody(id) {
+  if (!CPA || CPA.id !== id || CPA.busy) return '<span class="muted">🚢 柜子分工人：加载中…</span>';
+  if (CPA.err) return `<span style="color:#b91c1c">🚢 柜子分工人：${esc(CPA.err)}</span>`;
+  const d = CPA.data, cs = d.containers, ed = CPA.edit;
+  const noNames = cs.filter(c => !(ed[c.no].names || []).length).length, noPrice = cs.filter(c => !(Number(ed[c.no].price) > 0)).length;
+  const sum = `${cs.length} 个柜子${noNames ? ` · <b style="color:#b91c1c">${noNames} 个没写人</b>` : ' · 都有人'}${d.can_edit ? (noPrice ? ` · <b style="color:#b45309">${noPrice} 个没填工人价</b>` : ' · 都有价') : ''}`;
+  const head = `<div class="row" style="align-items:center;gap:.5rem"><b style="color:#0f4c6b">🚢 柜子分工人</b><span class="muted">${sum}</span>
+    <button class="btn btn-outline btn-sm" style="margin-left:auto" onclick="CPA.open=!CPA.open;cpaDraw()">${CPA.open ? '收起' : '展开'}</button></div>`;
+  if (!CPA.open) return head;
+  const can = d.can_edit && !d.paid;
+  const picks = d.candidates.length ? d.candidates.map(n => `<label style="display:inline-flex;align-items:center;gap:.25rem;margin:.15rem .6rem .15rem 0;cursor:pointer">
+      <input type="checkbox" ${CPA.pick.has(n) ? 'checked' : ''} ${can ? '' : 'disabled'} onchange="cpaPick(this.checked, ${cpaQ(n)})"> ${esc(n)}</label>`).join('')
+    : '<span class="muted">同一家公司前后 4 周的账单上没找到员工，可以在下面直接打名字</span>';
+  const rowsH = cs.map(c => {
+    const e = ed[c.no], n = (e.names || []).length, pr = Number(e.price) || 0;
+    const share = n && pr ? money(Math.round(pr * c.qty / n * 100) / 100) + ' / 人' : '';
+    const src = c.names_from === 'assign' ? '在这里选的' : c.names_from === 'invoice' ? '发票 / 扫码里写的' : '';
+    return `<tr><td style="white-space:nowrap"><b>${esc(c.no || '（没柜号）')}</b> · ${c.type}${c.qty > 1 ? ' ×' + c.qty : ''}</td>
+      <td>${d.can_edit ? `$<input type="number" step="0.01" min="0" value="${esc(e.price)}" style="width:5.5rem" ${can ? '' : 'disabled'} oninput="CPA.edit[${cpaQ(c.no)}].price=this.value;cpaDraw2()" placeholder="工人价">` : ''}</td>
+      <td>${n ? (e.names || []).map(x => `<span class="pill" style="margin-right:.2rem">${esc(x)}${can ? ` <a href="javascript:void 0" style="color:#b91c1c;text-decoration:none" onclick="cpaDel(${cpaQ(c.no)}, ${cpaQ(x)})">×</a>` : ''}</span>`).join('') : '<span style="color:#b91c1c">没写人</span>'}
+        ${src ? `<span class="muted" style="font-size:.75rem">（${src}）</span>` : ''}</td>
+      <td class="cpaShare" data-no="${esc(c.no)}" style="white-space:nowrap">${share}</td>
+      <td style="white-space:nowrap">${can ? `<button class="btn btn-outline btn-sm" onclick="cpaUse(${cpaQ(c.no)})">用上面选的人</button>` : ''}</td></tr>`;
+  }).join('');
+  return head + `
+    <div style="margin:.5rem 0;padding:.5rem;background:#f8fafc;border-radius:6px">
+      <div class="muted" style="margin-bottom:.25rem">① 勾这几个柜子是谁干的（${esc(d.invoice.company)} 前后 4 周账单上的员工）</div>
+      <div>${picks}</div>
+      ${can ? `<div class="row" style="gap:.4rem;margin-top:.35rem;align-items:center">
+        <input id="cpaNew" placeholder="不在里面？打名字加进来" style="width:14rem" onkeydown="if(event.key==='Enter')cpaAddName()"><button class="btn btn-outline btn-sm" onclick="cpaAddName()">加</button>
+        <span style="margin-left:auto"></span>
+        ${d.can_edit ? `每柜工人价 $<input id="cpaAllPrice" type="number" step="0.01" min="0" style="width:5.5rem">` : ''}
+        <button class="btn btn-blue btn-sm" onclick="cpaUseAll()">② 应用到全部柜子</button></div>` : ''}
+    </div>
+    <table class="tbl" style="width:100%;font-size:.85rem"><thead><tr><th>柜子</th><th>${d.can_edit ? '每柜给工人' : ''}</th><th>谁干的</th><th>每人分</th><th></th></tr></thead><tbody>${rowsH}</tbody></table>
+    ${d.paid ? '<div style="color:#b45309;margin-top:.4rem">这张发票已经有人付款了，柜子分工人改不了</div>' : can ? `<div class="row" style="margin-top:.5rem;gap:.4rem"><span class="muted">每个柜子的钱平分给干的人；保存后下面和付款清单都会按这个算</span>
+      <button class="btn btn-blue btn-sm" style="margin-left:auto;background:#15803d;border-color:#15803d" onclick="cpaSave()">💾 保存柜子分工人</button></div>` : ''}`;
+}
+function cpaDraw2() {   // 只改「每人分」那一列, 不重画 (不然输入框会丢焦点)
+  for (const td of document.querySelectorAll('#cpaBox .cpaShare')) {
+    const c = CPA.data.containers.find(x => x.no === td.dataset.no), e = CPA.edit[td.dataset.no], n = (e.names || []).length, pr = Number(e.price) || 0;
+    td.textContent = n && pr ? money(Math.round(pr * c.qty / n * 100) / 100) + ' / 人' : '';
+  }
+}
+function cpaPick(on, n) { on ? CPA.pick.add(n) : CPA.pick.delete(n); }
+function cpaAddName() {
+  const i = document.getElementById('cpaNew'), n = (i.value || '').replace(/\s+/g, ' ').trim();
+  if (!n) return;
+  if (!CPA.data.candidates.includes(n)) CPA.data.candidates.push(n);
+  CPA.pick.add(n); cpaDraw();
+}
+function cpaUse(no) {
+  if (!CPA.pick.size) return toast('先在上面勾人', 'err');
+  CPA.edit[no].names = [...CPA.pick]; cpaDraw();
+}
+function cpaUseAll() {
+  const p = document.getElementById('cpaAllPrice'), pr = p ? p.value : '';
+  if (!CPA.pick.size && !pr) return toast('先在上面勾人（或填每柜工人价）', 'err');
+  for (const c of CPA.data.containers) { if (CPA.pick.size) CPA.edit[c.no].names = [...CPA.pick]; if (pr) CPA.edit[c.no].price = pr; }
+  cpaDraw();
+}
+function cpaDel(no, n) { CPA.edit[no].names = CPA.edit[no].names.filter(x => x !== n); cpaDraw(); }
+async function cpaSave() {
+  const d = CPA.data, items = [];
+  for (const c of d.containers) {
+    const e = CPA.edit[c.no], names = e.names || [];
+    const pr = e.price === '' || e.price == null ? null : Number(e.price);
+    if (names.length && !(pr > 0)) return toast(`柜 ${c.no} 还没填给工人的价`, 'err');
+    const same = JSON.stringify(names) === JSON.stringify(c.names) && (pr || null) === (c.price || null);
+    if (same && c.names_from !== 'assign') continue;   // 没改过、也不是在这里选的: 不存
+    items.push({ no: c.no, names, price: pr });
+  }
+  if (!items.length) return toast('没有改动');
+  const j = await api('/api/acct/onboarding-containers/' + CPA.id, { method: 'POST', body: { items } });
+  if (j.error) return toast(j.error, 'err');
+  toast(`已保存 ${j.saved} 个柜子`);
+  CPA = null; load();
+}
+
 function renderList() {
   const rows = D.rows;
   const el = document.getElementById('list');
@@ -548,6 +645,11 @@ function renderList() {
     el.innerHTML = `<div class="card empty">${D.invoices.length ? '👆 选一张发票，看上面有哪些员工、谁的付款方式还没定' : `${wkLabel(WEEK)} 这周没有发票`}</div>`;
     return;
   }
+  // 整柜计费发票 (Nexware 柜子): 上面先放「🚢 柜子分工人」
+  const cpaOn = VIEW === 'week' && D.invoice && D.invoice.container && !D.invoice.draft;
+  const cpaHtml = cpaOn ? `<div class="card" id="cpaBox" style="margin-bottom:.6rem">${cpaBody(D.invoice.id)}</div>` : '';
+  if (cpaOn && (!CPA || CPA.id !== D.invoice.id)) cpaLoad(D.invoice.id);
+  if (!rows.length && cpaOn) { el.innerHTML = cpaHtml; return; }
   if (!rows.length) {
     el.innerHTML = `<div class="card empty">${VIEW === 'open' ? '🎉 没有待处理的新员工' : VIEW === 'alerts' ? '🎉 没有银行信息提醒' : VIEW === 'review' ? '🎉 没有等审核的系统匹配' : '这张发票上没有员工工资行'}</div>`;
     return;
@@ -565,7 +667,7 @@ function renderList() {
   const cur = rvTurn(), next = cur && _lastCur && cur.key !== _lastCur && !rows.some(w => w.key === _lastCur && myReview(w));
   if (next) EXP.add(cur.key);
   _lastCur = cur ? cur.key : '';
-  el.innerHTML = head + rows.map((w, i) => v && !isOpen(w) ? oldRow(w, i) : card(w, i)).join('');
+  el.innerHTML = cpaHtml + head + rows.map((w, i) => v && !isOpen(w) ? oldRow(w, i) : card(w, i)).join('');
   if (next) setTimeout(() => { const n = document.querySelectorAll('#list .w, #list .old')[rows.indexOf(cur)]; if (n) n.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
 }
 // 发票视图里的老员工: 一行, 能直接定付款方式, 点「展开」看全卡片

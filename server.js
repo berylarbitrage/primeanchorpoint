@@ -47557,7 +47557,7 @@ function _wobInvoicePeople() {
     let items = [], profile = {};
     try { profile = JSON.parse(r.profile_json || '{}') || {}; } catch (e) {}
     // 整柜计费的: 每柜的钱平分给干的人
-    if (profile.invoice_mode === 'container') items = _payContainerItems(profile);
+    if (profile.invoice_mode === 'container') items = _payContainerItems(profile, r.id);
     else try { items = JSON.parse(r.items_json || '[]'); } catch (e) {}
     const end = String(r.period_end || r.invoice_date || '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) continue;
@@ -48315,7 +48315,7 @@ app.get('/api/acct/onboarding', requireAdmin, requireWobView, (req, res) => {
         let inv = invMap.get(l.invoice_id);
         if (!inv) {
           inv = { id: l.invoice_id, invoice_number: l.invoice_number, company: l.company, period_start: l.period_start,
-            period_end: l.period_end, state: l.state || '', keys: new Set(), workers: 0, new: 0, new_open: 0, settled: 0, progress: 0, unsettled: 0, review: 0, state_bad: 0, total: 0 };
+            period_end: l.period_end, state: l.state || '', container: !!l.container, keys: new Set(), workers: 0, new: 0, new_open: 0, settled: 0, progress: 0, unsettled: 0, review: 0, state_bad: 0, total: 0 };
           invMap.set(l.invoice_id, inv);
         }
         inv.total = Math.round((inv.total + l.total) * 100) / 100;
@@ -48343,11 +48343,11 @@ app.get('/api/acct/onboarding', requireAdmin, requireWobView, (req, res) => {
         const cs = Array.isArray(prof.container_items) ? prof.container_items : [];
         const issue = String(r.status || '') === 'draft' ? '还是草稿：发出去以后才算'
           : !cs.length ? '发票上没有柜子行'
-          : !_payContainerItems(prof).length ? `${cs.length} 个柜子都没写工人：在发票里给柜子加工人，或者扫码审核里填工人名字`
+          : !_payContainerItems(prof, r.id).length ? `${cs.length} 个柜子都没写工人：点开这张，在「🚢 柜子分工人」里选人`
           : '算不出工资';
         invoices.push({ id: r.id, invoice_number: r.invoice_number || '', company: r.company_name || '', period_start: String(r.period_start || '').slice(0, 10),
           period_end: end, state: '', workers: 0, new: 0, new_open: 0, settled: 0, progress: 0, unsettled: 0, review: 0, state_bad: 0, total: null, review_people: 0, review_system: 0,
-          containers: cs.length, issue });
+          containers: cs.length, container: true, draft: String(r.status || "") === "draft", issue });
       }
     } catch (e) {}
     // 选了发票才列人: 这张发票上的所有人, 新人排前面
@@ -49387,7 +49387,7 @@ function _payInvoices(where, args) {
     const profile = _wobJson(r.profile_json, {});
     // 内部工资规则 (例: Looife 发票 $19 实付 $17): 没填实付时薪的行按规则算; 整柜计费的: 每柜的钱平分给干的人
     const rules = _payRuleFor(r.company_name);
-    const items = profile && profile.invoice_mode === 'container' ? _payContainerItems(profile)
+    const items = profile && profile.invoice_mode === 'container' ? _payContainerItems(profile, r.id)
       : (_wobJson(r.items_json, []) || []).map(it => _payApplyRule(r.company_name, it, rules));
     const end = String(r.period_end || r.invoice_date || '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) continue;
@@ -50117,11 +50117,25 @@ function _payrollMerges() {
 }
 // 整柜计费的发票 (例: Nexware 每周柜子): 每个柜子付出去的钱 (sub_total, 没有就 数量 × sub_price)
 // 平分给这个柜子干活的人 (staff_list) → 每人每柜一行 { name, total: 分到的钱, container: {...} }
+// 入职页「柜子分工人」: 给柜子选谁干、给工人的价 (不改发票); 比发票 / 扫码审核里的优先
+db.exec(`CREATE TABLE IF NOT EXISTS container_pay_assign (
+  invoice_id INTEGER NOT NULL, container_no TEXT NOT NULL, names TEXT DEFAULT '[]', price REAL, by TEXT DEFAULT '', at TEXT DEFAULT '',
+  PRIMARY KEY (invoice_id, container_no)
+)`);
+const _cpaKey = no => String(no || '').trim().toUpperCase() || '#';
+function _cpaOf(invId) {
+  const m = new Map();
+  if (!invId) return m;
+  for (const r of db.prepare('SELECT * FROM container_pay_assign WHERE invoice_id=?').all(invId)) m.set(r.container_no, { names: _wobJson(r.names, []), price: r.price, by: r.by, at: r.at });
+  return m;
+}
 // 发票上没填分包价 (给工人的价) 的: 用扫码审核里这个柜号的「给工人的价」; 名单也一样
 // 两边都没价的: 人照样列出来 (0 元, 标「柜子没填工人价」, 不能付)
-function _payContainerItems(profile) {
+// invId: 有的话, 入职页「柜子分工人」选的人 / 填的价优先
+function _payContainerItems(profile, invId) {
   const out = [];
   const cs = Array.isArray(profile && profile.container_items) ? profile.container_items : [];
+  const asg = _cpaOf(invId);
   const subm = new Map();
   try {
     const nos = [...new Set(cs.map(c => String(c && c.container_no || '').trim().toUpperCase()).filter(Boolean))];
@@ -50135,14 +50149,16 @@ function _payContainerItems(profile) {
     }
   } catch (e) {}
   for (const c of cs) {
-    const no = String(c && c.container_no || '').trim(), sm = subm.get(no.toUpperCase()) || {};
+    const no = String(c && c.container_no || '').trim(), sm = subm.get(no.toUpperCase()) || {}, ag = asg.get(_cpaKey(no)) || {};
     let staff = (Array.isArray(c && c.staff_list) ? c.staff_list : []).map(s => String(s && s.name || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
     if (!staff.length && sm.names) staff = sm.names.map(s => String(s || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    if (Array.isArray(ag.names) && ag.names.length) staff = ag.names.map(s => String(s || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
     if (!staff.length) continue;
     const qty = Number(c.qty) || 1;
     let sub = c.sub_total != null && String(c.sub_total).trim() !== '' ? Number(c.sub_total) || 0 : qty * (Number(c.sub_price) || 0);
     let from = 'invoice';
-    if (!(sub > 0) && sm.price) { sub = qty * sm.price; from = 'review'; }
+    if (ag.price != null && Number(ag.price) > 0) { sub = qty * Number(ag.price); from = 'assign'; }
+    else if (!(sub > 0) && sm.price) { sub = qty * sm.price; from = 'review'; }
     const info = { no, type: c.line_type === 'load' ? '装' : '卸', sub: Math.round(Math.max(0, sub) * 100) / 100, n: staff.length, week: c.week || '', from, missing: !(sub > 0) };
     // 分不尽的几分钱给第一个人, 加起来正好等于这个柜子的钱
     const each = sub > 0 ? Math.floor(sub / staff.length * 100) / 100 : 0, rest = sub > 0 ? Math.round((sub - each * staff.length) * 100) / 100 : 0;
@@ -50150,6 +50166,72 @@ function _payContainerItems(profile) {
   }
   return out;
 }
+// 柜子分工人: 这张整柜发票的每个柜子 (现在算谁干、给工人的价、从哪来的) + 可以选的人 (同一家公司前后 4 周账单上的员工)
+app.get('/api/acct/onboarding-containers/:id', requireAdmin, requireWobView, (req, res) => {
+  try {
+    const inv = db.prepare('SELECT id, invoice_number, company_name, period_start, period_end, invoice_date, profile_json FROM invoices WHERE id=?').get(parseInt(req.params.id, 10));
+    if (!inv) return res.status(404).json({ error: '找不到这张发票' });
+    const prof = _wobJson(inv.profile_json, {}) || {};
+    if (prof.invoice_mode !== 'container') return res.status(400).json({ error: '这张不是按柜计费的发票' });
+    const asg = _cpaOf(inv.id);
+    const items = _payContainerItems(prof, inv.id);
+    const byNo = new Map();
+    for (const it of items) { const k = _cpaKey(it.container.no); const o = byNo.get(k) || { names: [], info: it.container }; o.names.push(it.name); byNo.set(k, o); }
+    const hideMoney = !['admin', 'accounting', 'staff'].includes(req.userRole);
+    const containers = (prof.container_items || []).map(c => {
+      const k = _cpaKey(c.container_no), got = byNo.get(k), ag = asg.get(k);
+      return { no: String(c.container_no || '').trim(), type: c.line_type === 'load' ? '装' : '卸', qty: Number(c.qty) || 1,
+        names: got ? got.names : [], names_from: ag && (ag.names || []).length ? 'assign' : got ? 'invoice' : '',
+        price: hideMoney ? null : got ? Math.round(got.info.sub / (Number(c.qty) || 1) * 100) / 100 : (ag && ag.price) || null,
+        price_from: got ? got.info.from : ag && ag.price ? 'assign' : '', missing_price: got ? got.info.missing : !(ag && ag.price),
+        assigned: ag ? { names: ag.names || [], price: hideMoney ? null : ag.price, by: ag.by, at: ag.at } : null };
+    });
+    // 可以选的人: 同一家公司 (名字前两个词一样) 前后 4 周账单上的员工, 最近的在前
+    const end = String(inv.period_end || inv.invoice_date || '').slice(0, 10);
+    const coKey = String(inv.company_name || '').toLowerCase().split(/\s+/).slice(0, 2).join(' ');
+    const cand = new Map();
+    for (const p of _wobInvoicePeople().values()) for (const l of p.lines) {
+      if (l.invoice_id === inv.id || !String(l.company || '').toLowerCase().startsWith(coKey)) continue;
+      const d = Math.abs((new Date(l.period_end) - new Date(end)) / 864e5);
+      if (!(d <= 28)) continue;
+      const o = cand.get(p.key) || { name: p.name, last: '' };
+      if (l.period_end > o.last) o.last = l.period_end;
+      cand.set(p.key, o);
+    }
+    for (const c of containers) for (const n of c.names) if (![...cand.values()].some(x => x.name === n)) cand.set(_payrollNameKey(n), { name: n, last: '' });
+    res.json({ ok: true, invoice: { id: inv.id, invoice_number: inv.invoice_number, company: inv.company_name }, containers,
+      candidates: [...cand.values()].sort((a, b) => b.last.localeCompare(a.last) || a.name.localeCompare(b.name)).map(x => x.name),
+      can_edit: ['admin', 'accounting', 'staff'].includes(req.userRole), paid: !!db.prepare("SELECT 1 FROM worker_payouts WHERE invoice_id=? AND status='paid'").get(inv.id) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 存柜子分工人: { items: [{ no, names: [..], price? }] } (names 空 + 不填价 = 删掉, 回到发票 / 扫码审核里的)
+app.post('/api/acct/onboarding-containers/:id', requireAdmin, requireRole('accounting', 'admin', 'staff'), (req, res) => {
+  try {
+    const inv = db.prepare('SELECT id, invoice_number, profile_json FROM invoices WHERE id=?').get(parseInt(req.params.id, 10));
+    if (!inv) return res.status(404).json({ error: '找不到这张发票' });
+    const prof = _wobJson(inv.profile_json, {}) || {};
+    if (prof.invoice_mode !== 'container') return res.status(400).json({ error: '这张不是按柜计费的发票' });
+    if (db.prepare("SELECT 1 FROM worker_payouts WHERE invoice_id=? AND status='paid'").get(inv.id)) return res.status(400).json({ error: '这张发票已经有人付款了，柜子分工人改不了（先让 admin 撤销已付款）' });
+    const nos = new Set((prof.container_items || []).map(c => _cpaKey(c.container_no)));
+    const list = Array.isArray((req.body || {}).items) ? req.body.items : [];
+    const by = req.userName || '', now = new Date().toISOString(), log = [];
+    db.transaction(() => {
+      for (const x of list) {
+        const k = _cpaKey(x && x.no);
+        if (!nos.has(k)) continue;
+        const names = [...new Set((Array.isArray(x.names) ? x.names : []).map(n => String(n || '').replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 30);
+        const price = x.price === '' || x.price == null ? null : Math.round(Number(x.price) * 100) / 100;
+        if (price != null && !(price > 0 && price < 100000)) throw new Error(`柜 ${k} 给工人的价要填对`);
+        if (!names.length && price == null) db.prepare('DELETE FROM container_pay_assign WHERE invoice_id=? AND container_no=?').run(inv.id, k);
+        else db.prepare(`INSERT INTO container_pay_assign (invoice_id, container_no, names, price, by, at) VALUES (?,?,?,?,?,?)
+          ON CONFLICT(invoice_id, container_no) DO UPDATE SET names=excluded.names, price=excluded.price, by=excluded.by, at=excluded.at`).run(inv.id, k, JSON.stringify(names), price, by, now);
+        log.push(`${k}: ${names.join('、') || '—'}${price != null ? ' $' + wpay.num(price) : ''}`);
+      }
+    })();
+    auditLog('container_pay_assign', req, { targetType: 'invoice', targetId: inv.id, details: { invoice_number: inv.invoice_number, items: log } });
+    res.json({ ok: true, saved: log.length });
+  } catch (e) { res.status(e.message && /柜 /.test(e.message) ? 400 : 500).json({ error: e.message }); }
+});
 // 内部工资规则: 某个公司发票上的时薪 → 实际付给员工的时薪 (例: Looife 发票 $19, 实付 $17)
 // 存在 app_settings.pay_rate_rules: [{ company: 名字里包含就算, bill_rate, pay_rate }]; 没设过用默认
 const _PAY_RATE_RULES_DEFAULT = [{ company: 'Looife', bill_rate: 19, pay_rate: 17 }];
