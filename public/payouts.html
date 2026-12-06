@@ -62,6 +62,12 @@ pre.txt{margin:0;white-space:pre-wrap;word-break:break-word;font-family:ui-monos
 pre.txt.dim{color:var(--g400)}
 .acts{display:flex;gap:.3rem;flex-wrap:wrap;align-items:center}
 .thumbs{display:flex;gap:.35rem;flex-wrap:wrap}
+.pays{display:flex;flex-direction:column;gap:.3rem;margin-top:.3rem}
+.pay{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;padding:.3rem .45rem;border:1px solid #e5e7eb;border-radius:8px;background:#fff}
+.pay .ph{font-size:.8rem;min-width:200px}
+.pay .tag{font-size:.7rem;font-weight:800;border-radius:6px;padding:0 .35rem}
+.tag.full{background:#dcfce7;color:#166534}.tag.part{background:#ffedd5;color:#9a3412}
+.p-part{background:#ea580c;color:#fff}
 .th{position:relative}
 .th img{width:52px;height:52px;object-fit:cover;border-radius:6px;border:1px solid #86efac;display:block;cursor:zoom-in}
 .th button{position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;border:none;background:#dc2626;color:#fff;font-size:.75rem;line-height:1;cursor:pointer;padding:0}
@@ -253,6 +259,12 @@ function renderList() {
 function rowHtml(v, r) {
   const p = r.payout;
   const amt = p ? p.amount : r.amount;
+  // 已付的: 实际发了多少 (上传证据时填的)
+  const act = p && r.status === 'paid' && p.actual_amount != null ? p.actual_amount : null;
+  const actDiff = act != null && Math.abs(act - amt) >= 0.005;
+  // 分几笔付: 部分付款的还没完结, 有一笔「全部付清」才算已付款
+  const pays = p ? (p.payments || []) : [], paidSum = p ? Number(p.paid_sum) || 0 : 0;
+  const partial = r.status === 'generated' && pays.length > 0, left = Math.round((amt - paidSum) * 100) / 100;
   let body = '', acts = '';
   if (r.status === 'blocked') body = `<div class="muted" style="color:#991b1b">⛔ ${esc(r.reason)}</div><div class="muted">${esc(r.formula)}=${esc(String(r.amount))}${/^车补/.test(r.reason) ? ' · 在上面确认这周车补几天就能生成' : ` · 去 <a href="/onboarding" target="_blank">新员工入职</a> 把付款方式定下来`}</div>`;
   else if (r.status === 'skip') body = `<div class="muted">${esc(r.reason)}</div>`;
@@ -262,16 +274,24 @@ function rowHtml(v, r) {
     if (r.stale) body += `<div class="warn">⚠ 生成之后付款信息改了（账号 / 工时），点上面「⚡ 生成这张」更新<pre class="txt" style="margin-top:.3rem;background:#fff">${esc(r.text)}</pre></div>`;
     if (r.status === 'paid') body += `<div class="muted" style="color:#166534">✓ ${esc(p.paid_by)} ${esc(fmtTime(p.paid_at))} 确认已付${p.check_no ? ` · 支票号 <b>${esc(p.check_no)}</b>` : ''}</div>`;
     else body += `<div class="muted">生成：${esc(p.generated_by)} ${esc(fmtTime(p.generated_at))}${COPIED.has(p.id) ? ' · <b style="color:#0369a1">已复制</b>' : ''}</div>`;
-    const thumbs = (p.proofs || []).map(f => `<span class="th">${/\.pdf$/.test(f.file)
+    const thumb = f => `<span class="th">${/\.pdf$/.test(f.file)
       ? `<a href="/api/acct/payouts/proof/${esc(f.file)}" target="_blank" title="${esc(f.by)} ${esc(fmtTime(f.at))}" style="display:inline-flex;align-items:center;justify-content:center;width:56px;height:56px;border:1px solid #e5e7eb;border-radius:6px;background:#fef2f2;color:#b91c1c;font-weight:800;font-size:.78rem;text-decoration:none">📄 PDF</a>`
-      : `<img src="/api/acct/payouts/proof/${esc(f.file)}" title="${esc(f.by)} ${esc(fmtTime(f.at))}" onclick="viewImg(this.src)">`}${canDel(f) ? `<button title="传错了？删掉这张（删光了就回到待付款）" onclick="delProof(${p.id},'${esc(f.file)}')">×</button>` : ''}</span>`).join('');
-    if (thumbs) body += `<div class="thumbs">${thumbs}</div>`;
+      : `<img src="/api/acct/payouts/proof/${esc(f.file)}" title="${esc(f.by)} ${esc(fmtTime(f.at))}" onclick="viewImg(this.src)">`}${canDel(f) ? `<button title="传错了？删掉这张（这一笔的证据删光了，这一笔就没了）" onclick="delProof(${p.id},'${esc(f.file)}')">×</button>` : ''}</span>`;
+    if (pays.length) body += `<div class="pays">${pays.map((y, i) => `<div class="pay">
+        <div class="ph"><b>第 ${i + 1} 笔</b> <b style="font-size:.95rem">${money(y.amount)}</b> <span class="tag ${y.full ? 'full' : 'part'}">${y.full ? '全部付清' : '部分付款'}</span>
+          <div class="muted" style="font-size:.74rem">${esc(y.by || '')} ${esc(fmtTime(y.at))}
+            · <a href="#" onclick="editPay(${p.id},'${esc(y.pid)}');return false">改金额</a>
+            ${!y.full ? ` · <a href="#" onclick="markFull(${p.id},'${esc(y.pid)}');return false">这笔算付清</a>` : pays.length > 1 || r.status === 'paid' ? ` · <a href="#" onclick="markFull(${p.id},'${esc(y.pid)}',false);return false">改成部分</a>` : ''}</div></div>
+        <div class="thumbs">${y.files.map(thumb).join('')}</div></div>`).join('')}
+      ${partial ? `<div style="font-size:.82rem;color:#9a3412;font-weight:700">已付 ${money(paidSum)} / 应付 ${money(amt)} · ${left > 0 ? `还差 ${money(left)}` : '已经够了，最后一笔标「全部付清」才算完结'}</div>` : ''}</div>`;
     // 付支票的: 先填这次的支票号, 再上传支票照片才算已付
     const chk = hasCheck(p.pay_method);
     acts = `<button class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-green'} btn-sm" onclick="copyOne(${p.id})">📋 复制</button>
       ${chk ? `<span style="display:inline-flex;align-items:center;gap:.2rem;font-size:.78rem;font-weight:700;color:#92400e">支票号<input id="ck${p.id}" inputmode="numeric" placeholder="必填" value="${esc(p.check_no || '')}" style="width:110px;font-size:.78rem;padding:.2rem .4rem;${p.check_no ? '' : 'border-color:#f59e0b'}" onchange="saveCheckNo(${p.id},this.value)"></span>` : ''}
-      <label class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-blue'} btn-sm" style="cursor:pointer">📷 ${r.status === 'paid' ? '补传' + (chk ? '照片' : '截图') : chk ? '上传支票照片 = 已付' : '上传付款截图 = 已付'}<span style="font-weight:400;opacity:.85">（图片 / PDF，可拖进来）</span><input type="file" accept="image/*,application/pdf,.pdf" multiple style="display:none" onchange="upload(${p.id},this)"></label>
-      ${r.status === 'generated' ? `<button class="btn btn-outline btn-sm" onclick="cancelGen(${p.id})">↩ 撤销生成</button>` : ''}
+      ${r.status === 'paid' ? '' : `<span style="display:inline-flex;align-items:center;gap:.25rem;font-size:.78rem;font-weight:700;color:#065f46;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:.15rem .4rem" title="这次实际付了多少钱；分几次付的每次传一笔">这次付了 $<input id="pa${p.id}" inputmode="decimal" placeholder="必填" value="${pays.length ? '' : esc(String(amt))}" style="width:86px;font-size:.78rem;padding:.15rem .35rem;border-color:#f59e0b" oninput="payTypeAuto(${p.id})">
+        <select id="pf${p.id}" style="font-size:.78rem;padding:.1rem .2rem"><option value="full">全部付清</option><option value="part">部分付款</option></select></span>`}
+      <label class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-blue'} btn-sm" style="cursor:pointer">📷 ${r.status === 'paid' ? '补传' + (chk ? '照片' : '截图') + '（算最后一笔）' : `上传这笔的${chk ? '支票照片' : '付款截图'}`}<span style="font-weight:400;opacity:.85">（图片 / PDF，可拖进来）</span><input type="file" accept="image/*,application/pdf,.pdf" multiple style="display:none" onchange="upload(${p.id},this)"></label>
+      ${r.status === 'generated' && !pays.length ? `<button class="btn btn-outline btn-sm" onclick="cancelGen(${p.id})">↩ 撤销生成</button>` : ''}
       <input placeholder="备注（会写进 PDF）" value="${esc(p.note)}" style="flex:1;min-width:120px;font-size:.76rem;padding:.2rem .4rem" onchange="saveNote(${p.id},this.value)">`;
   }
   if (r.car) body = carHtml(r) + body;
@@ -279,8 +299,8 @@ function rowHtml(v, r) {
     ? ` ondragover="dragOn(event,this)" ondragleave="if(!this.contains(event.relatedTarget))dragOff(this)" ondrop="dropOn(event,this,${p.id})"` : '';
   return `<div class="row ${r.status}"${drop}>
     ${drop ? `<div class="drophint">📷 松手上传${hasCheck(p.pay_method) ? '支票照片' : '付款截图'}</div>` : ''}
-    <div class="top"><span class="pill ${ST_CLS[r.status]}">${ST_LABEL[r.status]}</span><span class="nm">${esc(r.name)}</span>
-      <span class="muted">${esc(r.method_text || D.method_label[r.method] || r.method || '')}</span><span class="amt">${money(amt)}</span></div>
+    <div class="top"><span class="pill ${partial ? 'p-part' : ST_CLS[r.status]}">${partial ? `部分付款 · 还差 ${money(Math.max(0, left))}` : ST_LABEL[r.status]}</span><span class="nm">${esc(r.name)}</span>
+      <span class="muted">${esc(r.method_text || D.method_label[r.method] || r.method || '')}</span><span class="amt">${partial ? `<span style="color:#9a3412">${money(paidSum)}</span> <span class="muted" style="font-weight:400;font-size:.75rem">/ ${money(amt)}</span>` : act != null ? `${actDiff ? `<span class="muted" style="font-weight:400;font-size:.75rem;text-decoration:line-through" title="应付">${money(amt)}</span> ` : ''}<span title="实发" style="${actDiff ? 'color:#c2410c' : ''}">${money(act)}</span>` : money(amt)}</span></div>
     ${r.gusto && (r.gusto.name || (r.gusto.shared_with || []).length) ? `<div class="muted" style="font-size:.78rem;margin:-.1rem 0 .25rem">Gusto 收款人：<b style="color:#374151">${esc(r.gusto.name || '—')}</b>${(r.gusto.shared_with || []).length ? ` <span style="background:#e0f2fe;color:#075985;border-radius:6px;padding:0 .35rem" title="几个人的 Gusto 邀请发到了同一个人的邮箱，钱都付给这个人">👥 和 ${esc(r.gusto.shared_with.join('、'))} 共用</span>` : ''}</div>` : ''}
     ${body}
     ${acts ? `<div class="acts">${acts}</div>` : ''}
@@ -389,6 +409,30 @@ async function saveCheckNo(id, v) {
   if (j.error) { toast(j.error, true); return load(); }
   toast('✓ 支票号改好了'); load();
 }
+// 填了金额自动选: 加上以前付的够了 → 全部付清, 不够 → 部分付款
+function payTypeAuto(id) {
+  const r = findPayout(id), v = Number(document.getElementById('pa' + id).value.replace(/[$,\s]/g, ''));
+  if (!r || !(v > 0)) return;
+  document.getElementById('pf' + id).value = (r.payout.paid_sum || 0) + v >= r.payout.amount - 0.005 ? 'full' : 'part';
+}
+async function editPay(id, pid) {
+  const r = findPayout(id), y = r && (r.payout.payments || []).find(x => x.pid === pid);
+  if (!y) return;
+  const v = prompt(`${r.name}：这一笔改成多少钱？（原来 ${money(y.amount)}）`, String(y.amount));
+  if (v == null) return;
+  const n = Math.round(Number(String(v).replace(/[$,\s]/g, '')) * 100) / 100;
+  if (!(n > 0)) return toast('金额要填对（大于 0）', true);
+  const j = await api(`/api/acct/payouts/${id}/payment`, { method: 'POST', body: { pid, amount: n } });
+  if (j.error) return toast(j.error, true);
+  toast('✓ 金额改好了'); load();
+}
+async function markFull(id, pid, full = true) {
+  const r = findPayout(id);
+  if (full && r && !confirm(`${r.name}：这一笔算「全部付清」？一共付了 ${money(r.payout.paid_sum)}，应付 ${money(r.payout.amount)}。`)) return;
+  const j = await api(`/api/acct/payouts/${id}/payment`, { method: 'POST', body: { pid, full } });
+  if (j.error) return toast(j.error, true);
+  toast(full ? '✓ 已付清' : '已改成部分付款（还没完结）'); load();
+}
 const isPdf = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
 // PDF 原样上传 (最多 8MB), 图片先压缩
 function readPdf(f) {
@@ -405,16 +449,29 @@ async function uploadFiles(id, files) {
   const r = findPayout(id), inp = document.getElementById('ck' + id);
   const check_no = inp ? inp.value.replace(/\D/g, '') : '';
   if (r && hasCheck(r.payout.pay_method) && !check_no) { if (inp) inp.focus(); return toast('付支票：先填支票号，再上传支票照片', true); }
+  // 这一笔付了多少、部分还是付清 (已付款的补传截图不用填, 算最后一笔)
+  const paidRow = r && r.payout.status === 'paid';
+  const ai = document.getElementById('pa' + id), araw = ai ? ai.value.replace(/[$,\s]/g, '') : '';
+  const amount = araw === '' ? null : Math.round(Number(araw) * 100) / 100;
+  let full = (document.getElementById('pf' + id) || {}).value !== 'part';
+  if (!paidRow) {
+    if (!(amount > 0)) { if (ai) { ai.focus(); ai.style.borderColor = '#dc2626'; } return toast('先填「这次付了 $」多少钱，再上传这笔的付款截图', true); }
+    const due = r.payout.amount, sum = Math.round(((r.payout.paid_sum || 0) + amount) * 100) / 100;
+    if (full && Math.abs(sum - due) >= 0.005
+      && !confirm(`${r.name}：${(r.payout.payments || []).length ? `前面已付 ${money(r.payout.paid_sum)}，` : ''}这笔 ${money(amount)}，一共 ${money(sum)}；应付 ${money(due)}，${sum > due ? '多' : '少'}了 ${money(Math.abs(sum - due))}。\n确定算「全部付清」吗？（取消 = 回去改，或者选「部分付款」）`)) return;
+    if (!full && sum >= due - 0.005 && confirm(`${r.name}：一共付了 ${money(sum)}，已经够应付的 ${money(due)} 了。\n要标成「全部付清」吗？`)) full = true;
+  }
+  const pid = paidRow ? '' : Math.random().toString(36).slice(2, 12);
   let n = 0;
   for (const f of files) {
     try {
       const data = isPdf(f) ? await readPdf(f) : await shrinkImage(f);
-      const j = await api(`/api/acct/payouts/${id}/proof`, { method: 'POST', body: { data, check_no } });
+      const j = await api(`/api/acct/payouts/${id}/proof`, { method: 'POST', body: { data, check_no, pid, pay_amount: paidRow ? null : amount, full } });
       if (j.error) { toast(j.error, true); break; }
       n++;
     } catch (e) { toast(e.message, true); break; }
   }
-  if (n) { toast(`✓ 已上传 ${n} 个，标为已付款`); load(); }
+  if (n) { toast(paidRow ? `✓ 已补传 ${n} 个` : full ? `✓ 已上传 ${n} 个，全部付清` : `✓ 部分付款 ${money(amount)} 记好了（还没完结）`); load(); }
 }
 // 能不能删这张证据: admin / 总监随时; 自己 24 小时内传的 (传错了) 也能删
 const canDel = f => D.can_del_any || (f.by === D.user && Date.now() - new Date(f.at).getTime() < (D.own_del_ms || 0));

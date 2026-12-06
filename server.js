@@ -47611,8 +47611,11 @@ db.exec(`CREATE TABLE IF NOT EXISTS worker_pay_adjust (
   amount REAL NOT NULL, note TEXT NOT NULL, by TEXT DEFAULT '', at TEXT DEFAULT ''
 )`);
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_wpa_key ON worker_pay_adjust(name_key, invoice_id)'); } catch (e) {}
-const _payAdjOf = (key, invId) => db.prepare('SELECT id, amount, note, by, at FROM worker_pay_adjust WHERE name_key=? AND invoice_id=? ORDER BY id').all(key, invId);
-const _payAdjFmt = a => `${a.amount < 0 ? '-' : '+'}调整$${Math.abs(Math.round(a.amount * 100) / 100)}`;
+// kind: '' 普通加 / 减; 'rate' 改时薪 (差额); 'car' 车补 — rate / car 每张发票只留一笔, 再改就替换
+try { db.exec("ALTER TABLE worker_pay_adjust ADD COLUMN kind TEXT DEFAULT ''"); } catch (e) {}
+const _payAdjOf = (key, invId) => db.prepare("SELECT id, amount, note, by, at, COALESCE(kind,'') AS kind FROM worker_pay_adjust WHERE name_key=? AND invoice_id=? ORDER BY id").all(key, invId);
+const _PAY_ADJ_WORD = { rate: '改时薪', car: '车补' };
+const _payAdjFmt = a => `${a.amount < 0 ? '-' : '+'}${_PAY_ADJ_WORD[a.kind] || '调整'}$${Math.abs(Math.round(a.amount * 100) / 100)}`;
 const _payAdjPaid = (key, invId) => db.prepare("SELECT 1 FROM worker_payouts WHERE name_key=? AND invoice_id=? AND status='paid'").get(key, invId);
 // 加一笔调整 {key, invoice_id, amount (负数 = 减), note}; 会计 / admin / staff (客服 / 会计的修改照样要 director 审核)
 app.post('/api/acct/onboarding-adjust', requireAdmin, requireRole('accounting', 'admin', 'staff'), (req, res) => {
@@ -47620,7 +47623,16 @@ app.post('/api/acct/onboarding-adjust', requireAdmin, requireRole('accounting', 
     const b = req.body || {};
     const key = String(b.key || '').trim(), invId = parseInt(b.invoice_id, 10);
     const amount = Math.round((Number(b.amount) || 0) * 100) / 100, note = String(b.note || '').trim().slice(0, 300);
+    const kind = ['rate', 'car'].includes(b.kind) ? b.kind : '';
     if (!key || !invId) return res.status(400).json({ error: '缺少员工或发票' });
+    // 改时薪 / 车补: 替换这张发票上原来那一笔 (改回原时薪 = 差额 0 = 删掉)
+    if (kind && !amount) {
+      if (_payAdjPaid(key, invId)) return res.status(400).json({ error: '这张发票这个人已经付款了，不能再调整（要先让 admin 撤销已付款）' });
+      const old = db.prepare('SELECT * FROM worker_pay_adjust WHERE name_key=? AND invoice_id=? AND kind=?').all(key, invId, kind);
+      db.prepare('DELETE FROM worker_pay_adjust WHERE name_key=? AND invoice_id=? AND kind=?').run(key, invId, kind);
+      if (old.length) _wobLog(key, req.userName || '', kind === 'rate' ? '时薪改回原来的' : '去掉车补', `${(db.prepare('SELECT invoice_number FROM invoices WHERE id=?').get(invId) || {}).invoice_number || ''} · ${old.map(o => o.note).join('；')}`);
+      return res.json({ ok: true, removed: old.length });
+    }
     if (!amount) return res.status(400).json({ error: '填调整多少钱（减钱写负数，例如 -20）' });
     if (Math.abs(amount) > 100000) return res.status(400).json({ error: '金额不对' });
     if (!note) return res.status(400).json({ error: '调整工资必须写原因' });
@@ -47628,8 +47640,12 @@ app.post('/api/acct/onboarding-adjust', requireAdmin, requireRole('accounting', 
     if (!inv) return res.status(404).json({ error: '找不到这张发票' });
     if (_payAdjPaid(key, invId)) return res.status(400).json({ error: '这张发票这个人已经付款了，不能再调整（要先让 admin 撤销已付款）' });
     const by = req.userName || '', now = new Date().toISOString();
-    const r = db.prepare('INSERT INTO worker_pay_adjust (name_key, invoice_id, amount, note, by, at) VALUES (?,?,?,?,?,?)').run(key, invId, amount, note, by, now);
-    _wobLog(key, by, '调整工资', `${inv.invoice_number} · ${amount < 0 ? '减' : '加'} $${Math.abs(amount)} · 原因：${note}`);
+    let r;
+    db.transaction(() => {
+      if (kind) db.prepare('DELETE FROM worker_pay_adjust WHERE name_key=? AND invoice_id=? AND kind=?').run(key, invId, kind);
+      r = db.prepare('INSERT INTO worker_pay_adjust (name_key, invoice_id, amount, note, by, at, kind) VALUES (?,?,?,?,?,?,?)').run(key, invId, amount, note, by, now, kind);
+    })();
+    _wobLog(key, by, kind === 'rate' ? '改时薪' : kind === 'car' ? '车补' : '调整工资', `${inv.invoice_number} · ${amount < 0 ? '减' : '加'} $${Math.abs(amount)} · ${kind ? '' : '原因：'}${note}`);
     res.json({ ok: true, id: r.lastInsertRowid });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -49285,6 +49301,30 @@ db.exec(`CREATE TABLE IF NOT EXISTS worker_payouts (
 )`);
 // 付支票的: 这次付款的支票号 (付款时填, 和支票照片一起才算已付款)
 try { db.exec("ALTER TABLE worker_payouts ADD COLUMN check_no TEXT DEFAULT ''"); } catch (e) {}
+// 实际发了多少 (上传付款证据时必须填; 跟算出来的应付可以不一样)
+try { db.exec('ALTER TABLE worker_payouts ADD COLUMN actual_amount REAL'); } catch (e) {}
+// 一条付款可以分几笔付: 每张证据带 pid (哪一笔)、amount (这笔付了多少)、full (这笔付完就结清了)
+// 以前的证据没有 pid: 算一笔, 金额 = 填过的实发 / 应付, 算结清
+function _payPayments(s) {
+  const by = new Map();
+  for (const f of _wobJson(s.proofs, [])) {
+    const pid = f.pid || '_old';
+    if (!by.has(pid)) by.set(pid, { pid, amount: f.pid ? Number(f.amount) || 0 : (s.actual_amount != null ? Number(s.actual_amount) : Number(s.amount) || 0), full: f.pid ? !!f.full : true, by: f.by, at: f.at, files: [] });
+    by.get(pid).files.push(f);
+  }
+  const list = [...by.values()];
+  return { list, total: Math.round(list.reduce((t, p) => t + p.amount, 0) * 100) / 100, full: list.some(p => p.full) };
+}
+// 证据改了以后: 实发 = 几笔加起来; 有一笔结清了才算已付款
+function _paySyncPaid(id, by) {
+  const s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(id);
+  const pp = _payPayments(s), now = new Date().toISOString();
+  if (!pp.list.length) db.prepare(`UPDATE worker_payouts SET status='generated', paid_at='', paid_by='', actual_amount=NULL WHERE id=?`).run(id);
+  else if (pp.full) db.prepare(`UPDATE worker_payouts SET actual_amount=?, status='paid', paid_at=CASE WHEN status='paid' AND COALESCE(paid_at,'')!='' THEN paid_at ELSE ? END, paid_by=CASE WHEN status='paid' AND COALESCE(paid_by,'')!='' THEN paid_by ELSE ? END WHERE id=?`).run(pp.total, now, by || '', id);
+  else db.prepare(`UPDATE worker_payouts SET actual_amount=?, status='generated', paid_at='', paid_by='' WHERE id=?`).run(pp.total, id);
+  return pp;
+}
+const _payActual = v => { const n = Math.round(Number(String(v == null ? '' : v).replace(/[$,\s]/g, '')) * 100) / 100; return String(v == null ? '' : v).trim() !== '' && n > 0 && n < 100000 ? n : null; };
 // 车补: Elogistek 的发票自动按工时算天数 ((常规 + 加班) / 8 取整, 最多 7 天), 一天 $15
 const _payCarAuto = company => /elogist/i.test(String(company || ''));
 const _PAY_CAR_RATE = 15;
@@ -49461,7 +49501,9 @@ function _payRows(invs) {
         gusto: parts.some(pt => pt.method === 'gusto') ? gusto : null, adjusts,
         account: parts.map(pt => _payAccText(pt.method, pt.accounts.length ? pt.accounts : pt.all)).filter(Boolean).join('\n'),
         status: s ? s.status : noPay ? 'skip' : reason ? 'blocked' : 'ready',
-        payout: s ? { id: s.id, status: s.status, pay_text: s.pay_text, amount: s.amount, pay_method: s.pay_method,
+        payout: s ? { id: s.id, status: s.status, pay_text: s.pay_text, amount: s.amount, actual_amount: s.actual_amount, pay_method: s.pay_method,
+          // 分几笔付的: [{pid, amount, full, by, at, files}], 加起来多少
+          payments: (pp => pp.list)(_payPayments(s)), paid_sum: _payPayments(s).total,
           generated_at: s.generated_at, generated_by: s.generated_by, paid_at: s.paid_at, paid_by: s.paid_by, proofs, note: s.note || '', check_no: s.check_no || '' } : null,
         // 生成之后付款信息又改了 (换了账号 / 改了工时), 还没付的提示重新生成
         // (只是多了 / 少了 Gusto 收款人那几行不算改了: 已经生成的直接上传付款截图就行)
@@ -49550,6 +49592,21 @@ app.post('/api/acct/payouts/:id/proof', requireAdmin, requirePayout, (req, res) 
       if (dup) return res.status(400).json({ error: `支票号 ${checkNo} 已经用在 ${dup.invoice_number} ${dup.worker_name} 了` });
       db.prepare('UPDATE worker_payouts SET check_no=? WHERE id=?').run(checkNo, s.id);
     }
+    // 这是哪一笔付款: 新的一笔要填这笔付了多少、部分付款还是全部付清; 同一笔多传几张带同一个 pid
+    const b = req.body || {};
+    const pays = _payPayments(s).list;
+    let pid = String(b.pid || '').replace(/[^\w-]/g, '').slice(0, 40);
+    let pay = pid ? pays.find(p => p.pid === pid) : null;
+    if (!pay) {
+      const rawAmt = b.pay_amount != null ? b.pay_amount : b.actual_amount;
+      const amt = _payActual(rawAmt);
+      if (rawAmt != null && String(rawAmt).trim() !== '' && amt == null) return res.status(400).json({ error: '这笔付了多少要填对（大于 0 的金额）' });
+      if (amt == null) {
+        // 已付款的补传截图: 不填金额就算最后那一笔的
+        if (s.status === 'paid' && pays.length) pay = pays[pays.length - 1];
+        else return res.status(400).json({ error: '先填这次付了多少钱、是部分付款还是全部付清，再上传付款证据' });
+      } else pay = { pid: pid || crypto.randomBytes(6).toString('hex'), amount: amt, full: !!b.full, isNew: true };
+    }
     const buf = Buffer.from(m[3], 'base64');
     if (buf.length > 8 * 1024 * 1024) return res.status(400).json({ error: '文件太大（最多 8MB）' });
     if (m[2] && buf.slice(0, 5).toString() !== '%PDF-') return res.status(400).json({ error: '这个 PDF 打不开' });
@@ -49557,11 +49614,15 @@ app.post('/api/acct/payouts/:id/proof', requireAdmin, requirePayout, (req, res) 
     fs.writeFileSync(path.join(_payProofDir, file), buf);
     const by = req.userName || '', now = new Date().toISOString();
     const proofs = _wobJson(s.proofs, []);
-    proofs.push({ file, by, at: now });
-    db.prepare(`UPDATE worker_payouts SET proofs=?, status='paid', paid_at=CASE WHEN status='paid' THEN paid_at ELSE ? END, paid_by=CASE WHEN status='paid' THEN paid_by ELSE ? END WHERE id=?`)
-      .run(JSON.stringify(proofs), now, by, s.id);
-    _wobLog(s.name_key, by, s.status === 'paid' ? '补传付款截图' : '已付款（上传付款截图）', `${s.invoice_number} · ${String(s.pay_method || '').split('+').map(x => wpay.METHOD_LABEL[x] || x).join(' + ')} · $${wpay.num(s.amount)}${checkNo ? ' · 支票号 ' + checkNo : ''}`);
-    res.json({ ok: true, file });
+    // 以前没有 pid 的证据先补上 (这样算账不会变)
+    for (const f of proofs) if (!f.pid) Object.assign(f, { pid: '_old', amount: s.actual_amount != null ? s.actual_amount : s.amount, full: true });
+    proofs.push({ file, by, at: now, pid: pay.pid, amount: pay.amount, full: !!pay.full });
+    db.prepare('UPDATE worker_payouts SET proofs=? WHERE id=?').run(JSON.stringify(proofs), s.id);
+    const pp = _paySyncPaid(s.id, by);
+    if (pay.isNew) _wobLog(s.name_key, by, pay.full ? (pp.list.length > 1 ? '付清（最后一笔）' : '已付款（全部付清）') : '部分付款',
+      `${s.invoice_number} · ${String(s.pay_method || '').split('+').map(x => wpay.METHOD_LABEL[x] || x).join(' + ')} · 这笔 $${wpay.num(pay.amount)} · 一共付了 $${wpay.num(pp.total)} / 应付 $${wpay.num(s.amount)}${checkNo ? ' · 支票号 ' + checkNo : ''}`);
+    else _wobLog(s.name_key, by, '补传付款截图', `${s.invoice_number} · 第 ${pp.list.findIndex(p => p.pid === pay.pid) + 1} 笔 $${wpay.num(pay.amount)}`);
+    res.json({ ok: true, file, pid: pay.pid, status: pp.full ? 'paid' : 'partial', total: pp.total });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // 删一张付款截图 (admin); 删光了就回到「已生成 · 待付款」
@@ -49575,9 +49636,12 @@ app.post('/api/acct/payouts/:id/proof-delete', requireAdmin, requirePayout, (req
     if (!_payCanDelProof(req, f)) return res.status(403).json({ error: '只能删自己 24 小时内传的；别人传的或者更早的要 admin 删' });
     const proofs = all.filter(p => p.file !== file);
     if (_payProofOk(file)) { try { fs.unlinkSync(path.join(_payProofDir, file)); } catch (e) {} }
-    if (proofs.length) db.prepare('UPDATE worker_payouts SET proofs=? WHERE id=?').run(JSON.stringify(proofs), s.id);
-    else db.prepare(`UPDATE worker_payouts SET proofs='[]', status='generated', paid_at='', paid_by='' WHERE id=?`).run(s.id);
-    _wobLog(s.name_key, req.userName, proofs.length ? '删了一张付款证据（传错了）' : '删了付款证据，撤销已付款', `${s.invoice_number} · $${wpay.num(s.amount)} · ${/\.pdf$/.test(file) ? 'PDF' : '图片'}（${f.by || ''} 传的）`);
+    // 删掉的是一笔的最后一张: 这一笔就没了 (实发跟着少; 删了结清那一笔就回到没付清)
+    const legacy = s.actual_amount != null ? s.actual_amount : s.amount;
+    for (const p of proofs) if (!p.pid) Object.assign(p, { pid: '_old', amount: legacy, full: true });
+    db.prepare('UPDATE worker_payouts SET proofs=? WHERE id=?').run(JSON.stringify(proofs), s.id);
+    const pp = _paySyncPaid(s.id, s.paid_by);
+    _wobLog(s.name_key, req.userName, !proofs.length ? '删了付款证据，撤销已付款' : s.status === 'paid' && !pp.full ? '删了付款证据，变回没付清' : '删了一张付款证据（传错了）', `${s.invoice_number} · $${wpay.num(s.amount)} · ${/\.pdf$/.test(file) ? 'PDF' : '图片'}（${f.by || ''} 传的）`);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -49587,6 +49651,7 @@ app.post('/api/acct/payouts/:id/cancel', requireAdmin, requirePayout, (req, res)
     const s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(parseInt(req.params.id, 10));
     if (!s) return res.status(404).json({ error: '找不到这条付款' });
     if (s.status === 'paid') return res.status(400).json({ error: '已经付款了，先让 admin 撤销已付款' });
+    if (_wobJson(s.proofs, []).length) return res.status(400).json({ error: '已经付了一部分（有付款证据），不能撤销生成；传错了先把证据删掉' });
     db.prepare('DELETE FROM worker_payouts WHERE id=?').run(s.id);
     _wobLog(s.name_key, req.userName, '撤销生成付款信息', `${s.invoice_number} · $${wpay.num(s.amount)}`);
     res.json({ ok: true });
@@ -49639,6 +49704,28 @@ app.post('/api/acct/payouts/:id/check-no', requireAdmin, requirePayout, (req, re
     db.prepare('UPDATE worker_payouts SET check_no=? WHERE id=?').run(no, s.id);
     if (no !== (s.check_no || '')) _wobLog(s.name_key, req.userName, '改支票号', `${s.invoice_number} · ${s.check_no || '空'} → ${no || '空'}`);
     res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 改某一笔付款 (金额填错了 / 部分付款改成付清): { pid, amount?, full? }
+app.post('/api/acct/payouts/:id/payment', requireAdmin, requirePayout, (req, res) => {
+  try {
+    const s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(parseInt(req.params.id, 10));
+    if (!s) return res.status(404).json({ error: '找不到这条付款' });
+    const b = req.body || {}, pid = String(b.pid || '');
+    const proofs = _wobJson(s.proofs, []);
+    const legacy = s.actual_amount != null ? s.actual_amount : s.amount;
+    for (const f of proofs) if (!f.pid) Object.assign(f, { pid: '_old', amount: legacy, full: true });
+    const mine = proofs.filter(f => f.pid === pid);
+    if (!mine.length) return res.status(404).json({ error: '找不到这一笔付款' });
+    const old = { amount: Number(mine[0].amount) || 0, full: !!mine[0].full };
+    let amt = old.amount;
+    if (b.amount != null) { amt = _payActual(b.amount); if (amt == null) return res.status(400).json({ error: '金额要填对（大于 0）' }); }
+    const full = b.full != null ? !!b.full : old.full;
+    for (const f of mine) Object.assign(f, { amount: amt, full });
+    db.prepare('UPDATE worker_payouts SET proofs=? WHERE id=?').run(JSON.stringify(proofs), s.id);
+    const pp = _paySyncPaid(s.id, req.userName);
+    _wobLog(s.name_key, req.userName, '改付款金额', `${s.invoice_number} · 第 ${pp.list.findIndex(p => p.pid === pid) + 1} 笔 $${wpay.num(old.amount)}${old.full ? '（付清）' : '（部分）'} → $${wpay.num(amt)}${full ? '（付清）' : '（部分）'} · 一共 $${wpay.num(pp.total)} / 应付 $${wpay.num(s.amount)}`);
+    res.json({ ok: true, status: pp.full ? 'paid' : 'partial', total: pp.total });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // 付款备注 (PDF 里会带上)
@@ -49721,17 +49808,24 @@ app.get('/api/acct/payouts/invoice/:id/paid.pdf', requireAdmin, requirePayout, a
       generated: `生成 ${chiDT(new Date().toISOString())} · ${req.userName || ''}`,
       rows: v.rows.map(r => {
         const p = r.payout || {};
-        const proofs = r.status === 'paid' ? (p.proofs || []).filter(x => _payProofOk(x.file)).map(x => {
-          if (/\.pdf$/.test(x.file)) { let buf = null; try { buf = fs.readFileSync(path.join(_payProofDir, x.file)); } catch (e) {} return { pdf: { buf, pages: 1 }, by: x.by, at: x.at }; }
+        // 证据带上是第几笔付款、这笔多少、付清还是部分 (部分付款的也放进去)
+        const pays = p.payments || [];
+        const proofs = pays.flatMap((pay, i) => pay.files.filter(x => _payProofOk(x.file)).map(x => {
+          const info = { by: x.by, at: x.at, pay_no: i + 1, pay_cnt: pays.length, pay_amount: pay.amount, pay_full: pay.full };
           let buf = null; try { buf = fs.readFileSync(path.join(_payProofDir, x.file)); } catch (e) {}
-          return buf ? { buf, by: x.by, at: x.at } : null;
-        }).filter(Boolean) : [];
+          if (/\.pdf$/.test(x.file)) return { pdf: { buf, pages: 1 }, ...info };
+          return buf ? { buf, ...info } : null;
+        })).filter(Boolean);
         return { key: r.key, name: r.name, amount: r.amount, formula: r.formula, method_text: r.method_text, account: r.account, status: r.status,
           reason: r.reason, paid_at: p.paid_at, paid_by: p.paid_by, check_no: p.check_no || '', note: p.note || '', proofs,
           // 实发跟发票不一样的原因: 付款时记下的金额、车补、工资调整
-          paid_amount: r.status === 'paid' && p.amount != null ? Number(p.amount) : null,
+          paid_amount: r.status !== 'paid' ? null : p.actual_amount != null ? Number(p.actual_amount) : p.amount != null ? Number(p.amount) : null,
+          actual_set: r.status === 'paid' && p.actual_amount != null,
+          // 部分付款 (还没付清): 已经付了多少、几笔
+          paid_sum: Number(p.paid_sum) || 0, pay_cnt: pays.length, partial: r.status !== 'paid' && pays.length > 0,
+          due: p.amount != null ? Number(p.amount) : null,   // 生成时的应付 (付款清单上看到的那个)
           car: r.car && r.car.days > 0 ? { days: r.car.days, rate: r.car.rate } : null,
-          adjusts: (r.adjusts || []).map(a => ({ amount: a.amount, note: a.note })) };
+          adjusts: (r.adjusts || []).map(a => ({ amount: a.amount, note: a.note, kind: a.kind || '' })) };
       }) };
     // PDF 证据: 先数一下几页 (每页一块)
     const { PDFDocument: PdfLib } = require('pdf-lib');
