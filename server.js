@@ -50309,6 +50309,18 @@ const _AIC_ENGINES = [
   { id: 'muse', label: 'Muse', ok: () => !!process.env.MUSE_API_KEY, model: () => process.env.MUSE_MODEL || 'muse-spark-1.3',
     url: () => process.env.MUSE_API_URL || 'https://api.meta.ai/v1/chat/completions', key: () => process.env.MUSE_API_KEY },
 ];
+// 新员工入职页面登记的: 名字 (员工档案 / Gusto / 收款人)、Gusto 入职邮件走到哪一步、银行信息邮件里的账号尾号
+function _aicOnboard(r, p) {
+  const o = { names: _proofNames({ worker_name: r.name, pay_text: p.pay_text || '', name_key: r.key }).map(n => `${n.src}：${n.name}`), gusto: [], bank: [] };
+  try {
+    for (const ev of db.prepare("SELECT kind, name, date, detail FROM gusto_email_events WHERE worker_key=? ORDER BY date").all(r.key)) {
+      const lab = (wob.EMAIL_KIND_LABEL || {})[ev.kind] || ev.kind, d = _wobJson(ev.detail, {}) || {};
+      if (/^bank/.test(ev.kind)) o.bank.push(`${ev.date} ${lab}${d.acct ? ' 账号尾号 ' + d.acct : ''}${d.error ? '（' + d.error + '）' : ''}`);
+      else o.gusto.push(`${ev.date} ${lab}`);
+    }
+  } catch (e) {}
+  return o;
+}
 function _aicFacts(id) {
   const v = _payRows(_payInvoices('AND id=?', [id]))[0];
   if (!v) return null;
@@ -50318,6 +50330,7 @@ function _aicFacts(id) {
     const person = { n: ri + 1, name: r.name, status: r.status === 'paid' ? '已付清' : pays.length ? '部分付款' : r.status === 'generated' ? '已生成没付' : '还没生成',
       invoice_amount: r.amount, formula: r.formula || '', due: p.amount != null ? Number(p.amount) : null, actual_recorded: p.actual_amount != null ? Number(p.actual_amount) : null,
       method: r.method_text || '', account_on_file: r.account || '', check_no: p.check_no || '', paid_at: p.paid_at || '', note: p.note || '',
+      onboarding: _aicOnboard(r, p),
       car: r.car && r.car.days > 0 ? `${r.car.days} 天 × $${r.car.rate}` : '', rule: r.rule ? r.rule.note : '',
       adjusts: (r.adjusts || []).map(a => `${a.amount > 0 ? '+' : ''}${a.amount} ${a.note || ''}`.trim()),
       payments: pays.map((pay, i) => ({ no: i + 1, amount: pay.amount, full: !!pay.full, by: pay.by, at: String(pay.at || '').slice(0, 16), screenshots: [] })) };
@@ -50348,10 +50361,13 @@ function _aicPrompt(facts, imgs) {
 checks 是固定的 6 项，每项 s 是颜色：ok=没问题，warn=要人看一下，bad=有问题，na=没法查（比如没截图、系统没记账号）；t 是 10 字以内的说明，ok 的可以留空：
 - amount 金额：截图金额 vs 记的这笔 / 应付
 - payee 收款人：截图收款人是不是这个员工
-- account 账号：截图账号尾号 / 电话 / 支票号 vs account_on_file、check_no
+- account 账号：截图账号尾号 / 电话 / 支票号 vs account_on_file、check_no、onboarding（新员工入职页面登记的）。
+  付 Gusto 的人系统里不记银行账号，钱是 Gusto 按员工自己在 Gusto 填的银行信息付的：onboarding.gusto 里有「可以付款 / 入职完成」就算 ok，t 写「Gusto 已入职」；没有才是 warn。onboarding.bank 里有银行信息有误的邮件要写出来。
+  Gusto 截图上的银行尾号一般是我们公司付款用的账户，每个人都一样，不算重复、也不算对不上。
 - proof 凭证：是不是付款成功的凭证（不是待处理 / 失败 / 收款页面），该有截图的有没有
 - date 日期：付款日期合不合理
-- dup 重复：同一张截图或同一个收款账号是不是也用在别人身上
+- dup 重复：同一张截图或同一个收款账号是不是也用在别人身上（Gusto 截图上我们公司的付款账户尾号相同不算）
+- payee 收款人：跟 onboarding.names 里任何一个是同一个人就算 ok（例：付款信息收款人、员工档案、Gusto 邮件里的名字），t 写对上的来源
 写法要求：
 - 金额只写在 amount 里，issues 里不要再写金额。
 - issues 只写真的有问题、需要人去看的；「合理」「无误」「对得上」这种不要写；不要解释推算过程；同一个问题只写一条。
@@ -50378,7 +50394,7 @@ async function _aicRun(eng, facts, imgs) {
           : { type: 'image', source: { type: 'base64', media_type: i.mt, data: i.buf.toString('base64') } });
       }
       content.push({ type: 'text', text: prompt });
-      const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', signal: ctl.signal,
+      const r = await fetch(process.env.ANTHROPIC_API_URL || 'https://api.anthropic.com/v1/messages', { method: 'POST', signal: ctl.signal,
         headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
         body: JSON.stringify({ model: eng.model(), max_tokens: 8000, messages: [{ role: 'user', content }] }) });
       const b = await r.json().catch(() => ({}));
