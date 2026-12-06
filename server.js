@@ -17318,6 +17318,132 @@ app.post('/api/apply/verify-code', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ── 同一个手机号只能一个人用 ──────────────────────────────────────────────
+// 提交前查这个号码在员工档案 / 之前的申请里登记过谁。名字明显一样 → 放行; 不一样 →
+// 让 Claude 看这次上传的证件 (和档案里之前登记的证件) 判断是不是同一个人 (拼写小错、
+// 少写中间名、姓名顺序、重音符号都算同一个人)。是另一个人 → 禁止提交。
+// AI 不可用 (没配 key / 出错 / 拒答) 时退回按名字比: 没有一个相同的名字词就禁止。
+const APPLY_SAME_PHONE_MODEL = process.env.APPLY_SAME_PHONE_MODEL || 'claude-opus-5-5';
+function _apNameKey(s) {
+  return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/[^a-z一-鿿]+/g, ' ').trim();
+}
+function _apNameTokens(s) { return _apNameKey(s).split(' ').filter(t => t.length >= 2); }
+// 名字明显是同一个: 完全一样, 或短的那个的每个词都在长的里 (少写中间名 / 顺序不同)
+function _apNamesClearlySame(a, b) {
+  const ka = _apNameKey(a), kb = _apNameKey(b);
+  if (!ka || !kb) return false;
+  if (ka === kb) return true;
+  const ta = _apNameTokens(a), tb = _apNameTokens(b);
+  const [short, long] = ta.length <= tb.length ? [ta, new Set(tb)] : [tb, new Set(ta)];
+  return short.length >= 2 && short.every(t => long.has(t));
+}
+// 这个号码在档案里登记过的人: 员工档案 (含备用号码) + 之前的申请; 以及以前 AI 从这些申请证件上读出的姓名
+function _apPhoneOnFile(phone) {
+  const n10 = v => { const d = String(v || '').replace(/\D/g, ''); return d.length > 10 ? d.slice(-10) : d; };
+  const key = n10(phone);
+  if (key.length < 7) return null;
+  const parseArr = v => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch (_) { return []; } };
+  const names = [];
+  for (const e of db.prepare('SELECT first_name, middle_name, last_name, phone, extra_phones FROM employees').all()) {
+    if (![e.phone, ...parseArr(e.extra_phones)].some(p => n10(p) === key)) continue;
+    const nm = [e.first_name, e.middle_name, e.last_name].filter(Boolean).join(' ').trim();
+    if (nm) names.push(nm);
+  }
+  const subs = db.prepare('SELECT id, name, phone FROM applicant_submissions ORDER BY id DESC').all().filter(s => n10(s.phone) === key);
+  for (const s of subs) if (s.name) names.push(s.name);
+  const idNames = [];
+  let priorDoc = null;
+  const docStmt = db.prepare('SELECT doc_type, file_path, ai_text FROM applicant_docs WHERE submission_id=?');
+  const rank = { ead_front: 0, cnid_front: 1, ssn_front: 2 };
+  for (const s of subs) {
+    for (const d of docStmt.all(s.id)) {
+      try { const j = JSON.parse(d.ai_text || 'null'); const nm = j && j.parsed && j.parsed.fields && j.parsed.fields.name; if (nm) idNames.push(String(nm)); } catch (_) {}
+      if (d.doc_type in rank && (!priorDoc || rank[d.doc_type] < rank[priorDoc.doc_type])) priorDoc = d;
+    }
+    if (priorDoc && priorDoc.doc_type === 'ead_front') break;   // 最近一份有 EAD 的申请就够了
+  }
+  if (!names.length && !idNames.length) return null;
+  return { names: [...new Set(names)], idNames: [...new Set(idNames)], priorDoc };
+}
+// 读存储里的证件图给 Claude: HEIC 转 JPEG; 不是图片或超过 5MB 就不发
+async function _apLoadImageBlock(key) {
+  let buf = decryptFileBuf(await storage.getBuffer(storage.normalizeKey(key)));   // 新上传的还没加密, 原样返回
+  let mime = _sniffImageMime(buf);
+  if (mime === 'image/heic') {
+    const heicConvert = require('heic-convert');
+    buf = Buffer.from(await heicConvert({ buffer: buf, format: 'JPEG', quality: 0.85 }));
+    mime = 'image/jpeg';
+  }
+  if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(mime) || buf.length > 5 * 1024 * 1024) return null;
+  return { type: 'image', source: { type: 'base64', media_type: mime, data: buf.toString('base64') } };
+}
+// Claude 判断这次提交的人和档案里的是不是同一个人。返回 {same_person, new_id_name, reason}, 不可用时 null
+async function _apAiSamePerson({ newName, newImg, priorImg, onFile }) {
+  const anthropicKey = process.env.ANTHROPIC_API_KEY;
+  if (!anthropicKey) return null;
+  const content = [];
+  if (newImg) content.push({ type: 'text', text: '图1: 这次提交上传的证件照片' }, newImg);
+  if (priorImg) content.push({ type: 'text', text: '图2: 档案里这个手机号之前登记时上传的证件照片' }, priorImg);
+  content.push({ type: 'text', text:
+`我们规定一个手机号只能一个工人使用。这个手机号以前已经登记过, 请判断这次提交的人和以前登记的是不是同一个人。
+
+这次提交时填写的姓名: ${newName}
+档案里这个手机号登记过的姓名: ${onFile.names.join(' | ') || '(无)'}
+以前从档案证件上读出的姓名: ${onFile.idNames.join(' | ') || '(无)'}
+
+判断规则:
+- 以证件上印的姓名为准, 读出图1证件上的姓名填到 new_id_name (没有图或读不清就填空字符串)。
+- 拼写小错、少写或多写中间名、姓和名顺序不同、带不带重音符号、大小写不同, 都算同一个人。
+- 证件上或填写的是另一个人的姓名 (姓和名都对不上) 就是不同的人。
+- reason 用一句中文说明依据。` });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 60000);
+  try {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST', signal: ctrl.signal,
+      headers: { 'content-type': 'application/json', 'x-api-key': anthropicKey, 'anthropic-version': '2023-06-01',
+        'anthropic-beta': 'server-side-fallback-2026-07-01' },
+      body: JSON.stringify({
+        model: APPLY_SAME_PHONE_MODEL, max_tokens: 8000,
+        fallbacks: 'default',   // 万一被安全分类误拒, 服务器自动换模型重跑
+        output_config: { format: { type: 'json_schema', schema: {
+          type: 'object', additionalProperties: false,
+          properties: { same_person: { type: 'boolean' }, new_id_name: { type: 'string' }, reason: { type: 'string' } },
+          required: ['same_person', 'new_id_name', 'reason'] } } },
+        messages: [{ role: 'user', content }],
+      }),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) { console.warn('[apply-same-phone] Claude API', r.status, (body.error && body.error.message) || ''); return null; }
+    if (body.stop_reason !== 'end_turn') { console.warn('[apply-same-phone] stop_reason=' + body.stop_reason); return null; }
+    const text = (body.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+    const j = JSON.parse(text);
+    return typeof j.same_person === 'boolean' ? j : null;
+  } catch (e) { console.warn('[apply-same-phone] AI check failed:', e.message); return null; }
+  finally { clearTimeout(timer); }
+}
+// 返回空字符串 = 可以提交; 否则是给提交人看的错误
+async function _apSamePhoneCheck({ phone, name, files, staff }) {
+  const onFile = _apPhoneOnFile(phone);
+  if (!onFile) return '';
+  const all = [...onFile.names, ...onFile.idNames];
+  if (all.some(n => _apNamesClearlySame(name, n))) return '';
+  const newDoc = (files.ead_front || files.cnid_front || files.ssn_front || [])[0];
+  let newImg = null, priorImg = null;
+  try { if (newDoc) newImg = await _apLoadImageBlock(newDoc.key || newDoc.filename || newDoc.path); } catch (e) { console.warn('[apply-same-phone] new image:', e.message); }
+  try { if (onFile.priorDoc) priorImg = await _apLoadImageBlock(onFile.priorDoc.file_path); } catch (e) { console.warn('[apply-same-phone] prior image:', e.message); }
+  const ai = await _apAiSamePerson({ newName: name, newImg, priorImg, onFile });
+  const mine = new Set(_apNameTokens(name).filter(t => t.length >= 3));
+  const same = ai ? ai.same_person : all.some(n => _apNameTokens(n).some(t => mine.has(t)));
+  console.log(`[apply-same-phone] phone=${phone} name="${name}" on_file=${JSON.stringify(all)} ai=${ai ? JSON.stringify(ai) : 'n/a'} → ${same ? 'allow' : 'BLOCK'}`);
+  if (same) return '';
+  const who = staff ? `（档案上登记的是：${onFile.names[0] || onFile.idNames[0]}）` : '';
+  return `这个手机号已经登记在另一个人名下${who}，不能重复使用，每个人必须用自己的手机号。` +
+    ' / This phone number is already registered to another person. Each worker must use their own phone number.' +
+    ' / Este número ya está registrado a otra persona. Cada trabajador debe usar su propio número de teléfono.';
+}
+
 // PUBLIC: submit the application (multipart) — name/phone/email/position + doc photos.
 // Requires BOTH phone and email to have a verified OTP for the submitted values.
 app.post('/api/apply/submit', applicantDocUpload.fields([
@@ -17327,7 +17453,7 @@ app.post('/api/apply/submit', applicantDocUpload.fields([
   { name: 'ead_back', maxCount: 1 },
   { name: 'cnid_front', maxCount: 1 },   // 中国申请: 身份证正反面代替 SSN/EAD
   { name: 'cnid_back', maxCount: 1 },
-]), (req, res) => {
+]), async (req, res) => {
   try {
     const token = String(req.query.t || req.body.t || '');
     const p = _partnerByApplyToken(token);
@@ -17364,6 +17490,14 @@ app.post('/api/apply/submit', applicantDocUpload.fields([
     const files = req.files || {};
     const docErr = _applyDocsMissing(country, files);
     if (docErr) return res.status(400).json({ error: docErr });
+    // 同一个手机号已经登记在另一个人名下 → 禁止提交, 刚上传的证件照删掉
+    const samePhoneErr = await _apSamePhoneCheck({ phone, name, files, staff });
+    if (samePhoneErr) {
+      for (const arr of Object.values(files)) for (const f of (arr || [])) {
+        storage.deleteObject(f.key || f.filename || f.path).catch(() => {});
+      }
+      return res.status(409).json({ error: samePhoneErr });
+    }
     const r = db.prepare(`INSERT INTO applicant_submissions
       (partner_id, partner_name, name, phone, email, position, phone_verified, email_verified,
        address1, address2, city, state, zip, address_verified, apply_state, country, user_agent, entered_by)
