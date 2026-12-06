@@ -50180,7 +50180,10 @@ app.get('/api/acct/onboarding-containers/:id', requireAdmin, requireWobView, (re
     const hideMoney = !['admin', 'accounting', 'staff'].includes(req.userRole);
     const containers = (prof.container_items || []).map(c => {
       const k = _cpaKey(c.container_no), got = byNo.get(k), ag = asg.get(k);
+      const up = c.unit_price === '' || c.unit_price == null ? null : Number(c.unit_price);
+      const bill = hideMoney ? null : c.total != null && c.total !== '' ? Number(c.total) : up != null ? up * (Number(c.qty) || 1) : null;
       return { no: String(c.container_no || '').trim(), type: c.line_type === 'load' ? '装' : '卸', qty: Number(c.qty) || 1,
+        bill_unit: hideMoney ? null : up, bill: bill != null && isFinite(bill) ? Math.round(bill * 100) / 100 : null,
         names: got ? got.names : [], names_from: ag && (ag.names || []).length ? 'assign' : got ? 'invoice' : '',
         price: hideMoney ? null : got ? Math.round(got.info.sub / (Number(c.qty) || 1) * 100) / 100 : (ag && ag.price) || null,
         price_from: got ? got.info.from : ag && ag.price ? 'assign' : '', missing_price: got ? got.info.missing : !(ag && ag.price),
