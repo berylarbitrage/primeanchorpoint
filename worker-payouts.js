@@ -116,6 +116,8 @@ function buildText(x) {
     x.invoice_number,
     x.name,
     `${x.formula}=${num(x.amount)}`,
+    // 工资调整: 每笔写原因
+    ...(x.adjusts || []).map(a => `${a.amount < 0 ? '减' : '加'} $${num(Math.abs(a.amount))}: ${a.note}`),
     ...pay,
   ].filter(s => s != null && String(s).trim() !== '').join('\n');
 }
