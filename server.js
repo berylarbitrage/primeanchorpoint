@@ -48333,6 +48333,23 @@ app.get('/api/acct/onboarding', requireAdmin, requireWobView, (req, res) => {
     }
     const invoices = [...invMap.values()].map(({ keys, ...x }) => x)
       .sort((a, b) => ((b.unsettled + b.progress) - (a.unsettled + a.progress)) || a.company.localeCompare(b.company) || a.invoice_number.localeCompare(b.invoice_number));
+    // 这周的整柜计费发票 (Nexware 柜子) 一个人都算不出来的: 也列出来, 写清楚为什么
+    try {
+      for (const r of db.prepare(`SELECT id, invoice_number, company_name, period_start, period_end, invoice_date, status, profile_json FROM invoices
+          WHERE profile_json LIKE '%"invoice_mode":"container"%'`).all()) {
+        const end = String(r.period_end || r.invoice_date || '').slice(0, 10);
+        if (invMap.has(r.id) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || wob.weekStart(end) !== week) continue;
+        const prof = _wobJson(r.profile_json, {}) || {};
+        const cs = Array.isArray(prof.container_items) ? prof.container_items : [];
+        const issue = String(r.status || '') === 'draft' ? '还是草稿：发出去以后才算'
+          : !cs.length ? '发票上没有柜子行'
+          : !_payContainerItems(prof).length ? `${cs.length} 个柜子都没写工人：在发票里给柜子加工人，或者扫码审核里填工人名字`
+          : '算不出工资';
+        invoices.push({ id: r.id, invoice_number: r.invoice_number || '', company: r.company_name || '', period_start: String(r.period_start || '').slice(0, 10),
+          period_end: end, state: '', workers: 0, new: 0, new_open: 0, settled: 0, progress: 0, unsettled: 0, review: 0, state_bad: 0, total: null, review_people: 0, review_system: 0,
+          containers: cs.length, issue });
+      }
+    } catch (e) {}
     // 选了发票才列人: 这张发票上的所有人, 新人排前面
     const invId = parseInt(req.query.invoice, 10) || 0;
     const invSel = view === 'week' && invId ? (invoices.find(x => x.id === invId) || null) : null;
