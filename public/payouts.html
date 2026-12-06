@@ -256,19 +256,22 @@ function rowHtml(v, r) {
   else {
     body = `<pre class="txt">${esc(p.pay_text)}</pre>`;
     if (r.stale) body += `<div class="warn">⚠ 生成之后付款信息改了（账号 / 工时），点上面「⚡ 生成这张」更新<pre class="txt" style="margin-top:.3rem;background:#fff">${esc(r.text)}</pre></div>`;
-    if (r.status === 'paid') body += `<div class="muted" style="color:#166534">✓ ${esc(p.paid_by)} ${esc(fmtTime(p.paid_at))} 确认已付</div>`;
+    if (r.status === 'paid') body += `<div class="muted" style="color:#166534">✓ ${esc(p.paid_by)} ${esc(fmtTime(p.paid_at))} 确认已付${p.check_no ? ` · 支票号 <b>${esc(p.check_no)}</b>` : ''}</div>`;
     else body += `<div class="muted">生成：${esc(p.generated_by)} ${esc(fmtTime(p.generated_at))}${COPIED.has(p.id) ? ' · <b style="color:#0369a1">已复制</b>' : ''}</div>`;
     const thumbs = (p.proofs || []).map(f => `<span class="th"><img src="/api/acct/payouts/proof/${esc(f.file)}" title="${esc(f.by)} ${esc(fmtTime(f.at))}" onclick="viewImg(this.src)">${D.can_undo ? `<button title="删掉这张（删光了就回到待付款）" onclick="delProof(${p.id},'${esc(f.file)}')">×</button>` : ''}</span>`).join('');
     if (thumbs) body += `<div class="thumbs">${thumbs}</div>`;
+    // 付支票的: 先填这次的支票号, 再上传支票照片才算已付
+    const chk = hasCheck(p.pay_method);
     acts = `<button class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-green'} btn-sm" onclick="copyOne(${p.id})">📋 复制</button>
-      <label class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-blue'} btn-sm" style="cursor:pointer">📷 ${r.status === 'paid' ? '补传截图' : '上传付款截图 = 已付'}<span style="font-weight:400;opacity:.85">（可拖进来）</span><input type="file" accept="image/*" multiple style="display:none" onchange="upload(${p.id},this)"></label>
+      ${chk ? `<span style="display:inline-flex;align-items:center;gap:.2rem;font-size:.78rem;font-weight:700;color:#92400e">支票号<input id="ck${p.id}" inputmode="numeric" placeholder="必填" value="${esc(p.check_no || '')}" style="width:110px;font-size:.78rem;padding:.2rem .4rem;${p.check_no ? '' : 'border-color:#f59e0b'}" onchange="saveCheckNo(${p.id},this.value)"></span>` : ''}
+      <label class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-blue'} btn-sm" style="cursor:pointer">📷 ${r.status === 'paid' ? '补传' + (chk ? '照片' : '截图') : chk ? '上传支票照片 = 已付' : '上传付款截图 = 已付'}<span style="font-weight:400;opacity:.85">（可拖进来）</span><input type="file" accept="image/*" multiple style="display:none" onchange="upload(${p.id},this)"></label>
       ${r.status === 'generated' ? `<button class="btn btn-outline btn-sm" onclick="cancelGen(${p.id})">↩ 撤销生成</button>` : ''}
       <input placeholder="备注（会写进 PDF）" value="${esc(p.note)}" style="flex:1;min-width:120px;font-size:.76rem;padding:.2rem .4rem" onchange="saveNote(${p.id},this.value)">`;
   }
   const drop = p && (r.status === 'generated' || r.status === 'paid')
     ? ` ondragover="dragOn(event,this)" ondragleave="if(!this.contains(event.relatedTarget))dragOff(this)" ondrop="dropOn(event,this,${p.id})"` : '';
   return `<div class="row ${r.status}"${drop}>
-    ${drop ? '<div class="drophint">📷 松手上传付款截图</div>' : ''}
+    ${drop ? `<div class="drophint">📷 松手上传${hasCheck(p.pay_method) ? '支票照片' : '付款截图'}</div>` : ''}
     <div class="top"><span class="pill ${ST_CLS[r.status]}">${ST_LABEL[r.status]}</span><span class="nm">${esc(r.name)}</span>
       <span class="muted">${esc(r.method_text || D.method_label[r.method] || r.method || '')}</span><span class="amt">${money(amt)}</span></div>
     ${body}
@@ -336,13 +339,24 @@ function dropOn(ev, el, id) {
   if (!files.length) return toast('只能拖图片', true);
   uploadFiles(id, files);
 }
+const hasCheck = m => String(m || '').split('+').includes('check');
+async function saveCheckNo(id, v) {
+  const r = findPayout(id);
+  if (!r || r.payout.status !== 'paid') { if (r) r.payout.check_no = v.replace(/\D/g, ''); return; }   // 还没付的: 上传支票照片时一起存
+  const j = await api(`/api/acct/payouts/${id}/check-no`, { method: 'POST', body: { check_no: v } });
+  if (j.error) { toast(j.error, true); return load(); }
+  toast('✓ 支票号改好了'); load();
+}
 async function uploadFiles(id, files) {
   if (!files.length) return;
+  const r = findPayout(id), inp = document.getElementById('ck' + id);
+  const check_no = inp ? inp.value.replace(/\D/g, '') : '';
+  if (r && hasCheck(r.payout.pay_method) && !check_no) { if (inp) inp.focus(); return toast('付支票：先填支票号，再上传支票照片', true); }
   let n = 0;
   for (const f of files) {
     try {
       const data = await shrinkImage(f);
-      const j = await api(`/api/acct/payouts/${id}/proof`, { method: 'POST', body: { data } });
+      const j = await api(`/api/acct/payouts/${id}/proof`, { method: 'POST', body: { data, check_no } });
       if (j.error) { toast(j.error, true); break; }
       n++;
     } catch (e) { toast(e.message, true); break; }
