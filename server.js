@@ -47420,7 +47420,9 @@ for (const col of ["gusto_ok INTEGER DEFAULT 0", "gusto_ok_by TEXT DEFAULT ''", 
   // 系统里实在没有这个人的员工档案: 备注特例 (为什么没有) 就可以不关联档案直接选付款方式
   "no_emp_note TEXT DEFAULT ''", "no_emp_by TEXT DEFAULT ''", "no_emp_at TEXT DEFAULT ''",
   // 分两种方式付: 第二种方式 + 怎么分 {type: 'fixed' 每张发票固定 $X | 'pct' 百分之 X, value}; 剩下的走 pay_method
-  "pay_method2 TEXT DEFAULT ''", "pay_split TEXT DEFAULT ''"]) {
+  "pay_method2 TEXT DEFAULT ''", "pay_split TEXT DEFAULT ''",
+  // 车补: {days: 每周几天, rate: 每天 $} (付款清单每周要再确认那一周几天)
+  "car_allow TEXT DEFAULT ''"]) {
   try { db.exec(`ALTER TABLE new_hire_onboarding ADD COLUMN ${col}`); } catch (e) {}
 }
 // 每个人的修改历史: 谁、什么时候、改了什么 (查看历史时再和发票 / 邮件这些系统事件按时间合在一起)
@@ -47714,6 +47716,7 @@ function _wobBuild() {
       inv_states: invStates, state_bad: !!(employee && employee.state_bad),
       pay_method: s.pay_method || '', pay_note: s.pay_note || '', suggest,
       pay_method2: s.pay_method && s.pay_method2 ? s.pay_method2 : '', pay_split: s.pay_method && s.pay_method2 ? _wobJson(s.pay_split, null) : null,
+      car_allow: _wobJson(s.car_allow, null),
       zelle_accounts: _wobZelle(s).filter(z => !['cashapp', 'ach', 'check'].includes(z.type)), cashapp_accounts: _wobZelle(s).filter(z => z.type === 'cashapp'),
       ach_accounts: _wobZelle(s).filter(z => z.type === 'ach'), check_accounts: _wobZelle(s).filter(z => z.type === 'check'),
       pay_history: _wobJson(s.pay_history, []), pay_since: s.pay_since || '',
@@ -48078,6 +48081,7 @@ function _wobPendingChanges() {
       if (b.unapprove) out.items.push(`撤销通过：${{ employee: '员工档案', gusto: 'Gusto 收款人', email: 'Gusto 邮件' }[b.unapprove] || b.unapprove}`);
       if (b.warehouse !== undefined) out.items.push(`仓库：${cur.warehouse || '（发票上的）'} → ${b.warehouse || '（发票上的）'}`);
       if (b.pay_note !== undefined) out.items.push(`备注：「${String(b.pay_note).slice(0, 120)}」`);
+      if (b.car_allow !== undefined) out.items.push(b.car_allow ? `车补：每周 ${b.car_allow.days} 天 × $${b.car_allow.rate}/天` : '车补：不要了');
       if (b.name !== undefined) out.items.push(`名字 → ${b.name}`);
       if (b.employee_id !== undefined) out.items.push(b.employee_id ? `关联员工档案 → ${empName(b.employee_id)}` : '取消员工档案关联');
       if (b.gusto_uuid !== undefined) out.items.push(b.gusto_uuid ? `关联 Gusto 收款人 → ${gName(b.gusto_uuid)}` : '取消 Gusto 关联');
@@ -48116,7 +48120,7 @@ function _wobPendingChanges() {
     if (out.kind === 'worker') {
       const ek = b.event_id ? (evOf(b.event_id) || {}).kind : '';
       out.step_rank = (b.employee_id !== undefined || [b.approve, b.reject].includes('employee')) ? 10
-        : b.pay_method !== undefined ? 20
+        : b.pay_method !== undefined || b.car_allow !== undefined ? 20
         : (b.zelle_accounts || b.cashapp_accounts || b.ach_accounts || b.check_accounts || [b.approve, b.reject].includes('zelle')) ? 25
         : (b.gusto_uuid !== undefined || [b.approve, b.reject].includes('gusto')) ? 30
         : b.step ? 40
@@ -48264,7 +48268,7 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       zelle_accounts: JSON.stringify(_wobZelle(cur)), pay_history: cur.pay_history || '[]', pay_since: cur.pay_since || '',
       pay_by: cur.pay_by != null ? cur.pay_by : null, pay_ok_by: cur.pay_ok_by || '', pay_ok_at: cur.pay_ok_at || '',
       no_emp_note: cur.no_emp_note || '', no_emp_by: cur.no_emp_by || '', no_emp_at: cur.no_emp_at || '',
-      pay_method2: cur.pay_method2 || '', pay_split: cur.pay_split || '' };
+      pay_method2: cur.pay_method2 || '', pay_split: cur.pay_split || '', car_allow: cur.car_allow || '' };
     const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
     const now = new Date().toISOString();
     if (b.name !== undefined) next.name = str(b.name, 120);
@@ -48498,6 +48502,20 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
         }
       }
     }
+    // 车补: 每周几天 × 每天多少钱; 也算付款方式的一部分, 别人改的要 admin 确认
+    if (b.car_allow !== undefined) {
+      let ca = '';
+      if (b.car_allow) {
+        const days = Math.round(Number(b.car_allow.days) * 10) / 10, rate = Math.round(Number(b.car_allow.rate) * 100) / 100;
+        if (!(days > 0 && days <= 7)) return res.status(400).json({ error: '车补：每周几天要填 1–7' });
+        if (!(rate > 0 && rate <= 500)) return res.status(400).json({ error: '车补：每天多少钱要填对' });
+        ca = JSON.stringify({ days, rate });
+      }
+      if (ca !== (next.car_allow || '')) {
+        next.car_allow = ca;
+        next.pay_by = req.userName || ''; next.pay_ok_by = _wobAdminOk(req); next.pay_ok_at = next.pay_ok_by ? now : '';
+      }
+    }
     if (next.pay_method2 && REG_TYPES.includes(next.pay_method2) && b.pay_method2 !== undefined
       && !_wobJson(next.zelle_accounts, []).filter(z => (z.type || 'zelle') === next.pay_method2).length) {
       return res.status(400).json({ error: next.pay_method2 === 'check' ? '第二种方式付支票，先登记支票（支票号 + 抬头 + 支票照片）' : `第二种方式付 ${REG_LABEL[next.pay_method2]}，先登记账号（带截图）` });
@@ -48547,6 +48565,8 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       const s = _wobJson(sp, {}), m1 = PM[next.pay_method] || next.pay_method, n2 = (PM[m2] || m2) + (s.acc2 ? `（${s.acc2.replace(/^ach:\d*:/, '')}）` : '');
       return s.type === 'pct' ? `${n2} ${s.value}%，剩下的走 ${m1}` : s.on === 'main' ? `${m1} 每周固定 $${s.value}，剩下的走 ${n2}` : `${n2} 每周固定 $${s.value}，剩下的走 ${m1}`;
     };
+    const carTxt = v => { const c = _wobJson(v, null); return c ? `每周 ${c.days} 天 × $${c.rate}/天` : '没有'; };
+    if (carTxt(cur.car_allow) !== carTxt(next.car_allow)) logs.push(['车补', `${carTxt(cur.car_allow)} → ${carTxt(next.car_allow)}`]);
     if (splitTxt(cur.pay_method2, cur.pay_split) !== splitTxt(next.pay_method2, next.pay_split))
       logs.push(['分两种方式付', `${splitTxt(cur.pay_method2, cur.pay_split)} → ${splitTxt(next.pay_method2, next.pay_split)}`]);
     const zl = v => { const a = _wobJson(v, []); return a.length ? a.map(z => `${z.type === 'cashapp' ? 'Cash App ' : z.type === 'ach' ? 'ACH 路由 ' + z.routing + ' 账号 ' : z.type === 'check' ? '支票 #' : 'Zelle '}${z.account}（${z.name}）`).join('、') : '无'; };
@@ -48575,14 +48595,14 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       logs.push([b.checked ? '清单打勾' : '清单取消打勾', st ? st.label : b.step]);
     }
     db.prepare(`INSERT INTO new_hire_onboarding (name_key, name, phone, warehouse, pay_method, pay_note, gusto_uuid, checklist,
-        gusto_ok, gusto_ok_by, gusto_ok_at, gusto_rejected, phone_rejected, employee_id, emp_ok, emp_ok_by, emp_ok_at, emp_rejected, zelle_account, zelle_name, zelle_accounts, pay_history, pay_since, pay_by, pay_ok_by, pay_ok_at, no_emp_note, no_emp_by, no_emp_at, pay_method2, pay_split, updated_by, updated_at)
+        gusto_ok, gusto_ok_by, gusto_ok_at, gusto_rejected, phone_rejected, employee_id, emp_ok, emp_ok_by, emp_ok_at, emp_rejected, zelle_account, zelle_name, zelle_accounts, pay_history, pay_since, pay_by, pay_ok_by, pay_ok_at, no_emp_note, no_emp_by, no_emp_at, pay_method2, pay_split, car_allow, updated_by, updated_at)
       VALUES (@key, @name, @phone, @warehouse, @pay_method, @pay_note, @gusto_uuid, @checklist,
-        @gusto_ok, @gusto_ok_by, @gusto_ok_at, @gusto_rejected, @phone_rejected, @employee_id, @emp_ok, @emp_ok_by, @emp_ok_at, @emp_rejected, @zelle_account, @zelle_name, @zelle_accounts, @pay_history, @pay_since, @pay_by, @pay_ok_by, @pay_ok_at, @no_emp_note, @no_emp_by, @no_emp_at, @pay_method2, @pay_split, @by, datetime('now'))
+        @gusto_ok, @gusto_ok_by, @gusto_ok_at, @gusto_rejected, @phone_rejected, @employee_id, @emp_ok, @emp_ok_by, @emp_ok_at, @emp_rejected, @zelle_account, @zelle_name, @zelle_accounts, @pay_history, @pay_since, @pay_by, @pay_ok_by, @pay_ok_at, @no_emp_note, @no_emp_by, @no_emp_at, @pay_method2, @pay_split, @car_allow, @by, datetime('now'))
       ON CONFLICT(name_key) DO UPDATE SET name=@name, phone=@phone, warehouse=@warehouse, pay_method=@pay_method, pay_note=@pay_note,
         gusto_uuid=@gusto_uuid, checklist=@checklist, gusto_ok=@gusto_ok, gusto_ok_by=@gusto_ok_by, gusto_ok_at=@gusto_ok_at,
         gusto_rejected=@gusto_rejected, phone_rejected=@phone_rejected, employee_id=@employee_id, emp_ok=@emp_ok, emp_ok_by=@emp_ok_by,
         emp_ok_at=@emp_ok_at, emp_rejected=@emp_rejected, zelle_account=@zelle_account, zelle_name=@zelle_name, zelle_accounts=@zelle_accounts,
-        pay_history=@pay_history, pay_since=@pay_since, pay_by=@pay_by, pay_ok_by=@pay_ok_by, pay_ok_at=@pay_ok_at, no_emp_note=@no_emp_note, no_emp_by=@no_emp_by, no_emp_at=@no_emp_at, pay_method2=@pay_method2, pay_split=@pay_split, updated_by=@by, updated_at=datetime('now')`)
+        pay_history=@pay_history, pay_since=@pay_since, pay_by=@pay_by, pay_ok_by=@pay_ok_by, pay_ok_at=@pay_ok_at, no_emp_note=@no_emp_note, no_emp_by=@no_emp_by, no_emp_at=@no_emp_at, pay_method2=@pay_method2, pay_split=@pay_split, car_allow=@car_allow, updated_by=@by, updated_at=datetime('now')`)
       .run({ key, ...next, by: req.userName || '' });
     for (const [action, detail] of logs) _wobLog(key, req.userName, action, detail);
     if (b.reject === 'step') _wobCascadeAfter(key, req.userName, ['accepted', 'ready'], '第一步没通过');
@@ -49113,6 +49133,11 @@ db.exec(`CREATE TABLE IF NOT EXISTS worker_payouts (
 )`);
 // 付支票的: 这次付款的支票号 (付款时填, 和支票照片一起才算已付款)
 try { db.exec("ALTER TABLE worker_payouts ADD COLUMN check_no TEXT DEFAULT ''"); } catch (e) {}
+// 车补每周确认: 这个人这一周车补几天 (入职页填的每周天数是默认, 每周都要在付款清单确认一次)
+db.exec(`CREATE TABLE IF NOT EXISTS worker_car_weeks (
+  name_key TEXT NOT NULL, week TEXT NOT NULL, days REAL DEFAULT 0, rate REAL DEFAULT 0,
+  by TEXT DEFAULT '', at TEXT DEFAULT '', PRIMARY KEY (name_key, week)
+)`);
 const _payHasCheck = m => String(m || '').split('+').includes('check');
 const _payProofDir = path.join(dataDir, 'payout-proofs');
 try { fs.mkdirSync(_payProofDir, { recursive: true }); } catch (e) {}
@@ -49175,6 +49200,11 @@ function _payRows(invs) {
           weekly.get(k).push({ id: v.id, end: v.period_end, amount: wpay.itemsAmount(p.items).amount });
         }
       for (const arr of weekly.values()) arr.sort((a, b) => a.end.localeCompare(b.end) || a.id - b.id);
+      // 车补加在这周第一张发票上: 每周固定额度也要把它算进去
+      for (const [k, arr] of weekly) {
+        const [nk, wk] = k.split('|'), w = byKey.get(nk), c = carWeeks.get(k);
+        if (w && w.car_allow && c && c.days > 0 && arr[0]) arr[0].amount += c.days * c.rate;
+      }
     }
     return weekly.get(key + '|' + week) || [];
   };
@@ -49183,10 +49213,33 @@ function _payRows(invs) {
     for (const x of weekOf(key, week)) { if (x.id === invId) return left; left = Math.max(0, left - Math.min(left, x.amount)); }
     return left;
   };
+  // 车补: 这一周确认过的天数
+  const carWeeks = new Map();
+  { const weeks = [...new Set(invs.map(v => v.week).filter(Boolean))];
+    for (let i = 0; i < weeks.length; i += 500) {
+      const part = weeks.slice(i, i + 500);
+      for (const c of db.prepare(`SELECT * FROM worker_car_weeks WHERE week IN (${part.map(() => '?').join(',')})`).all(...part)) carWeeks.set(c.name_key + '|' + c.week, c);
+    } }
   for (const v of invs) {
     v.rows = v.people.map(p => {
       const w = byKey.get(p.key);
-      const { amount, formula } = wpay.itemsAmount(p.items);
+      let { amount, formula } = wpay.itemsAmount(p.items);
+      // 车补每周一次, 加在这一周第一张发票上; 每周要确认这周几天 (没确认不能生成)
+      let car = null;
+      const ca = w && w.car_allow;
+      if (ca && ca.rate > 0) {
+        const wk = weekOf(p.key, v.week);
+        if (!wk.length || wk[0].id === v.id) {
+          const c = carWeeks.get(p.key + '|' + v.week);
+          car = { week: v.week, default_days: ca.days, rate: c ? c.rate : ca.rate, days: c ? c.days : null, by: c ? c.by : '', at: c ? c.at : '',
+            other_invoices: Math.max(0, wk.length - 1) };
+          if (c && c.days > 0) {
+            const add = Math.round(c.days * c.rate * 100) / 100;
+            amount = Math.round((amount + add) * 100) / 100;
+            formula = `${formula}+车补$${wpay.num(c.rate)}*${wpay.num(c.days)}`;
+          }
+        }
+      }
       const main = w ? (w.pay_method || (w.gusto && w.gusto.link ? 'gusto' : '')) : '';
       const accsOf = m => !w ? [] : m === 'zelle' ? w.zelle_accounts : m === 'cashapp' ? w.cashapp_accounts : m === 'ach' ? w.ach_accounts : m === 'check' ? w.check_accounts : [];
       // 分两种方式付: 按固定金额 (每周) / 比例拆成两段, 每段自己的收款账号
@@ -49211,11 +49264,12 @@ function _payRows(invs) {
       else if (parts.some(pt => REG_TYPES.includes(pt.method) && !pt.accounts.length))
         reason = `${parts.filter(pt => REG_TYPES.includes(pt.method) && !pt.accounts.length).map(pt => (parts.length > 1 ? '①②'[pt.part - 1] + ' ' : '') + wpay.METHOD_LABEL[pt.method]).join(' / ')} ${parts.every(pt => pt.method === 'check' || !REG_TYPES.includes(pt.method) || pt.accounts.length) ? '登记的支票' : '收款账号'}还没审核通过`;
       else if (parts.some(pt => pt.method === 'gusto') && !gustoDone) reason = 'Gusto 入职还没走完';
+      else if (car && car.days == null) reason = '车补：这周几天还没确认';
       const text = reason ? '' : wpay.buildText({ company: v.company, period_start: v.period_start, period_end: v.period_end,
         invoice_number: v.invoice_number, name: p.name, formula, amount, method: parts[0] ? parts[0].method : main, accounts: parts[0] ? parts[0].accounts : [], parts, note: w.pay_note });
       const s = saved.get(v.id + '|' + p.key);
       const proofs = s ? _wobJson(s.proofs, []) : [];
-      return { key: p.key, name: p.name, method: method === 'skip' ? 'skip' : method, method_text: methodText, amount, formula, text, reason,
+      return { key: p.key, name: p.name, method: method === 'skip' ? 'skip' : method, method_text: methodText, amount, formula, text, reason, car,
         account: parts.map(pt => _payAccText(pt.method, pt.accounts.length ? pt.accounts : pt.all)).filter(Boolean).join('\n'),
         status: s ? s.status : method === 'skip' ? 'skip' : reason ? 'blocked' : 'ready',
         payout: s ? { id: s.id, status: s.status, pay_text: s.pay_text, amount: s.amount, pay_method: s.pay_method,
@@ -49342,6 +49396,26 @@ app.post('/api/acct/payouts/:id/cancel', requireAdmin, requirePayout, (req, res)
     if (s.status === 'paid') return res.status(400).json({ error: '已经付款了，先让 admin 撤销已付款' });
     db.prepare('DELETE FROM worker_payouts WHERE id=?').run(s.id);
     _wobLog(s.name_key, req.userName, '撤销生成付款信息', `${s.invoice_number} · $${wpay.num(s.amount)}`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 确认这个人这一周的车补天数 (0 = 这周没有车补)
+app.post('/api/acct/payouts/car', requireAdmin, requirePayout, (req, res) => {
+  try {
+    const b = req.body || {};
+    const key = String(b.key || ''), week = wob.weekStart(b.week);
+    if (!key || !week) return res.status(400).json({ error: '缺少人或周' });
+    const days = Math.round(Number(b.days) * 10) / 10;
+    if (!(days >= 0 && days <= 7) || String(b.days).trim() === '') return res.status(400).json({ error: '车补天数填 0–7' });
+    const w = _wobBuild().list.find(x => x.key === key);
+    if (!w || !w.car_allow) return res.status(400).json({ error: '这个人没有车补（去入职页加）' });
+    const paid = db.prepare(`SELECT invoice_number FROM worker_payouts WHERE name_key=? AND status='paid' AND period_end BETWEEN ? AND ?`).get(key, week, wob.addDays(week, 6));
+    const old = db.prepare('SELECT * FROM worker_car_weeks WHERE name_key=? AND week=?').get(key, week);
+    if (paid && old) return res.status(400).json({ error: `这周 ${paid.invoice_number} 已经付款了，车补改不了（先让 admin 撤销已付款）` });
+    const rate = old ? old.rate : w.car_allow.rate, by = req.userName || '', now = new Date().toISOString();
+    db.prepare(`INSERT INTO worker_car_weeks (name_key, week, days, rate, by, at) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(name_key, week) DO UPDATE SET days=excluded.days, by=excluded.by, at=excluded.at`).run(key, week, days, rate, by, now);
+    _wobLog(key, by, '确认车补', `${wpay.mmdd(week)} 这周 ${old ? old.days + ' 天 → ' : ''}${days} 天 × $${wpay.num(rate)} = $${wpay.num(days * rate)}`);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
