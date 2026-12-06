@@ -264,7 +264,7 @@ function rowHtml(v, r) {
     else body += `<div class="muted">生成：${esc(p.generated_by)} ${esc(fmtTime(p.generated_at))}${COPIED.has(p.id) ? ' · <b style="color:#0369a1">已复制</b>' : ''}</div>`;
     const thumbs = (p.proofs || []).map(f => `<span class="th">${/\.pdf$/.test(f.file)
       ? `<a href="/api/acct/payouts/proof/${esc(f.file)}" target="_blank" title="${esc(f.by)} ${esc(fmtTime(f.at))}" style="display:inline-flex;align-items:center;justify-content:center;width:56px;height:56px;border:1px solid #e5e7eb;border-radius:6px;background:#fef2f2;color:#b91c1c;font-weight:800;font-size:.78rem;text-decoration:none">📄 PDF</a>`
-      : `<img src="/api/acct/payouts/proof/${esc(f.file)}" title="${esc(f.by)} ${esc(fmtTime(f.at))}" onclick="viewImg(this.src)">`}${D.can_undo ? `<button title="删掉这张（删光了就回到待付款）" onclick="delProof(${p.id},'${esc(f.file)}')">×</button>` : ''}</span>`).join('');
+      : `<img src="/api/acct/payouts/proof/${esc(f.file)}" title="${esc(f.by)} ${esc(fmtTime(f.at))}" onclick="viewImg(this.src)">`}${canDel(f) ? `<button title="传错了？删掉这张（删光了就回到待付款）" onclick="delProof(${p.id},'${esc(f.file)}')">×</button>` : ''}</span>`).join('');
     if (thumbs) body += `<div class="thumbs">${thumbs}</div>`;
     // 付支票的: 先填这次的支票号, 再上传支票照片才算已付
     const chk = hasCheck(p.pay_method);
@@ -416,8 +416,11 @@ async function uploadFiles(id, files) {
   }
   if (n) { toast(`✓ 已上传 ${n} 个，标为已付款`); load(); }
 }
+// 能不能删这张证据: admin / 总监随时; 自己 24 小时内传的 (传错了) 也能删
+const canDel = f => D.can_del_any || (f.by === D.user && Date.now() - new Date(f.at).getTime() < (D.own_del_ms || 0));
 async function delProof(id, file) {
-  if (!confirm('删掉这张付款截图？删光了这条就回到「待付款」。')) return;
+  const r = findPayout(id), last = r && (r.payout.proofs || []).length <= 1;
+  if (!confirm(last ? '删掉这张付款证据？这是最后一张，删了这条就回到「待付款」，要重新上传。' : '删掉这张付款证据？')) return;
   const j = await api(`/api/acct/payouts/${id}/proof-delete`, { method: 'POST', body: { file } });
   if (j.error) return toast(j.error, true);
   load();
