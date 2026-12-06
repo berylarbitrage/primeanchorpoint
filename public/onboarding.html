@@ -1004,9 +1004,11 @@ function carDesc(c, w) {
 }
 // 有没有 Elogistek 以外公司的发票 (那些车补要按每周天数)
 function carOther(w) { const cs = [...(w.invoices || []).map(l => l.company), ...(w.warehouses || [])].filter(Boolean); return !cs.length || cs.some(c => !/elogist/i.test(c)) || !(w.car_hours || []).length; }
-// 每张发票的工时 / 加班 / 时薪 / 总工资 (最近 4 张)
+// 只要正在看的那张发票 (按发票看时); 不是按发票看就只给最近一张
+function curInv(w, xs) { xs = xs || []; return w.line ? xs.filter(x => x.invoice_number === w.line.invoice_number) : xs.slice(0, 1); }
+// 这张发票的工时 / 加班 / 时薪 / 总工资
 function payLinesHtml(w) {
-  const xs = w.pay_lines || [];
+  const xs = curInv(w, w.pay_lines);
   if (!xs.length) return '';
   const md = d => d ? d.slice(5).replace('-', '/') : '';
   return `<div class="paylines">${xs.map(x => `<div class="pl">
@@ -1020,7 +1022,7 @@ function rateTxt(f) { const rs = [...new Set((String(f || '').match(/\$[\d.]+(?=
 // Elogistek 每张发票: 常规 + 加班 = 工时 ÷ 8 → 天数 × $15
 // 保存了车补以后, 会计 / admin / staff 可以直接改某一周的天数 (和付款清单里改的是同一个)
 function carHoursHtml(w, k) {
-  const hs = w.car_hours || [];
+  const hs = curInv(w, w.car_hours);
   if (!hs.length) return '';
   const md = d => d ? d.slice(5).replace('-', '/') : '';
   // 车补写成「天数 × 每天车补 = 金额」, 天数和每天多少钱都能改 (admin / 会计 / staff);
@@ -1028,7 +1030,7 @@ function carHoursHtml(w, k) {
   const canEdit = k != null && ['admin', 'accounting', 'staff'].includes(D.role);
   const ed = CAR[w.key];
   const inp = (x, f, v, wd) => `<input type="number" min="0" ${f === 'days' ? 'max="7" step="1"' : 'step="0.01"'} value="${v}" style="width:${wd}px;font-size:.8rem;padding:.05rem .25rem;font-weight:700" title="${f === 'days' ? '改这一周的车补天数' : '改这一周每天的车补'}" onchange="carWeekSet(${k},'${x.week}','${f}',this.value)">`;
-  return `<div style="font-size:.78rem;margin:.1rem 0 .35rem"><div style="font-weight:700;color:#92400e">Elogistek 车补（最近 ${hs.length} 张发票）：</div>${hs.map(x => {
+  return `<div style="font-size:.78rem;margin:.1rem 0 .35rem"><div style="font-weight:700;color:#92400e">Elogistek 车补：</div>${hs.map(x => {
     const d = ed && ed.weeks && ed.weeks[x.week] || {};
     const days = d.days != null ? d.days : x.days, rate = d.rate != null ? d.rate : x.rate;
     const raw = Math.round(x.hours / 8 * 100) / 100;

@@ -47582,7 +47582,7 @@ function _wobPhoneIndex() {
 }
 
 // Zelle 账号列表 (兼容旧的单账号两列)
-// 每张发票: 常规 / 加班工时、工资算式 (时薪 × 工时) 和总工资, 最近 4 张 (同一张发票的几行合起来)
+// 每张发票: 常规 / 加班工时、工资算式 (时薪 × 工时) 和总工资 (同一张发票的几行合起来); 页面上只显示正在看的那张
 function _wobPayLines(lines) {
   const by = new Map();
   for (const l of lines || []) {
@@ -47592,7 +47592,7 @@ function _wobPayLines(lines) {
     by.set(l.invoice_id, x);
   }
   const r2 = n => Math.round(n * 100) / 100;
-  return [...by.values()].sort((a, b) => b.period_end.localeCompare(a.period_end)).slice(0, 4)
+  return [...by.values()].sort((a, b) => b.period_end.localeCompare(a.period_end))
     .map(x => ({ ...x, reg: r2(x.reg), ot: r2(x.ot), hours: r2(x.hours), amount: r2(x.amount), formula: x.formula.join('+') }));
 }
 // Elogistek 发票的车补天数: (常规 + 加班) / 8 四舍五入, 最多 7 天 (同一张发票的几行合起来);
@@ -47609,7 +47609,7 @@ function _wobCarHours(lines, key) {
     by.set(l.invoice_id, x);
   }
   const r2 = n => Math.round(n * 100) / 100;
-  return [...by.values()].sort((a, b) => b.period_end.localeCompare(a.period_end)).slice(0, 4)
+  return [...by.values()].sort((a, b) => b.period_end.localeCompare(a.period_end))
     .map(x => {
       const week = wob.weekStart(x.period_end), auto = Math.min(7, Math.round(x.hours / 8)), c = carW && carW.get(key + '|' + week);
       return { ...x, reg: r2(x.reg), ot: r2(x.ot), hours: r2(x.hours), week, auto_days: auto, days: c ? c.days : auto, rate: c ? c.rate : 15,
