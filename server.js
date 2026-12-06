@@ -45813,6 +45813,14 @@ function _referralOut(r, invMap, payNotes, weeksBy, weekNotes, linesByInv) {
     (p.merged_ids = p.merged_ids || []).push(w.id);
     if (w.hours != null) { p.own_hours = p.own_hours !== undefined ? p.own_hours : p.hours; p.hours = Math.round(((p.hours || 0) + w.hours) * 100) / 100; }
   });
+  // 换过仓库 (合并) 的: 每周按那周在哪个仓库算价 — 账期开始 ≤ 之前那个仓库最后上班那天 = 之前的仓库
+  let whHist = []; try { whHist = JSON.parse(r.wh_history || '[]') || []; } catch (e) { whHist = []; }
+  const whTr = (Array.isArray(whHist) ? whHist : []).filter(e => _refTrActive(e) && e.prev && /^\d{4}-\d{2}-\d{2}$/.test(String(e.prev.end_date || '')));
+  const weekWh = w => {
+    const d = String(w.invoice.period_start || w.invoice.invoice_date || '').slice(0, 10);
+    const e = d && whTr.find(x => d <= x.prev.end_date);
+    return e ? e.prev : null;
+  };
   // 按档算默认介绍费 (排好序后最早那周 = 第一周); 管理员确认过的按确认的金额; 这周不付 = 0
   let wi = 0;
   r.weeks.forEach(w => {
@@ -45832,7 +45840,9 @@ function _referralOut(r, invMap, payNotes, weeksBy, weekNotes, linesByInv) {
     w.ratio = w.hours == null ? w.span_eff : Math.min(w.hours, 40 * w.span_eff) / 40;
     // 没手选满周价的按默认结构自动算: 第一周 / 之后每周 (见 _referralRateStruct);
     // 第一张是两周的发票: 第 1 周按第一周价 + 第 2 周按之后价 (2475 仓库 = $25 + $12.5 = $37.5), 再按 工时/(40×周数) 折算
-    const [rf, ra] = _referralRateStruct(r);
+    const pw = weekWh(w);
+    const [rf, ra] = _referralRateStruct(pw || r);
+    if (pw) w.rate_wh = pw.warehouse_name || pw.warehouse_address || '之前的仓库';
     w.rate_auto = w.tier_eff === 'first' ? rf : ra;
     w.full_auto = w.tier_eff === 'first' ? rf + ra * (w.span_eff - 1) : ra * w.span_eff;
     w.rate_after = ra;

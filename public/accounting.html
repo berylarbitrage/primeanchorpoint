@@ -4327,7 +4327,9 @@ function renderRefList() {
       const cur = w.admin_status === 'approved' ? Number(w.admin_fee) : w.fee != null ? Number(w.fee) : Number(w.fee_default);
       const rule = w.fee_rule != null && w.admin_status !== 'rejected' && Math.abs(cur - w.fee_rule) > 0.005
         ? `<div style="font-size:.68rem;color:#dc2626;font-weight:700;white-space:nowrap">⚠ 按规则应是 ${money(w.fee_rule)}</div>` : '';
-      return mg + feeCalc0(w, n) + rule; };
+      // 换仓库前的那几周: 按之前那个仓库的价算
+      const whn = w.rate_wh ? `<div style="font-size:.68rem;color:#7c3aed;white-space:nowrap">按换仓库前（${esc(w.rate_wh)}）的价算</div>` : '';
+      return mg + whn + feeCalc0(w, n) + rule; };
     const feeCalc0 = (w, n) => {
       if (r.fee_unit === 'container') return `<div style="font-size:.68rem;color:${w.containers_eff == null ? '#b45309' : 'var(--g500)'};white-space:nowrap">${w.containers_eff == null
         ? `还不知道几个柜（发票里没勾柜子），填柜数`
