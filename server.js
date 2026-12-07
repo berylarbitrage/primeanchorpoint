@@ -48365,6 +48365,13 @@ function _wobBuild() {
   const cands = list.map(w => ({ key: w.key, names: [...w.invoice_names, w.name, w.gusto && w.gusto.name, w.gusto_proposal && w.gusto_proposal.name].filter(Boolean) }));
   const approved = {}, proposed = {};
   const unmatched = [], bank = [];
+  // 真的用这种方式付过款的 (付款清单里确认付了 / 传了付款截图) 才算「用过」; 只是选过、换掉的不算
+  const paidUse = {};
+  try {
+    for (const p of db.prepare("SELECT name_key, pay_method, invoice_number, period_end FROM worker_payouts WHERE status='paid' OR COALESCE(proofs,'[]') NOT IN ('','[]') ORDER BY period_end").all())
+      for (const m of String(p.pay_method || '').split('+').filter(Boolean))
+        ((paidUse[p.name_key] = paidUse[p.name_key] || {})[m] = paidUse[p.name_key][m] || []).push(`${p.invoice_number || ''}${p.period_end ? ' · ' + p.period_end : ''}`.trim());
+  } catch (e) {}
   for (const ev of events) {
     const e = { id: ev.id, kind: ev.kind, name: ev.name, date: ev.date, subject: ev.subject,
       label: /waiting for your approval/i.test(ev.subject || '') ? '填完资料，等审核 (W2)' : wob.EMAIL_KIND_LABEL[ev.kind] || ev.kind,
@@ -48421,6 +48428,7 @@ function _wobBuild() {
     const byStep = (a, b) => stepOrd(a) - stepOrd(b) || String(a.date || '').localeCompare(String(b.date || '')) || a.id - b.id;
     w.emails = (approved[w.key] || []).sort(byStep);
     w.email_proposals = (proposed[w.key] || []).sort(byStep);
+    w.pay_used = paidUse[w.key] || {};
     // 1099 / W2: 手选的为准; 没选按入职邮件来自哪个邮箱 (W2 邮箱 → W2), 再按 Gusto 合同工名册 (那是 1099 公司的)
     const mb = [...w.emails, ...w.email_proposals].filter(e => e.kind === 'accepted' || e.kind === 'ready');
     // W2: 来自 W2 邮箱, 或者是「is waiting for your approval」(W2 只有这一封)

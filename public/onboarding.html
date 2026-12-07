@@ -1117,9 +1117,11 @@ function zelleLine(w, k) {
     if ((w.cashapp_accounts || []).length) out += `<div class="muted" style="margin:-.1rem 0 .35rem">保留的 Cash App 账号：${zList(w.cashapp_accounts)}</div>`;
     if ((w.ach_accounts || []).length) out += `<div class="muted" style="margin:-.1rem 0 .35rem">保留的 ACH 账户：${zList(w.ach_accounts)}</div>`;
   }
-  if (w.pay_history.length) {
-    out += `<div class="muted" style="margin:-.1rem 0 .4rem">之前用过的付款方式（新的在前）：${w.pay_history.slice().reverse().map(h =>
-      `<span class="tag" style="background:#f5f3ff;color:#6d28d9">${esc(PM_SHORT[h.method] || h.method)}${h.zelle && h.zelle.length ? ' ' + zList(h.zelle) : ''} · ${h.since ? esc(h.since.slice(0, 10)) + ' ~ ' : '到 '}${esc((h.until || '').slice(0, 10))}</span>`).join(' ')}</div>`;
+  // 之前真的付过款的方式 (付款清单确认付了 / 传了截图); 只是选过、换掉的在「历史」里看
+  const pu = Object.entries(w.pay_used || {}).filter(([m]) => m !== w.pay_method);
+  if (pu.length) {
+    out += `<div class="muted" style="margin:-.1rem 0 .4rem">之前付过款的方式：${pu.map(([m, l]) =>
+      `<span class="tag" style="background:#f5f3ff;color:#6d28d9" title="${esc(l.join('\n'))}">${esc(PM_SHORT[m] || PM_LABEL[m] || m)} · ${l.length} 次</span>`).join(' ')}</div>`;
   }
   return out;
 }
@@ -1801,9 +1803,8 @@ async function zSave(k) {
 // 点它就是取消填写 (不是清空付款方式)
 function pmBtns(w, k, pdis, sug) {
   const editing = ZEDIT[w.key] && !ZEDIT[w.key].second && ZEDIT[w.key].type;
-  // 以前用过的方式: 用了几次、每次的时间段 (悬停看)
-  const used = {};
-  for (const h of w.pay_history || []) (used[h.method] = used[h.method] || []).push(`${h.since ? h.since.slice(0, 10) + ' ~ ' : '到 '}${(h.until || '').slice(0, 10)}`);
+  // 用过的方式: 真的用这种方式付过款 (付款清单里确认付了 / 传了付款截图) 才算; 只是选过、换掉的不算
+  const used = w.pay_used || {};
   return Object.keys(PM_LABEL).map(m => {
     const cls = editing ? (m === editing ? 'on' : m === w.pay_method ? 'cur' : '') : (w.pay_method === m ? 'on' : '');
     const click = editing ? (m === editing ? '' : m === w.pay_method ? `delete ZEDIT[D.rows[${k}].key];renderList()` : `pickPay(${k},'${m}')`)
@@ -1811,7 +1812,7 @@ function pmBtns(w, k, pdis, sug) {
     const u = used[m];
     const bdis = m === 'buyout' && D.can_edit ? '' : pdis;   // 买断不用先关联档案
     const tip = [m === 'buyout' ? '买断的员工不用付钱，付款清单里直接跳过（不用先关联员工档案）' : !hasEmp(w) ? '先关联员工档案，或备注没有档案的特例' : editing && m === w.pay_method ? '现在的付款方式，点一下取消填写' : '',
-      u ? `之前用过 ${u.length} 次：${u.join('，')}` : ''].filter(Boolean).join('\n');
+      u ? `用这种方式付过 ${u.length} 次：${u.join('，')}` : ''].filter(Boolean).join('\n');
     return `<button ${bdis} title="${esc(tip)}" class="${cls} ${sug === m && hasEmp(w) ? 'sug' : ''} ${u ? 'used' : ''}" ${click ? `onclick="${click}"` : ''}>${PM_LABEL[m]}${editing && m === w.pay_method && m !== editing ? '（现在）' : ''}${u ? `<span class="pmu">用过${u.length > 1 ? ' ' + u.length + '次' : ''}</span>` : ''}</button>`;
   }).join('');
 }
