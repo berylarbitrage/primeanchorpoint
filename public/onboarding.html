@@ -725,7 +725,7 @@ function oldRow(w, k) {
     ${rvTags(w.review_people || 0, w.review_system || 0, k)}${w.key === CUR_KEY ? '<span class="tag" style="background:#0284c7;color:#fff">👉 现在审这个人</span>' : rvWait(w.key) ? '<span class="tag" style="background:#f3f4f6;color:#6b7280">🔒 排队</span>' : ''}
     ${w.pend && w.pend.pay ? `<span class="tag" style="background:#fef3c7;color:#92400e">⏳ ${esc(PM_LABEL[w.pay_method] || '不选')} 等审批</span>` : w.pay_confirm ? `<span class="tag" style="${RV_PEOPLE}">👤 ${esc(pmFull(w))} · ${esc(w.pay_by || '别人')} 选的，等 admin 确认</span>${D.can_confirm ? `<button class="btn btn-blue btn-sm" onclick="save(${k},{approve:'pay'})">✓ 确认</button>` : ''}` : w.settled ? `<span class="tag" style="background:#dcfce7;color:#166534">✓ 已定 · ${esc(PM_LABEL[w.pay_method] || 'Gusto 已付过')}</span>`
       : w.stage === 'progress' ? `<span class="tag" style="background:#dbeafe;color:#1e40af" title="选了付款方式，步骤或审核还没做完">⏳ 进行中 · ${esc(PM_LABEL[w.pay_method] || 'Gusto')}</span>`
-      : '<span class="tag" style="background:#fef3c7;color:#92400e">付款方式待定</span>'}
+      : '<span class="tag" style="background:#fef3c7;color:#92400e">付款方式待定</span>'}${taxTag(w)}
     ${w.pay_method === 'zelle' ? `<span class="muted">Zelle ${zList(w.zelle_accounts)}</span>` : w.pay_method === 'cashapp' ? `<span class="muted">Cash App ${zList(w.cashapp_accounts)}</span>` : w.pay_method === 'ach' ? `<span class="muted">ACH ${zList(w.ach_accounts)}</span>` : ''}
     ${w.pay_method2 ? `<span class="tag" style="background:#ede9fe;color:#5b21b6" title="分两种方式付">${esc(splitDesc(w.pay_method, w.pay_method2, w.pay_split))}${ACC[w.pay_method2] && w.pay_method2 !== w.pay_method ? ' · ' + zList(accsOf(w, w.pay_method2)) : ''}</span>` : ''}
     <span class="pm" style="margin-left:auto">${pm}</span>
@@ -773,7 +773,7 @@ function card(w, k) {
         ? `<input type="checkbox" ${s.done ? 'checked' : ''} ${!D.can_approve || s.locked || (s.auto && !s.manual) || (needGustoLink(w) && !s.done) ? 'disabled' : ''} onclick="event.preventDefault();tickStep(${k},${i})">`
         : `<span style="width:16px;text-align:center;flex:none">${s.done ? '✅' : s.pending ? '🔎' : '⏳'}</span>`;
       return `<label class="step ${s.done ? 'ok' : ''}" title="${esc(s.hint)}" style="${s.locked || (needGustoLink(w) && !s.done) ? 'opacity:.45' : ''}">${box}
-        <span><b>${i + 1}.</b> <span class="t">${esc(s.label)}</span>${note}</span></label>`;
+        <span><b>${i + 1}.</b> <span class="t">${esc(stepLabel(w, s))}</span>${note}</span></label>`;
     }).join('');
     gusto = `<div class="ck" style="grid-template-columns:1fr;padding-bottom:0;border-bottom:none"><div class="row" style="margin:0">${who}${st}
         ${D.can_edit ? (() => {
@@ -804,7 +804,7 @@ function card(w, k) {
       <div>
         <div class="row" style="margin-bottom:.15rem"><span class="name">${esc(w.name)}</span>${w.line && w.is_new ? '<span class="tag" style="background:#e0f2fe;color:#075985">🆕 新</span>' : ''}${w.done ? '<span class="tag" style="background:#dcfce7;color:#166534" title="全部做完、都审核过了">✓ 已定</span>'
           : w.stage === 'progress' ? '<span class="tag" style="background:#dbeafe;color:#1e40af" title="选了付款方式，步骤或审核还没做完">⏳ 进行中</span>'
-          : '<span class="tag" style="background:#fef3c7;color:#92400e">待定</span>'}${rvTags((w.review_people || 0) + pcOf(c => c.kind === 'worker' && c.key === w.key).length, w.review_system || 0)}${w.bank_alert_open ? '<span class="tag" style="background:#fee2e2;color:#991b1b">⚠ 银行信息</span>' : ''}${w.pay_rejected ? '<span class="tag" style="background:#fee2e2;color:#991b1b">✗ 收款账号不对</span>' : ''}${w.state_bad ? `<span class="tag" style="background:#dc2626;color:#fff">⚠ 州不一致</span>` : ''}
+          : '<span class="tag" style="background:#fef3c7;color:#92400e">待定</span>'}${taxTag(w)}${rvTags((w.review_people || 0) + pcOf(c => c.kind === 'worker' && c.key === w.key).length, w.review_system || 0)}${w.bank_alert_open ? '<span class="tag" style="background:#fee2e2;color:#991b1b">⚠ 银行信息</span>' : ''}${w.pay_rejected ? '<span class="tag" style="background:#fee2e2;color:#991b1b">✗ 收款账号不对</span>' : ''}${w.state_bad ? `<span class="tag" style="background:#dc2626;color:#fff">⚠ 州不一致</span>` : ''}
           <button class="btn btn-outline btn-sm" onclick="showHistory(${k})">📜 历史</button>${D.invoice ? `<button class="btn btn-outline btn-sm" onclick="foldOne(${k})">折叠</button>` : ''}</div>
         ${alias.length ? `<div class="muted">发票上写作：${esc(alias.join(' / '))}</div>` : ''}
         <div class="muted">第一次上账单：${esc(w.first_end)}${w.later_invoices ? ` · 之后还有 ${w.later_invoices} 张` : ''}</div>
@@ -820,6 +820,7 @@ function card(w, k) {
       <div>
         <div class="lbl">怎么付${w.pend && w.pend.pay ? ' <span class="tag" style="text-transform:none;background:#fef3c7;color:#92400e">⏳ 等审批，下面可以先接着做</span>' : ''}${w.suggest && !w.pay_method ? ` <span style="text-transform:none;color:#0369a1;font-weight:400">· 建议 ${PM_LABEL[w.suggest.method] || w.suggest.method}（${esc(w.suggest.why)}）</span>` : ''}</div>
         <div class="pm" style="margin-bottom:.45rem">${pm}</div>
+        ${taxBox(w, k, pdis)}
         ${splitBox(w, k, pdis)}
         ${carBox(w, k, pdis)}
         ${payConfirm(w, k)}
@@ -1143,6 +1144,16 @@ function accBlock(w, k, m) {
   }
 }
 // 付款方式全称: 分两种方式付的写成「现金 + Zelle（Zelle 每周固定 $300，剩下的走现金）」
+// Gusto 走 1099 (合同工) 还是 W2 (员工): 手选的为准, 没选按邮件来自哪个邮箱自动判断
+const TAX_TXT = { '1099': '1099', w2: 'W2' };
+const taxTag = w => viaGusto(w) && w.gusto_tax_eff ? `<span class="tag" style="${w.gusto_tax_eff === 'w2' ? 'background:#f3e8ff;color:#6b21a8' : 'background:#dbeafe;color:#1e40af'}" title="${w.gusto_tax ? '手选的' : '按 Gusto 邮件来自哪个邮箱自动判断'}">${TAX_TXT[w.gusto_tax_eff]}${w.gusto_tax ? '' : '（自动）'}</span>` : '';
+function taxBox(w, k, dis) {
+  if (!viaGusto(w)) return '';
+  const b = (v, t) => `<button ${dis} class="${w.gusto_tax === v ? 'on' : ''}" onclick="save(${k},{gusto_tax:'${w.gusto_tax === v ? '' : v}'})">${t}</button>`;
+  const auto = w.gusto_tax ? '' : w.gusto_tax_auto ? `自动判断：<b>${TAX_TXT[w.gusto_tax_auto]}</b>（${w.gusto_tax_auto === 'w2' ? '入职邮件来自 W2 邮箱' : '入职邮件来自 1099 邮箱 / 在 1099 合同工名册里'}），不对就点一下改` : '还看不出来，选一个';
+  return `<div class="row" style="gap:.4rem;margin:-.15rem 0 .45rem;align-items:center"><span class="lbl" style="margin:0">Gusto 走</span><div class="pm" style="margin:0">${b('1099', '1099 合同工')}${b('w2', 'W2 员工')}</div>${auto ? `<span class="muted">${auto}</span>` : ''}</div>`;
+}
+const stepLabel = (w, s) => w.gusto_tax_eff === 'w2' ? s.label.replace('合同工', '员工') : s.label;
 function pmFull(w) { return (PM_LABEL[w.pay_method] || w.pay_method || '') + (w.pay_method2 ? ` + ${PM_SHORT[w.pay_method2] || w.pay_method2}（${splitDesc(w.pay_method, w.pay_method2, w.pay_split)}）` : '') + (w.car_allow ? ` · 🚗 ${carDesc(w.car_allow, w)}` : ''); }
 // 车补: 每周几天 × 每天多少钱 (付款清单每周还要确认那一周几天)
 function carDesc(c, w) {
