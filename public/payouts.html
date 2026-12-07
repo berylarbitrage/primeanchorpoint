@@ -368,7 +368,7 @@ function rowHtml(v, r) {
   else if (r.status === 'skip') body = `<div class="muted">${esc(r.reason)}</div>`;
   else if (r.status === 'ready') body = `<pre class="txt dim">${esc(r.text)}</pre><div class="muted">生成后才能复制</div>`;
   else {
-    body = `<pre class="txt">${esc(p.pay_text)}</pre>`;
+    body = `<pre class="txt">${esc((p.group || []).length ? payText(r) : p.pay_text)}</pre>`;
     if (r.stale) body += `<div class="warn">⚠ 生成之后付款信息改了（账号 / 工时），点上面「⚡ 生成这张」更新<pre class="txt" style="margin-top:.3rem;background:#fff">${esc(r.text)}</pre></div>`;
     body += groupHtml({ ...r, invoice_number: v.invoice_number, period_start: v.period_start, period_end: v.period_end });
     if (r.status === 'paid') body += `<div class="muted" style="color:#166534">✓ ${esc(p.paid_by)} ${esc(fmtTime(p.paid_at))} 确认已付${p.check_no ? ` · 支票号 <b>${esc(p.check_no)}</b>` : ''}</div>`;
@@ -528,8 +528,11 @@ async function copyText(t) {
 function payText(r) {
   const p = r.payout, g = p.group || [];
   if (!g.length) return p.pay_text;
+  // 几周一起付: 每周的付款文字都写上 (早的在前), 最后写合计
   const v = D.invoices.find(x => x.rows.includes(r)) || {};
-  return `${p.pay_text}\n\n${g.length + 1} 周一起付：\n${g.map(o => `${o.invoice_number} ${md(o.period_start)}-${md(o.period_end)} $${o.amount.toFixed(2)}`).join('\n')}\n${v.invoice_number || ''} ${md(v.period_start)}-${md(v.period_end)} $${Number(p.amount).toFixed(2)}\n合计 $${groupTotal(p).toFixed(2)}`;
+  const one = (o, inv, ps, pe, amt) => o.pay_text || `${inv} ${md(ps)}-${md(pe)} $${Number(amt).toFixed(2)}`;
+  const parts = [...g.map(o => one(o, o.invoice_number, o.period_start, o.period_end, o.amount)), one(p, v.invoice_number || '', v.period_start, v.period_end, p.amount)];
+  return `${parts.join('\n\n')}\n\n${g.length + 1} 周一起付：${[...g.map(o => `$${o.amount.toFixed(2)}`), `$${Number(p.amount).toFixed(2)}`].join(' + ')} = 合计 $${groupTotal(p).toFixed(2)}`;
 }
 async function copyOne(id) {
   const r = findPayout(id);
