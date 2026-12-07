@@ -3490,7 +3490,7 @@ async function refWeekPayReq(id, action) {
   try {
     const x = await api(`/api/acct/referral-weeks/${id}/pay-req`, { method: 'POST', body: JSON.stringify({ action }) });
     if (x && x.error) throw new Error(x.error);
-    toast({ request: '💳 已确认支付，等管理员审核', cancel: '已撤回', approve: '🛡 已审核通过，会计可以付款了', return: '已退回' }[action]);
+    toast({ request: USER.role === 'admin' ? '💳 已确认支付（管理员直接通过），可以付款了' : '💳 已确认支付，等管理员审核', cancel: '已撤回', approve: '🛡 已审核通过，会计可以付款了', return: '已退回' }[action]);
     loadRefList();
   } catch (e) { toast(e.message || '操作失败', true); }
 }
@@ -3512,7 +3512,7 @@ async function refHrBonus(id, ms, action) {
   try {
     const x = await api(`/api/acct/referrals/${id}/hr-bonus`, { method: 'POST', body: JSON.stringify(body) });
     if (x && x.error) throw new Error(x.error);
-    toast(action === 'approve' ? `✅ 已确认 ${yuan(body.amount)}` : action === 'paid' ? '💰 已记已付' : action === 'payreq' ? '💳 已确认支付，等管理员审核' : action === 'payok' ? '🛡 已审核通过，可以付款了' : '已更新');
+    toast(action === 'approve' ? `✅ 已确认 ${yuan(body.amount)}` : action === 'paid' ? '💰 已记已付' : action === 'payreq' ? (USER.role === 'admin' ? '💳 已确认支付（管理员直接通过），可以付款了' : '💳 已确认支付，等管理员审核') : action === 'payok' ? '🛡 已审核通过，可以付款了' : '已更新');
     loadRefList();
   } catch (e) { toast(e.message || '操作失败', true); }
 }
@@ -3537,7 +3537,7 @@ async function refHrBonusMulti(id, ms, action) {
       const x = await api(`/api/acct/referrals/${id}/hr-bonus`, { method: 'POST', body: JSON.stringify(body) });
       if (x && x.error) throw new Error(x.error);
     }
-    toast(action === 'approve' ? `✅ 已确认 ${yuan(total)}` : action === 'paid' ? '💰 已记已付' : action === 'payreq' ? '💳 已确认支付，等管理员审核' : action === 'payok' ? '🛡 已审核通过，可以付款了' : '已更新');
+    toast(action === 'approve' ? `✅ 已确认 ${yuan(total)}` : action === 'paid' ? '💰 已记已付' : action === 'payreq' ? (USER.role === 'admin' ? '💳 已确认支付（管理员直接通过），可以付款了' : '💳 已确认支付，等管理员审核') : action === 'payok' ? '🛡 已审核通过，可以付款了' : '已更新');
   } catch (e) { toast(e.message || '操作失败', true); }
   loadRefList();
 }

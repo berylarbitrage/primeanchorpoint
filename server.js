@@ -46939,7 +46939,9 @@ app.post('/api/acct/referral-weeks/:id/pay-req', requireAdmin, requireRole('acco
     if (w.review_status === 'rejected') return res.status(400).json({ error: '这条介绍已拒绝支付' });
     if (w.admin_status !== 'approved') return res.status(400).json({ error: '管理员确认金额后才能确认支付' });
     if (w.pay_req) return res.status(400).json({ error: '已经确认支付过了' });
-    db.prepare(`UPDATE referral_weeks SET pay_req='requested', pay_req_by=?, pay_req_at=datetime('now') WHERE id=?`).run(who, w.id);
+    // 管理员自己确认支付 = 直接审核通过 (不用再点一次审核); 会计确认支付照旧等管理员审核
+    if (req.userRole === 'admin') db.prepare(`UPDATE referral_weeks SET pay_req='approved', pay_req_by=?, pay_req_at=datetime('now'), pay_ok_by=?, pay_ok_at=datetime('now') WHERE id=?`).run(who, who, w.id);
+    else db.prepare(`UPDATE referral_weeks SET pay_req='requested', pay_req_by=?, pay_req_at=datetime('now') WHERE id=?`).run(who, w.id);
   } else if (action === 'cancel') {
     if (w.pay_req !== 'requested') return res.status(400).json({ error: '现在不是待审核状态' });
     db.prepare(`UPDATE referral_weeks SET pay_req='', pay_req_by='', pay_req_at=NULL WHERE id=?`).run(w.id);
@@ -46951,7 +46953,9 @@ app.post('/api/acct/referral-weeks/:id/pay-req', requireAdmin, requireRole('acco
     db.prepare(`UPDATE referral_weeks SET pay_req='', pay_req_by='', pay_req_at=NULL, pay_ok_by='', pay_ok_at=NULL WHERE id=?`).run(w.id);
   }
   _refPayLog(w.referral_id, 'w' + w.id, 'payreq_' + action, who, w.admin_fee, (req.body || {}).note);
-  res.json({ success: true });
+  const autoOk = action === 'request' && req.userRole === 'admin';
+  if (autoOk) _refPayLog(w.referral_id, 'w' + w.id, 'payreq_approve', who, w.admin_fee, '管理员确认支付，直接通过');
+  res.json({ success: true, approved: autoOk });
 });
 
 // 管理员确认某一周: approve 确认支付 (带金额) / reject 这周不付 / reset 撤销确认。已记付款的周不能撤销或改成不付
@@ -47247,7 +47251,9 @@ app.post('/api/acct/referrals/:id/hr-bonus', requireAdmin, requireRole('accounti
     if (!row || row.status !== 'approved') return res.status(400).json({ error: row && row.status === 'paid' ? '已经记了已付' : '管理员确认金额后才能确认支付' });
     if (action === 'payreq') {
       if (row.pay_req) return res.status(400).json({ error: '已经确认支付过了' });
-      db.prepare(`UPDATE referral_hr_bonus SET pay_req='requested', pay_req_by=?, pay_req_at=datetime('now') WHERE id=?`).run(who, row.id);
+      // 管理员自己确认支付 = 直接审核通过; 会计确认支付照旧等管理员审核
+      if (req.userRole === 'admin') db.prepare(`UPDATE referral_hr_bonus SET pay_req='approved', pay_req_by=?, pay_req_at=datetime('now'), pay_ok_by=?, pay_ok_at=datetime('now') WHERE id=?`).run(who, who, row.id);
+      else db.prepare(`UPDATE referral_hr_bonus SET pay_req='requested', pay_req_by=?, pay_req_at=datetime('now') WHERE id=?`).run(who, row.id);
     } else if (action === 'paycancel') {
       if (row.pay_req !== 'requested') return res.status(400).json({ error: '现在不是待审核状态' });
       db.prepare(`UPDATE referral_hr_bonus SET pay_req='', pay_req_by='', pay_req_at=NULL WHERE id=?`).run(row.id);
@@ -47282,6 +47288,7 @@ app.post('/api/acct/referrals/:id/hr-bonus', requireAdmin, requireRole('accounti
     db.prepare(`UPDATE referral_hr_bonus SET pay_req='', pay_req_by='', pay_req_at=NULL, pay_ok_by='', pay_ok_at=NULL WHERE referral_id=? AND milestone=?`).run(cur.id, ms);
   }
   _refPayLog(cur.id, 'hb:' + ms, action, who, action === 'approve' ? Number(b.amount) : row ? row.amount : null, b.note);
+  if (action === 'payreq' && req.userRole === 'admin') _refPayLog(cur.id, 'hb:' + ms, 'payok', who, row ? row.amount : null, '管理员确认支付，直接通过');
   auditLog('referral_hr_bonus', { userId: req.userId, userName: req.userName, ip: req.ip, connection: req.connection, headers: req.headers },
     { targetType: 'referral', targetId: cur.id, details: { milestone: ms, action, amount: b.amount } });
   res.json({ success: true });
