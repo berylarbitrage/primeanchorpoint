@@ -7606,7 +7606,8 @@ async function palletManualPush(id, force) {
     toast(r && r.locked ? 'Bintique 那边已经在付款 / 审计 / 结算，没再改' : `✅ 已推到 Bintique${r && r.order_number ? ' · 订单 ' + r.order_number : ''}`);
   } catch (e) { toast(e.message || '推送失败', true); }
   await loadPalletList(true);
-  if (document.getElementById('palletDetailModal')?.style.display !== 'none') openPalletDetail('m-' + id);
+  const dm = document.getElementById('palletDetailModal');
+  if (dm && dm.style.display !== 'none') openPalletDetail('m-' + id);
 }
 // 把审核通过、还没推到 Bintique 的手动发票全部推过去 (之前审核过的补推)
 async function palletPushAll() {
@@ -7620,6 +7621,19 @@ async function palletPushAll() {
     else toast(`推到 Bintique：成功 ${r.ok} 张${r.failed ? `，失败 ${r.failed} 张（发票详情里看原因）` : ''}${r.skipped_dup ? `，${r.skipped_dup} 张疑似重复没推` : ''}`, !!r.failed);
   } catch (e) { toast(e.message || '推送失败', true); }
   await loadPalletList(true);
+}
+// 列表里手动发票那一格: 推到 Bintique 的状态, 没推成的直接写原因 (管理员可以点重推 / 仍然推)
+function _palletManualBintiqueCell(r) {
+  const admin = USER.role === 'admin';
+  const tag = '<span style="color:var(--g400)">✍️ 手动</span> · ';
+  if (r.approval_status === 'pending') return tag + '<span style="color:#b45309">待审核，通过后推到 Bintique</span>';
+  if (r.approval_status === 'rejected') return tag + '<span style="color:var(--g400)">已驳回，不推</span>';
+  const err = r.bintique_push_error || '';
+  const link = (t, force) => admin ? ` <a onclick="event.stopPropagation();palletManualPush(${r.manual_id}${force ? ', true' : ''})" style="cursor:pointer;color:#0f4c6b;text-decoration:underline;white-space:nowrap">${t}</a>` : '';
+  if (r.bintique_order && !err) return tag + `<span style="color:#047857;font-weight:700">✓ Bintique ${r.direction === 'out' ? 'PO' : 'SO'} ${esc(r.bintique_order)}</span>`;
+  if (err.startsWith('[dup]')) return tag + `<span style="color:#b45309;font-weight:700">⚠ 没推：</span><span style="color:#b45309">${esc(err.slice(5).trim())}</span>${link('不是同一张，仍然推', true)}`;
+  if (err) return tag + `<span style="color:#b91c1c;font-weight:700">⚠ 没推到 Bintique：</span><span style="color:#b91c1c">${esc(err.replace(/^Bintique 没收下:\s*/, ''))}</span>${link('重推')}`;
+  return tag + `<span style="color:var(--g500)">还没推到 Bintique</span>${link('推过去')}`;
 }
 function _palletNeedPush(r) { return r.manual && r.approval_status === 'approved' && !r.bintique_order; }
 function _palletManualActions(r) {
@@ -7997,7 +8011,7 @@ function renderPalletList() {
     <td>${_palletPayBadge(r)}</td>
     ${_invPayCols(r)}
     <td class="inv-note">${_invPayNoteTag(r)}</td>
-    ${r.manual ? '<td colspan="3" style="color:var(--g400);font-size:.74rem">✍️ 手动添加（非 Bintique）</td>' : _palletBintiqueCols(r)}
+    ${r.manual ? `<td colspan="3" style="font-size:.74rem;max-width:340px;white-space:normal">${_palletManualBintiqueCell(r)}</td>` : _palletBintiqueCols(r)}
     <td style="white-space:nowrap">${USER.role === 'admin' && r.manual && r.approval_status === 'pending'
       ? `<button class="btn btn-sm" style="color:#047857;border-color:#a7f3d0" onclick="palletManualApprove(${r.manual_id}, 'approve')">✓ 通过</button> <button class="btn btn-sm" style="color:#b91c1c;border-color:#fecaca" onclick="palletManualApprove(${r.manual_id}, 'reject')">✗ 驳回</button> ` : ''}<button class="btn btn-sm btn-blue" onclick="openPalletDetail('${r.id}')">查看明细</button></td>
   </tr>`).join('') : '<tr><td colspan="17" style="color:var(--g400);padding:1rem">没有账单。</td></tr>';
