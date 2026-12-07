@@ -48424,7 +48424,9 @@ function _wobBuild() {
     for (const [sid, m] of Object.entries(w.manual || {})) ((m && (m.ok_by || okAdmins.has(m.by))) ? mOk : mConf)[sid] = m;
     w.checklist = wob.buildChecklist({ contractor: w.gusto && w.gusto.link ? { raw: w.gusto.raw || {} } : null,
       emails: w.emails.filter(e => e.admin_ok), confirmEmails: w.emails.filter(e => !e.admin_ok),
-      pendingEmails: w.email_proposals, manual: mOk, manualConfirm: mConf, firstPayment: w.first_payment });
+      pendingEmails: w.email_proposals, manual: mOk, manualConfirm: mConf, firstPayment: w.first_payment,
+      // W2: 收到过 W2 邮箱的入职邮件 / 「is waiting for your approval」(W2 只有这一封)
+      w2: [...w.emails, ...w.email_proposals].some(e => e.kind === 'accepted' && (e.box === 'w2' || /is waiting for your approval/i.test(e.subject || ''))) });
     const s1 = w.checklist.steps.find(s => s.id === 'added');
     w.step_confirm = s1 && s1.awaiting && mConf.added ? 1 : 0;
     w.step_by = w.step_confirm ? mConf.added.by || '' : '';

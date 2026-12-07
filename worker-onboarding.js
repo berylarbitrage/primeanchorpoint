@@ -186,8 +186,15 @@ function buildChecklist(ctx) {
   const pend = k => (ctx.pendingEmails || []).filter(e => e.kind === k).pop();
   const conf = k => k === 'added' ? ((ctx.manualConfirm || {}).added ? { by: ctx.manualConfirm.added.by, tick: true } : null)
     : (ctx.confirmEmails || []).filter(e => e.kind === k).pop();
+  // W2 员工只有一封邮件 (「… is waiting for your approval」): 两步, 收到这封就算入职完成, 没有「can now be paid」那一步
+  const w2 = !!ctx.w2;
+  if (w2 && auto.ready && !em.accepted) auto.accepted = auto.ready;
   let prevDone = true;   // 上一步做完了, 或者 director 已经通过、等 admin 确认
-  const steps = GUSTO_STEPS.map(s => {
+  const defs = w2 ? GUSTO_STEPS.filter(s => s.id !== 'ready').map(s => s.id === 'added'
+      ? { ...s, label: '在 Gusto 添加员工 (W2) 并发邀请', hint: 'Gusto → People → Add employee，填姓名和邮箱发邀请；做完回来打勾' }
+      : { ...s, label: '工人填完入职资料 (W2 就这一封邮件)', hint: '等 Gusto 邮件「… is waiting for your approval」，收到就算入职完成' })
+    : GUSTO_STEPS;
+  const steps = defs.map(s => {
     const m = s.tickable ? manual[s.id] : null;   // 后两步就算以前手动勾过也不算
     const done = !!(auto[s.id] || m);
     const c = !done ? conf(s.id) : null;
@@ -200,7 +207,7 @@ function buildChecklist(ctx) {
     prevDone = done || !!c;
     return step;
   });
-  return { steps, gusto: g, done: steps.every(s => s.done), done_count: steps.filter(s => s.done).length };
+  return { steps, w2, gusto: g, done: steps.every(s => s.done), done_count: steps.filter(s => s.done).length };
 }
 
 module.exports = {
