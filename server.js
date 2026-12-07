@@ -47895,7 +47895,9 @@ for (const col of ["gusto_ok INTEGER DEFAULT 0", "gusto_ok_by TEXT DEFAULT ''", 
   // 分两种方式付: 第二种方式 + 怎么分 {type: 'fixed' 每张发票固定 $X | 'pct' 百分之 X, value}; 剩下的走 pay_method
   "pay_method2 TEXT DEFAULT ''", "pay_split TEXT DEFAULT ''",
   // 车补: {days: 每周几天, rate: 每天 $} (付款清单每周要再确认那一周几天)
-  "car_allow TEXT DEFAULT ''"]) {
+  "car_allow TEXT DEFAULT ''",
+  // Gusto 入职走哪家: '1099' (合同工, Prime Anchor Point LLC) / 'w2' (员工, W2 公司); 空 = 按邮件来自哪个邮箱自动判断
+  "gusto_tax TEXT DEFAULT ''"]) {
   try { db.exec(`ALTER TABLE new_hire_onboarding ADD COLUMN ${col}`); } catch (e) {}
 }
 // 每个人的修改历史: 谁、什么时候、改了什么 (查看历史时再和发票 / 邮件这些系统事件按时间合在一起)
@@ -48336,6 +48338,7 @@ function _wobBuild() {
       pay_method: s.pay_method || '', pay_note: s.pay_note || '', suggest,
       pay_method2: s.pay_method && s.pay_method2 ? s.pay_method2 : '', pay_split: s.pay_method && s.pay_method2 ? _wobJson(s.pay_split, null) : null,
       car_allow: _wobJson(s.car_allow, null),
+      gusto_tax: s.gusto_tax || '',
       // Elogistek 的发票车补按工时自动算: 最近 4 张的工时 → 天数, 页面上给人看
       car_hours: _wobCarHours(p.lines, p.key),
       pay_lines: _wobPayLines(p.lines, p.key),
@@ -48417,6 +48420,10 @@ function _wobBuild() {
     const byStep = (a, b) => stepOrd(a) - stepOrd(b) || String(a.date || '').localeCompare(String(b.date || '')) || a.id - b.id;
     w.emails = (approved[w.key] || []).sort(byStep);
     w.email_proposals = (proposed[w.key] || []).sort(byStep);
+    // 1099 / W2: 手选的为准; 没选按入职邮件来自哪个邮箱 (W2 邮箱 → W2), 再按 Gusto 合同工名册 (那是 1099 公司的)
+    const mb = [...w.emails, ...w.email_proposals].filter(e => e.kind === 'accepted' || e.kind === 'ready');
+    w.gusto_tax_auto = mb.some(e => e.box === 'w2') ? 'w2' : mb.length || (w.gusto && w.gusto.link) ? '1099' : '';
+    w.gusto_tax_eff = w.gusto_tax || w.gusto_tax_auto;
     // 清单只认 admin 确认过的邮件; 别人关联、等 admin 确认的显示成「等 admin 确认」
     w.email_confirm = w.emails.filter(e => !e.admin_ok).length;
     // 第一步手动打勾也一样: admin 勾的 / admin 确认过的才算; 别人勾的等 admin 确认
@@ -48707,6 +48714,7 @@ function _wobPendingChanges() {
       if (b.unapprove) out.items.push(`撤销通过：${{ employee: '员工档案', gusto: 'Gusto 收款人', email: 'Gusto 邮件' }[b.unapprove] || b.unapprove}`);
       if (b.warehouse !== undefined) out.items.push(`仓库：${cur.warehouse || '（发票上的）'} → ${b.warehouse || '（发票上的）'}`);
       if (b.pay_note !== undefined) out.items.push(`备注：「${String(b.pay_note).slice(0, 120)}」`);
+      if (b.gusto_tax !== undefined) out.items.push(`Gusto 走 ${b.gusto_tax === 'w2' ? 'W2' : b.gusto_tax === '1099' ? '1099' : '自动判断'}`);
       if (b.car_allow !== undefined) out.items.push(b.car_allow ? `车补：每周 ${b.car_allow.days} 天 × $${b.car_allow.rate}/天` : '车补：不要了');
       if (b.name !== undefined) out.items.push(`名字 → ${b.name}`);
       if (b.employee_id !== undefined) out.items.push(b.employee_id ? `关联员工档案 → ${empName(b.employee_id)}` : '取消员工档案关联');
@@ -48913,8 +48921,9 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       zelle_accounts: JSON.stringify(_wobZelle(cur)), pay_history: cur.pay_history || '[]', pay_since: cur.pay_since || '',
       pay_by: cur.pay_by != null ? cur.pay_by : null, pay_ok_by: cur.pay_ok_by || '', pay_ok_at: cur.pay_ok_at || '',
       no_emp_note: cur.no_emp_note || '', no_emp_by: cur.no_emp_by || '', no_emp_at: cur.no_emp_at || '',
-      pay_method2: cur.pay_method2 || '', pay_split: cur.pay_split || '', car_allow: cur.car_allow || '' };
+      pay_method2: cur.pay_method2 || '', pay_split: cur.pay_split || '', car_allow: cur.car_allow || '', gusto_tax: cur.gusto_tax || '' };
     const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+    if (b.gusto_tax !== undefined) next.gusto_tax = ['1099', 'w2'].includes(b.gusto_tax) ? b.gusto_tax : '';
     const now = new Date().toISOString();
     if (b.name !== undefined) next.name = str(b.name, 120);
     // 没有员工档案的特例: 写原因就算过了第一步; 清空 = 撤销特例
@@ -49219,6 +49228,8 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       return s.type === 'pct' ? `${n2} ${s.value}%，剩下的走 ${m1}` : s.on === 'main' ? `${m1} 每周固定 $${s.value}，剩下的走 ${n2}` : `${n2} 每周固定 $${s.value}，剩下的走 ${m1}`;
     };
     const carTxt = v => { const c = _wobJson(v, null); return c ? `每周 ${c.days} 天 × $${c.rate}/天` : '没有'; };
+    const taxTxt = v => v === 'w2' ? 'W2' : v === '1099' ? '1099' : '自动';
+    if ((cur.gusto_tax || '') !== next.gusto_tax) logs.push(['Gusto 1099 / W2', `${taxTxt(cur.gusto_tax)} → ${taxTxt(next.gusto_tax)}`]);
     if (carTxt(cur.car_allow) !== carTxt(next.car_allow)) logs.push(['车补', `${carTxt(cur.car_allow)} → ${carTxt(next.car_allow)}`]);
     if (splitTxt(cur.pay_method2, cur.pay_split) !== splitTxt(next.pay_method2, next.pay_split))
       logs.push(['分两种方式付', `${splitTxt(cur.pay_method2, cur.pay_split)} → ${splitTxt(next.pay_method2, next.pay_split)}`]);
@@ -49248,14 +49259,14 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       logs.push([b.checked ? '清单打勾' : '清单取消打勾', st ? st.label : b.step]);
     }
     db.prepare(`INSERT INTO new_hire_onboarding (name_key, name, phone, warehouse, pay_method, pay_note, gusto_uuid, checklist,
-        gusto_ok, gusto_ok_by, gusto_ok_at, gusto_rejected, phone_rejected, employee_id, emp_ok, emp_ok_by, emp_ok_at, emp_rejected, zelle_account, zelle_name, zelle_accounts, pay_history, pay_since, pay_by, pay_ok_by, pay_ok_at, no_emp_note, no_emp_by, no_emp_at, pay_method2, pay_split, car_allow, updated_by, updated_at)
+        gusto_ok, gusto_ok_by, gusto_ok_at, gusto_rejected, phone_rejected, employee_id, emp_ok, emp_ok_by, emp_ok_at, emp_rejected, zelle_account, zelle_name, zelle_accounts, pay_history, pay_since, pay_by, pay_ok_by, pay_ok_at, no_emp_note, no_emp_by, no_emp_at, pay_method2, pay_split, car_allow, gusto_tax, updated_by, updated_at)
       VALUES (@key, @name, @phone, @warehouse, @pay_method, @pay_note, @gusto_uuid, @checklist,
-        @gusto_ok, @gusto_ok_by, @gusto_ok_at, @gusto_rejected, @phone_rejected, @employee_id, @emp_ok, @emp_ok_by, @emp_ok_at, @emp_rejected, @zelle_account, @zelle_name, @zelle_accounts, @pay_history, @pay_since, @pay_by, @pay_ok_by, @pay_ok_at, @no_emp_note, @no_emp_by, @no_emp_at, @pay_method2, @pay_split, @car_allow, @by, datetime('now'))
+        @gusto_ok, @gusto_ok_by, @gusto_ok_at, @gusto_rejected, @phone_rejected, @employee_id, @emp_ok, @emp_ok_by, @emp_ok_at, @emp_rejected, @zelle_account, @zelle_name, @zelle_accounts, @pay_history, @pay_since, @pay_by, @pay_ok_by, @pay_ok_at, @no_emp_note, @no_emp_by, @no_emp_at, @pay_method2, @pay_split, @car_allow, @gusto_tax, @by, datetime('now'))
       ON CONFLICT(name_key) DO UPDATE SET name=@name, phone=@phone, warehouse=@warehouse, pay_method=@pay_method, pay_note=@pay_note,
         gusto_uuid=@gusto_uuid, checklist=@checklist, gusto_ok=@gusto_ok, gusto_ok_by=@gusto_ok_by, gusto_ok_at=@gusto_ok_at,
         gusto_rejected=@gusto_rejected, phone_rejected=@phone_rejected, employee_id=@employee_id, emp_ok=@emp_ok, emp_ok_by=@emp_ok_by,
         emp_ok_at=@emp_ok_at, emp_rejected=@emp_rejected, zelle_account=@zelle_account, zelle_name=@zelle_name, zelle_accounts=@zelle_accounts,
-        pay_history=@pay_history, pay_since=@pay_since, pay_by=@pay_by, pay_ok_by=@pay_ok_by, pay_ok_at=@pay_ok_at, no_emp_note=@no_emp_note, no_emp_by=@no_emp_by, no_emp_at=@no_emp_at, pay_method2=@pay_method2, pay_split=@pay_split, car_allow=@car_allow, updated_by=@by, updated_at=datetime('now')`)
+        pay_history=@pay_history, pay_since=@pay_since, pay_by=@pay_by, pay_ok_by=@pay_ok_by, pay_ok_at=@pay_ok_at, no_emp_note=@no_emp_note, no_emp_by=@no_emp_by, no_emp_at=@no_emp_at, pay_method2=@pay_method2, pay_split=@pay_split, car_allow=@car_allow, gusto_tax=@gusto_tax, updated_by=@by, updated_at=datetime('now')`)
       .run({ key, ...next, by: req.userName || '' });
     for (const [action, detail] of logs) _wobLog(key, req.userName, action, detail);
     if (b.reject === 'step') _wobCascadeAfter(key, req.userName, ['accepted', 'ready'], '第一步没通过');
