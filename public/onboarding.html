@@ -180,8 +180,34 @@ input,select,textarea{padding:.38rem .5rem;border:1px solid var(--g300);border-r
 textarea{width:100%}
 @media (max-width:1000px){.w-main{grid-template-columns:1fr 1fr}.w-main>div:last-child{grid-column:1/-1}}
 @media (max-width:640px){.w-main{grid-template-columns:1fr}}
-#cpaBox .pill{display:inline-block;background:#e0f2fe;color:#0c4a6e;border-radius:999px;padding:.05rem .5rem;font-size:.8rem}
-#cpaBox table{border-collapse:collapse}#cpaBox th,#cpaBox td{padding:.3rem .4rem;border-bottom:1px solid #e5e7eb;text-align:left;vertical-align:middle}#cpaBox th{color:#64748b;font-weight:600;font-size:.78rem}
+#cpaBox .pill{display:inline-flex;align-items:center;gap:.2rem;background:#e0f2fe;color:#0c4a6e;border-radius:999px;padding:.05rem .5rem;font-size:.78rem;margin:.1rem .2rem .1rem 0;white-space:nowrap}
+#cpaBox .pill a{color:#64748b;text-decoration:none;font-weight:700}
+#cpaBox .pill a:hover{color:#b91c1c}
+.cpaStep{border:1px solid #e2e8f0;border-radius:10px;padding:.6rem .75rem;margin-top:.6rem;background:#fff}
+.cpaStepH{display:flex;align-items:center;gap:.5rem;font-weight:700;color:#0f4c6b;font-size:.85rem;margin-bottom:.45rem}
+.cpaStepH .n{display:inline-flex;align-items:center;justify-content:center;width:1.25rem;height:1.25rem;border-radius:50%;background:#0f4c6b;color:#fff;font-size:.72rem}
+.cpaStepH .muted{font-weight:400;font-size:.75rem}
+.cpaChips{display:flex;flex-wrap:wrap;gap:.3rem;max-height:11.5rem;overflow:auto;padding-bottom:.1rem}
+.cpaChip{display:inline-flex;align-items:center;border:1px solid #cbd5e1;border-radius:999px;padding:.15rem .6rem;font-size:.8rem;cursor:pointer;user-select:none;background:#fff;color:#334155}
+.cpaChip input{display:none}
+.cpaChip:hover{border-color:#0284c7}
+.cpaChip:has(input:checked){background:#0284c7;border-color:#0284c7;color:#fff}
+.cpaChip:has(input:checked)::before{content:'✓ ';font-weight:700}
+.cpaChip:has(input:disabled){cursor:default;opacity:.7}
+.cpaBar{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin-top:.5rem;padding-top:.5rem;border-top:1px dashed #e2e8f0}
+.cpaBar input{height:1.9rem;border:1px solid #cbd5e1;border-radius:6px;padding:0 .45rem;font-size:.82rem}
+.cpaTbl{width:100%;border-collapse:collapse;font-size:.84rem}
+.cpaTbl th{font-size:.74rem;color:#64748b;font-weight:600;text-align:left;padding:.35rem .5rem;border-bottom:1px solid #e2e8f0;background:#f8fafc}
+.cpaTbl td{padding:.4rem .5rem;border-bottom:1px solid #f1f5f9;vertical-align:middle}
+.cpaTbl tr:hover td{background:#fafcff}
+.cpaTbl td.r,.cpaTbl th.r{text-align:right;white-space:nowrap}
+.cpaTbl .no{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:700;color:#0f172a}
+.cpaTbl .typ{display:inline-block;margin-left:.3rem;font-size:.7rem;color:#475569;background:#f1f5f9;border-radius:4px;padding:0 .3rem}
+.cpaTbl input[type=number]{width:5.5rem;height:1.8rem;border:1px solid #cbd5e1;border-radius:6px;padding:0 .4rem;text-align:right}
+.cpaTbl tfoot td{border-top:2px solid #e2e8f0;border-bottom:0;font-weight:700;background:#f8fafc}
+.cpaNone{display:inline-block;font-size:.74rem;font-weight:700;color:#b91c1c;background:#fee2e2;border-radius:999px;padding:.05rem .5rem}
+.cpaFoot{display:flex;align-items:center;gap:.5rem;margin-top:.6rem}
+
 </style>
 </head>
 <body>
@@ -569,47 +595,58 @@ function cpaBody(id) {
     <button class="btn btn-outline btn-sm" style="margin-left:auto" onclick="CPA.open=!CPA.open;cpaDraw()">${CPA.open ? '收起' : '展开'}</button></div>`;
   if (!CPA.open) return head;
   const can = d.can_edit && !d.paid;
-  const picks = d.candidates.length ? d.candidates.map(n => `<label style="display:inline-flex;align-items:center;gap:.25rem;margin:.15rem .6rem .15rem 0;cursor:pointer">
-      <input type="checkbox" ${CPA.pick.has(n) ? 'checked' : ''} ${can ? '' : 'disabled'} onchange="cpaPick(this.checked, ${cpaQ(n)})"> ${esc(n)}</label>`).join('')
+  const picks = d.candidates.length ? `<div class="cpaChips">${d.candidates.map(n => `<label class="cpaChip">
+      <input type="checkbox" ${CPA.pick.has(n) ? 'checked' : ''} ${can ? '' : 'disabled'} onchange="cpaPick(this.checked, ${cpaQ(n)})">${esc(n)}</label>`).join('')}</div>`
     : '<span class="muted">同一家公司前后 4 周的账单上没找到员工，可以在下面直接打名字</span>';
   const rowsH = cs.map(c => {
     const e = ed[c.no], n = (e.names || []).length, pr = Number(e.price) || 0;
-    const share = n && pr ? money(Math.round(pr * c.qty / n * 100) / 100) + ' / 人' : '';
+    const share = n && pr ? money(Math.round(pr * c.qty / n * 100) / 100) : '';
     const src = c.names_from === 'assign' ? '在这里选的' : c.names_from === 'invoice' ? '发票 / 扫码里写的' : '';
-    return `<tr><td style="white-space:nowrap"><b>${esc(c.no || '（没柜号）')}</b> · ${c.type}${c.qty > 1 ? ' ×' + c.qty : ''}</td>
-      ${d.can_edit ? `<td style="white-space:nowrap">${c.bill != null ? `<b>${money(c.bill)}</b>${c.qty > 1 && c.bill_unit != null ? ` <span class="muted">(${money(c.bill_unit)}×${c.qty})</span>` : ''}` : '<span class="muted">—</span>'}</td>` : ''}
-      <td>${d.can_edit ? `$<input type="number" step="0.01" min="0" value="${esc(e.price)}" style="width:5.5rem" ${can ? '' : 'disabled'} oninput="CPA.edit[${cpaQ(c.no)}].price=this.value;cpaDraw2()" placeholder="工人价">` : ''}</td>
-      <td>${n ? (e.names || []).map(x => `<span class="pill" style="margin-right:.2rem">${esc(x)}${can ? ` <a href="javascript:void 0" style="color:#b91c1c;text-decoration:none" onclick="cpaDel(${cpaQ(c.no)}, ${cpaQ(x)})">×</a>` : ''}</span>`).join('') : '<span style="color:#b91c1c">没写人</span>'}
-        ${src ? `<span class="muted" style="font-size:.75rem">（${src}）</span>` : ''}</td>
-      <td class="cpaShare" data-no="${esc(c.no)}" style="white-space:nowrap">${share}</td>
-      <td style="white-space:nowrap">${can ? `<button class="btn btn-outline btn-sm" onclick="cpaUse(${cpaQ(c.no)})">用上面选的人</button>` : ''}</td></tr>`;
+    return `<tr><td style="white-space:nowrap"><span class="no">${esc(c.no || '（没柜号）')}</span><span class="typ">${c.type}${c.qty > 1 ? ' ×' + c.qty : ''}</span></td>
+      ${d.can_edit ? `<td class="r">${c.bill != null ? `${money(c.bill)}${c.qty > 1 && c.bill_unit != null ? ` <span class="muted">(${money(c.bill_unit)}×${c.qty})</span>` : ''}` : '<span class="muted">—</span>'}</td>
+      <td class="r">$ <input type="number" step="0.01" min="0" value="${esc(e.price)}" ${can ? '' : 'disabled'} oninput="CPA.edit[${cpaQ(c.no)}].price=this.value;cpaDraw2()" placeholder="—"></td>` : ''}
+      <td>${n ? (e.names || []).map(x => `<span class="pill">${esc(x)}${can ? `<a href="javascript:void 0" title="去掉" onclick="cpaDel(${cpaQ(c.no)}, ${cpaQ(x)})">×</a>` : ''}</span>`).join('') : '<span class="cpaNone">没写人</span>'}
+        ${src ? `<div class="muted" style="font-size:.7rem">${src}</div>` : ''}</td>
+      <td class="r cpaShare" data-no="${esc(c.no)}">${share}</td>
+      <td class="r">${can ? `<button class="btn btn-outline btn-sm" title="这个柜子用上面勾的人" onclick="cpaUse(${cpaQ(c.no)})">← 用勾的人</button>` : ''}</td></tr>`;
   }).join('');
+  const nPick = CPA.pick.size;
   return head + `
-    <div style="margin:.5rem 0;padding:.5rem;background:#f8fafc;border-radius:6px">
-      <div class="muted" style="margin-bottom:.25rem">① 勾这几个柜子是谁干的（${esc(d.invoice.company)} 前后 4 周账单上的员工）</div>
-      <div>${picks}</div>
-      ${can ? `<div class="row" style="gap:.4rem;margin-top:.35rem;align-items:center">
-        <input id="cpaNew" placeholder="不在里面？打名字加进来" style="width:14rem" onkeydown="if(event.key==='Enter')cpaAddName()"><button class="btn btn-outline btn-sm" onclick="cpaAddName()">加</button>
-        <span style="margin-left:auto"></span>
-        ${d.can_edit ? `每柜工人价 $<input id="cpaAllPrice" type="number" step="0.01" min="0" style="width:5.5rem">` : ''}
-        <button class="btn btn-blue btn-sm" onclick="cpaUseAll()">② 应用到全部柜子</button></div>` : ''}
+    <div class="cpaStep">
+      <div class="cpaStepH"><span class="n">1</span>勾干活的人<span class="muted">${esc(d.invoice.company)} 前后 4 周账单上的员工</span>
+        <span style="margin-left:auto" class="muted" id="cpaPickN">${nPick ? `已勾 <b style="color:#0284c7">${nPick}</b> 人 · <a href="javascript:void 0" onclick="cpaPickClear()">全不勾</a>` : ''}</span></div>
+      ${picks}
+      ${can ? `<div class="cpaBar">
+        <input id="cpaNew" placeholder="不在里面？打名字加进来" style="width:13rem" onkeydown="if(event.key==='Enter')cpaAddName()"><button class="btn btn-outline btn-sm" onclick="cpaAddName()">＋ 加</button>
+        <span style="margin-left:auto;display:inline-flex;align-items:center;gap:.4rem">
+          ${d.can_edit ? `<span class="cpaStepH" style="margin:0"><span class="n">2</span>每柜工人价</span>$<input id="cpaAllPrice" type="number" step="0.01" min="0" style="width:6rem" placeholder="可不填">` : ''}
+          <button class="btn btn-blue btn-sm" onclick="cpaUseAll()">应用到全部 ${cs.length} 个柜子</button></span></div>` : ''}
     </div>
-    <table class="tbl" style="width:100%;font-size:.85rem"><thead><tr><th>柜子</th>${d.can_edit ? '<th>发票上的价</th>' : ''}<th>${d.can_edit ? '每柜给工人' : ''}</th><th>谁干的</th><th>每人分</th><th></th></tr></thead><tbody>${rowsH}${d.can_edit && cs.some(c => c.bill != null) ? `<tr><td class="muted">合计</td><td><b>${money(cs.reduce((a, c) => a + (c.bill || 0), 0))}</b></td><td class="muted" id="cpaPaySum">${cpaPaySum()}</td><td colspan="3"></td></tr>` : ''}</tbody></table>
-    ${d.paid ? '<div style="color:#b45309;margin-top:.4rem">这张发票已经有人付款了，柜子分工人改不了</div>' : can ? `<div class="row" style="margin-top:.5rem;gap:.4rem"><span class="muted">每个柜子的钱平分给干的人；保存后下面和付款清单都会按这个算</span>
+    <div class="cpaStep" style="padding:0;overflow:auto">
+      <table class="cpaTbl"><thead><tr><th>柜子</th>${d.can_edit ? '<th class="r">发票上的价</th><th class="r">每柜给工人</th>' : ''}<th>谁干的</th><th class="r">每人分</th><th></th></tr></thead>
+      <tbody>${rowsH}</tbody>
+      ${d.can_edit && cs.some(c => c.bill != null) ? `<tfoot><tr><td>合计</td><td class="r">${money(cs.reduce((a, c) => a + (c.bill || 0), 0))}</td><td class="r" id="cpaPaySum">${cpaPaySum()}</td><td colspan="3"></td></tr></tfoot>` : ''}</table>
+    </div>
+    ${d.paid ? '<div style="color:#b45309;margin-top:.5rem">这张发票已经有人付款了，柜子分工人改不了</div>' : can ? `<div class="cpaFoot"><span class="muted" style="font-size:.78rem">每个柜子的钱平分给干的人；保存后下面和付款清单都按这个算</span>
       <button class="btn btn-blue btn-sm" style="margin-left:auto;background:#15803d;border-color:#15803d" onclick="cpaSave()">💾 保存柜子分工人</button></div>` : ''}`;
 }
 function cpaPaySum() {
   const t = CPA.data.containers.reduce((a, c) => a + (Number(CPA.edit[c.no].price) || 0) * c.qty, 0);
-  return t ? '给工人共 ' + money(t) : '';
+  return t ? money(t) : '';
 }
 function cpaDraw2() {   // 只改「每人分」那一列, 不重画 (不然输入框会丢焦点)
   const ps = document.getElementById('cpaPaySum'); if (ps) ps.textContent = cpaPaySum();
   for (const td of document.querySelectorAll('#cpaBox .cpaShare')) {
     const c = CPA.data.containers.find(x => x.no === td.dataset.no), e = CPA.edit[td.dataset.no], n = (e.names || []).length, pr = Number(e.price) || 0;
-    td.textContent = n && pr ? money(Math.round(pr * c.qty / n * 100) / 100) + ' / 人' : '';
+    td.textContent = n && pr ? money(Math.round(pr * c.qty / n * 100) / 100) : '';
   }
 }
-function cpaPick(on, n) { on ? CPA.pick.add(n) : CPA.pick.delete(n); }
+function cpaPick(on, n) { on ? CPA.pick.add(n) : CPA.pick.delete(n); cpaPickN(); }
+function cpaPickN() {   // 只改「已勾 N 人」, 不重画 (不然下面打的价 / 名字会丢)
+  const el = document.getElementById('cpaPickN'), k = CPA.pick.size;
+  if (el) el.innerHTML = k ? `已勾 <b style="color:#0284c7">${k}</b> 人 · <a href="javascript:void 0" onclick="cpaPickClear()">全不勾</a>` : '';
+}
+function cpaPickClear() { CPA.pick.clear(); document.querySelectorAll('#cpaBox .cpaChip input').forEach(i => { i.checked = false; }); cpaPickN(); }
 function cpaAddName() {
   const i = document.getElementById('cpaNew'), n = (i.value || '').replace(/\s+/g, ' ').trim();
   if (!n) return;
