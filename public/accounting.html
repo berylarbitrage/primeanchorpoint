@@ -1190,6 +1190,7 @@ input,select,textarea{padding:.4rem .5rem;border:1px solid var(--g300);border-ra
       </select>
       <span id="palletStats" style="font-size:.8rem;color:var(--g500)"></span>
       <button class="btn btn-sm" id="palletBatchApproveBtn" onclick="palletReviewStart()" style="display:none;color:#047857;border-color:#a7f3d0;font-weight:700"></button>
+      <button class="btn btn-sm" id="palletPushAllBtn" onclick="palletPushAll()" style="display:none;color:#0f4c6b;border-color:#bae6fd;font-weight:700"></button>
       <button class="btn btn-sm" id="palletMailBtn" onclick="showTab('mail')" style="display:none" title="连接 Gmail，按客户/供应商把木板邮件自动转发给负责人">📧 邮件自动转发</button>
       <a id="palletCsfClear" onclick="csfClear('pallet')" style="display:none;font-size:.78rem;color:#1d4ed8;cursor:pointer;text-decoration:underline">✕ 清除表头排序/筛选</a>
     </div>
@@ -7580,11 +7581,16 @@ function _palletManualDetailRows(r, row) {
     + row('附件', atts || '<span style="color:var(--g400)">无</span>')
     + (r.approval_status === 'approved' ? row('Bintique', _palletManualBintique(r)) : '');
 }
-// 审核通过后推到 Bintique 的状态: 推过去了 / 没推成 (原因 + 重推)
+// 审核通过后推到 Bintique 的状态: 建成了哪个 SO / PO 订单 / 没推成 (原因 + 重推; 疑似重复的要确认后「仍然推」)
 function _palletManualBintique(r) {
-  const retry = USER.role === 'admin' ? ` <button class="btn btn-sm" style="padding:0 6px;font-size:.72rem" onclick="palletManualPush(${r.manual_id})">↻ ${r.bintique_id ? '再同步一次' : '重推'}</button>` : '';
-  if (r.bintique_id && !r.bintique_push_error) return `<span style="color:#047857;font-weight:700">✓ 已推到 Bintique</span> <span style="font-size:.72rem;color:var(--g400)">#${esc(String(r.bintique_id))} · ${esc(r.bintique_pushed_at || '')}</span>${retry}`;
-  if (r.bintique_push_error) return `<span style="color:#b91c1c;font-weight:700">⚠ 没推到 Bintique</span> <span style="font-size:.74rem;color:#b91c1c">${esc(r.bintique_push_error)}</span>${r.bintique_id ? ` <span style="font-size:.72rem;color:var(--g400)">（之前推过 #${esc(String(r.bintique_id))}，这次的修改没同步过去）</span>` : ''}${retry}`;
+  const admin = USER.role === 'admin';
+  const retry = admin ? ` <button class="btn btn-sm" style="padding:0 6px;font-size:.72rem" onclick="palletManualPush(${r.manual_id})">↻ ${r.bintique_order ? '再同步一次' : '重推'}</button>` : '';
+  const err = r.bintique_push_error || '';
+  if (r.bintique_order && !err) return `<span style="color:#047857;font-weight:700">✓ 已推到 Bintique · ${r.direction === 'out' ? 'PO' : 'SO'} 订单 ${esc(r.bintique_order)}</span> <span style="font-size:.72rem;color:var(--g400)">${esc(r.bintique_pushed_at || '')}</span>${retry}`;
+  if (err.startsWith('[dup]')) return `<span style="color:#b45309;font-weight:700">⚠ 没推：${esc(err.slice(5).trim())}</span>`
+    + (admin ? ` <button class="btn btn-sm" style="padding:0 6px;font-size:.72rem;color:#b45309;border-color:#fcd34d" onclick="palletManualPush(${r.manual_id}, true)">不是同一张，仍然推过去</button>` : '')
+    + `<div style="font-size:.72rem;color:var(--g500)">如果 Bintique 那张就是这一张，就不用推了</div>`;
+  if (err) return `<span style="color:#b91c1c;font-weight:700">⚠ 没推到 Bintique</span> <span style="font-size:.74rem;color:#b91c1c">${esc(err)}</span>${r.bintique_order ? ` <span style="font-size:.72rem;color:var(--g400)">（之前推过，订单 ${esc(r.bintique_order)}）</span>` : ''}${retry}`;
   return `<span style="color:var(--g500)">还没推到 Bintique</span>${retry}`;
 }
 // 推到 Bintique 的结果提示 (审核通过 / 编辑保存 / 管理员添加后服务器顺手推的)
@@ -7593,14 +7599,29 @@ function _palletPushToast(okMsg, b) {
   if (b.ok) return toast(okMsg + '，已推到 Bintique');
   toast(`${okMsg}，但没推到 Bintique：${b.error || '未知原因'}（发票详情里可以重推）`, true);
 }
-async function palletManualPush(id) {
+async function palletManualPush(id, force) {
+  if (force && !await pageConfirm('确认这张和 Bintique 那张不是同一笔？推过去会在 Bintique 多建一个订单。')) return;
   try {
-    await bapi(`/api/acct/pallet-manual/${id}/push`, { method: 'POST' });
-    toast('✅ 已推到 Bintique');
+    const r = await bapi(`/api/acct/pallet-manual/${id}/push`, { method: 'POST', body: JSON.stringify({ force: !!force }) });
+    toast(r && r.locked ? 'Bintique 那边已经在付款 / 审计 / 结算，没再改' : `✅ 已推到 Bintique${r && r.order_number ? ' · 订单 ' + r.order_number : ''}`);
   } catch (e) { toast(e.message || '推送失败', true); }
   await loadPalletList(true);
   if (document.getElementById('palletDetailModal')?.style.display !== 'none') openPalletDetail('m-' + id);
 }
+// 把审核通过、还没推到 Bintique 的手动发票全部推过去 (之前审核过的补推)
+async function palletPushAll() {
+  const n = (_palletRows || []).filter(_palletNeedPush).length;
+  if (!await pageConfirm(`把 ${n} 张审核通过、还没推到 Bintique 的手动发票推过去？\n销售的建成 SO 订单、采购的建成 PO 订单（各带一张已发送的发票）。\nBintique 里看起来已经有的会跳过，要在发票详情里确认。`)) return;
+  const btn = document.getElementById('palletPushAllBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ 正在推…'; }
+  try {
+    const r = await bapi('/api/acct/pallet-manual/push-all', { method: 'POST' });
+    if (r.running) toast('已经在推了，等一会儿刷新看看');
+    else toast(`推到 Bintique：成功 ${r.ok} 张${r.failed ? `，失败 ${r.failed} 张（发票详情里看原因）` : ''}${r.skipped_dup ? `，${r.skipped_dup} 张疑似重复没推` : ''}`, !!r.failed);
+  } catch (e) { toast(e.message || '推送失败', true); }
+  await loadPalletList(true);
+}
+function _palletNeedPush(r) { return r.manual && r.approval_status === 'approved' && !r.bintique_order; }
 function _palletManualActions(r) {
   const btns = [];
   // 逐张审核中: 显示进度, 可跳过这张
@@ -7959,6 +7980,10 @@ function renderPalletList() {
   const bb = document.getElementById('palletBatchApproveBtn');
   bb.style.display = USER.role === 'admin' && pendShown.length ? '' : 'none';
   bb.textContent = `🔎 逐张审核（${pendShown.length} 张待审核）`;
+  // 管理员: 审核通过了还没推到 Bintique 的手动发票, 一键推过去
+  const pushN = _palletRows.filter(_palletNeedPush).length;
+  const pb = document.getElementById('palletPushAllBtn');
+  if (pb) { pb.style.display = USER.role === 'admin' && pushN ? '' : 'none'; pb.disabled = false; pb.textContent = `⬆ 推到 Bintique（${pushN} 张还没推）`; }
   document.getElementById('palletHeadRow').innerHTML = csfHeadHtml('pallet');
   document.getElementById('palletCsfClear').style.display = csfActive('pallet') ? '' : 'none';
   document.getElementById('palletBody').innerHTML = rows.length ? rows.map(r => `<tr${r.manual && r.approval_status === 'pending' ? ' style="background:#fffbeb"' : r.manual && r.approval_status === 'rejected' ? ' style="opacity:.55"' : ''}>

@@ -928,6 +928,8 @@ try { db.exec("ALTER TABLE pallet_manual_invoices ADD COLUMN quantity_unit TEXT 
 try { db.exec("ALTER TABLE pallet_manual_invoices ADD COLUMN bintique_id INTEGER"); } catch(e) {}
 try { db.exec("ALTER TABLE pallet_manual_invoices ADD COLUMN bintique_pushed_at TEXT"); } catch(e) {}
 try { db.exec("ALTER TABLE pallet_manual_invoices ADD COLUMN bintique_push_error TEXT DEFAULT ''"); } catch(e) {}
+// 推到 Bintique 后那边建的订单号 (SO-ORD / PO-ORD); 空的 = 还没作为订单推过去 (早先只推过发票的也要再推)
+try { db.exec("ALTER TABLE pallet_manual_invoices ADD COLUMN bintique_order TEXT DEFAULT ''"); } catch(e) {}
 // 介绍费 referral: 工头介绍工人来上班 — 记录工头(姓名/电话)、被介绍人(姓名/电话)、
 // 工作仓库/地址、面试时间、上工时间和做了多久。会计关联发票佐证 (invoice_ids),
 // 管理员核查整条信息决定是否支付 (review_status: pending → approved/rejected),
@@ -44173,9 +44175,10 @@ async function _palletFetchInvoices() {
   } catch (e) { /* pallet 不可达: 沿用旧缓存 / 静默降级 */ }
   return _palletInvCache.invoices;
 }
-// 手动木板发票审核通过 → 推到 Bintique (那边按 pa_manual_id 新建 / 更新, 不会重复建)。
-// 推不成不挡审核: 记下原因, 页面上显示「没推到 Bintique」+ 重推按钮。返回 { ok, error }
-async function _palletPushManual(id) {
+// 手动木板发票审核通过 → 推到 Bintique, 那边建成 SO (销售) / PO (采购) 订单 + 一张已发送的发票
+// (按 pa_manual_id 新建 / 更新, 不会重复建)。推不成不挡审核: 记下原因, 页面上显示「没推到 Bintique」+ 重推按钮。
+// Bintique 那边已经有同客户、同金额、同一天的订单 → 原因前面带 [dup], 确认后 force 再推。返回 { ok, error }
+async function _palletPushManual(id, opts) {
   const m = db.prepare('SELECT * FROM pallet_manual_invoices WHERE id=?').get(id);
   if (!m || m.approval_status !== 'approved') return { ok: false, error: '只有审核通过的发票才推到 Bintique' };
   const fail = error => {
@@ -44195,14 +44198,17 @@ async function _palletPushManual(id) {
         total_amount: m.total_amount, quantity: m.quantity, quantity_unit: m.quantity_unit, unit_price: m.unit_price,
         discount_value: m.discount_value, discount_type: m.discount_type, delivery_address: m.delivery_address, city: m.city,
         state: m.state, zip: m.zip, linked_po: m.linked_po, notes: m.notes, created_by: m.created_by, approved_by: m.approved_by,
+        force: !!(opts && opts.force),
       }),
     });
     clearTimeout(tm);
     const data = await resp.json().catch(() => ({}));
     if (resp.status === 404) return fail('Bintique 那边还没上线接收手动发票的功能 (404)');
+    if (data.code === 'dup') return fail(`[dup] ${data.error}`);
     if (!resp.ok || !data.ok) return fail(`Bintique 没收下: ${data.error || ('HTTP ' + resp.status)}`);
-    db.prepare(`UPDATE pallet_manual_invoices SET bintique_id=?, bintique_pushed_at=datetime('now'), bintique_push_error='' WHERE id=?`).run(data.id || null, m.id);
-    return { ok: true, id: data.id };
+    db.prepare(`UPDATE pallet_manual_invoices SET bintique_id=?, bintique_order=?, bintique_pushed_at=datetime('now'), bintique_push_error=? WHERE id=?`)
+      .run(data.id || null, data.order_number || '', data.locked ? 'Bintique 那边已经在付款 / 审计 / 结算，这次的修改没同步过去' : '', m.id);
+    return { ok: true, id: data.id, order_number: data.order_number || '', locked: !!data.locked };
   } catch (e) {
     return fail(e.name === 'AbortError' ? '连不上 Bintique (超时)' : `连不上 Bintique: ${e.message}`);
   }
@@ -44267,7 +44273,7 @@ function _palletManualRow(m, notes) {
     approval_status: m.approval_status || 'pending', created_by: m.created_by || '',
     approved_by: m.approved_by || '', approval_note: m.approval_note || '', created_at: m.created_at || '',
     pay_note: m.approval_status === 'approved' ? ((notes && notes[m.id]) || null) : null,
-    bintique_id: m.bintique_id || null, bintique_pushed_at: m.bintique_pushed_at || '', bintique_push_error: m.bintique_push_error || '',
+    bintique_id: m.bintique_id || null, bintique_order: m.bintique_order || '', bintique_pushed_at: m.bintique_pushed_at || '', bintique_push_error: m.bintique_push_error || '',
   };
 }
 // 按发票号找手动木板发票 (已驳回的不算), 标注审核 / 发票自动核对兜底用
@@ -44389,14 +44395,41 @@ app.post('/api/acct/pallet-manual/:id/approval', requireAdmin, requireRole('admi
   }
   res.json({ success: true });
 });
-// 重推到 Bintique (上次没推成 / 想再同步一次): 只限审核通过的
+// 把审核通过、还没作为订单推到 Bintique 的手动发票一张张推过去 (之前审核过的补推)。
+// 看起来 Bintique 已经有的 ([dup]) 跳过, 要在发票详情里确认后单独推。返回 { total, ok, failed, skipped }
+let _palletPushAllRunning = false;
+async function _palletPushAll() {
+  if (_palletPushAllRunning) return { running: true };
+  _palletPushAllRunning = true;
+  try {
+    const ids = db.prepare(`SELECT id FROM pallet_manual_invoices WHERE approval_status='approved' AND COALESCE(bintique_order,'')=''
+      AND COALESCE(bintique_push_error,'') NOT LIKE '[dup]%' ORDER BY invoice_date, id`).all().map(r => r.id);
+    const out = { total: ids.length, ok: 0, failed: 0, errors: [] };
+    for (const id of ids) {
+      const p = await _palletPushManual(id);
+      if (p.ok) out.ok++; else { out.failed++; if (out.errors.length < 20) out.errors.push({ id, error: p.error }); }
+    }
+    out.skipped_dup = db.prepare(`SELECT COUNT(*) AS n FROM pallet_manual_invoices WHERE approval_status='approved' AND COALESCE(bintique_order,'')='' AND COALESCE(bintique_push_error,'') LIKE '[dup]%'`).get().n;
+    return out;
+  } finally { _palletPushAllRunning = false; }
+}
+app.post('/api/acct/pallet-manual/push-all', requireAdmin, requireRole('admin'), async (req, res) => {
+  try { res.json(await _palletPushAll()); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 服务器启动后过一会儿自动补推一次 (之前审核过的; Bintique 还没上线 / 连不上的下次启动或点按钮再推)
+setTimeout(() => {
+  if (!process.env.PALLET_API_KEY) return;
+  _palletPushAll().then(r => { if (r && r.total) console.log(`[pallet→Bintique] 补推手动发票: ${r.ok}/${r.total} 成功, ${r.failed} 失败`); })
+    .catch(e => console.error('[pallet→Bintique] 补推出错:', e.message));
+}, 90 * 1000);
+// 重推到 Bintique (上次没推成 / 想再同步一次): 只限审核通过的; force = 确认不是重复, 照样推
 app.post('/api/acct/pallet-manual/:id/push', requireAdmin, requireRole('admin'), async (req, res) => {
   const cur = db.prepare('SELECT id, approval_status FROM pallet_manual_invoices WHERE id=?').get(req.params.id);
   if (!cur) return res.status(404).json({ error: '记录不存在' });
   if (cur.approval_status !== 'approved') return res.status(400).json({ error: '审核通过后才能推到 Bintique' });
-  const p = await _palletPushManual(cur.id);
+  const p = await _palletPushManual(cur.id, { force: !!(req.body || {}).force });
   if (!p.ok) return res.status(502).json({ error: p.error });
-  res.json({ success: true, bintique_id: p.id });
+  res.json({ success: true, bintique_id: p.id, order_number: p.order_number, locked: p.locked });
 });
 // 删除: 管理员随时可删; 会计只能删自己提交、还没审核通过的
 app.delete('/api/acct/pallet-manual/:id', requireAdmin, requireRole('accounting', 'admin'), (req, res) => {
