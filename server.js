@@ -49909,7 +49909,7 @@ try { db.exec("ALTER TABLE worker_payouts ADD COLUMN combine_with TEXT DEFAULT '
 try { db.exec('ALTER TABLE worker_payouts ADD COLUMN combined_into INTEGER'); } catch (e) {}
 const _payR2 = n => Math.round((Number(n) || 0) * 100) / 100;
 const _payBrief = o => o ? { id: o.id, invoice_id: o.invoice_id, invoice_number: o.invoice_number || '', company: o.company || '', period_start: o.period_start || '', period_end: o.period_end || '',
-  amount: Number(o.amount) || 0, paid_sum: _payPayments(o).total, status: o.status, has_proofs: _wobJson(o.proofs, []).length > 0 } : null;
+  amount: Number(o.amount) || 0, paid_sum: _payPayments(o).total, status: o.status, has_proofs: _wobJson(o.proofs, []).length > 0, pay_text: o.pay_text || '' } : null;
 const _payGroupIds = s => (_wobJson(s && s.combine_with, []) || []).map(Number).filter(n => n > 0);
 const _payGroupOthers = s => _payGroupIds(s).map(id => db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(id)).filter(Boolean);
 // 一起付的一笔 total 分给每条 (不算 pid 这一笔自己以前分的): 之前那几条按顺序付满各自还差的, 剩下的给主条
