@@ -54,6 +54,8 @@ function gustoStage(raw) {
 // 支持直接从 Gmail 列表复制一整屏: 每行可能带「Gusto 2 收件箱」前缀和「 - Gusto. 正文…  10月21日」尾巴。
 const EMAIL_PATTERNS = [
   { kind: 'accepted', re: /^(.+?) accepted your offer at /i },
+  // W2 员工: 自己填完入职资料, 等我们在 Gusto 里审核 → 算第 2 步 (接受邀请) 做完
+  { kind: 'accepted', re: /^(.+?) is waiting for your approval for /i },
   { kind: 'ready', re: /^(.+?) from .+? can now be paid/i },
   { kind: 'bank_bad', re: /^(.+?)[’'`]s bank account details (?:are|were) incorrect/i },
   { kind: 'bank_updated', re: /^(.+?)[’'`]s bank account details were updated/i },
@@ -157,7 +159,7 @@ function matchEmailName(name, candidates) {
 // 银行信息的邮件不在清单里, 单独做成提醒。
 const GUSTO_STEPS = [
   { id: 'added', label: '在 Gusto 添加合同工并发邀请', hint: 'Gusto → People → Add contractor，填姓名和邮箱/电话发邀请；做完回来打勾', tickable: true },
-  { id: 'accepted', label: '工人接受邀请', hint: '等 Gusto 邮件「… accepted your offer」' },
+  { id: 'accepted', label: '工人接受邀请', hint: '等 Gusto 邮件「… accepted your offer」（W2 是「… is waiting for your approval」）' },
   { id: 'ready', label: '工人入职完成', hint: '等 Gusto 邮件「… can now be paid」' },
 ];
 

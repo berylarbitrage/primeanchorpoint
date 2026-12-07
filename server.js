@@ -49683,6 +49683,24 @@ function _wobFwdTag(box) { const i = _mailBoxInfo(box); return `[入职 · ${i.t
 function _wobFwdNote(box) { const i = _mailBoxInfo(box); return `备注：${i.tax} ${i.tax === 'W2' ? '员工' : '合同工'}${i.company ? ' · 公司：' + i.company : ''}\n\n`; }
 try { db.exec("ALTER TABLE gusto_email_events ADD COLUMN box TEXT DEFAULT ''"); } catch (e) {}
 try { db.exec("ALTER TABLE gusto_mail_seen ADD COLUMN box TEXT DEFAULT ''"); } catch (e) {}
+// 以前当「其他 Gusto 邮件」记下的, 现在能认出来了 (例如 W2 的「… is waiting for your approval for …」): 启动时补记成入职邮件
+// (按历史邮件记, 不自动转发; 要转发用「补发以前的入职邮件」)
+try {
+  const rows = db.prepare("SELECT message_id, subject, received_at, COALESCE(box,'') AS box FROM gusto_mail_seen WHERE COALESCE(kind,'')='' AND subject<>''").all();
+  const ins = _wobEvIns(), remark = db.prepare('UPDATE gusto_mail_seen SET kind=?, name=? WHERE message_id=?');
+  const setBox = db.prepare('UPDATE gusto_email_events SET box=? WHERE kind=? AND name=? AND date=?');
+  let n = 0;
+  db.transaction(() => {
+    for (const r of rows) {
+      const date = /^\d{4}-\d{2}-\d{2}/.test(String(r.received_at || '')) ? String(r.received_at).slice(0, 10) : '';
+      const ev = wob.parseGustoEmails(r.subject, date)[0];
+      if (!ev || !date) continue;
+      if (ins.run(ev.kind, ev.name, date, ev.subject, '邮箱同步（历史邮件）', 'backfill', '', '', '').changes) { n++; if (r.box) setBox.run(r.box, ev.kind, ev.name, date); }
+      remark.run(ev.kind, ev.name, r.message_id);
+    }
+  })();
+  if (n) console.log(`[gusto-mail] 以前没认出的邮件补记 ${n} 封`);
+} catch (e) { console.error('[gusto-mail] reparse error:', e.message); }
 function _mailHookUrl(req, token) {
   const proto = req.headers['x-forwarded-proto'] || req.protocol;
   const base = (process.env.BASE_URL || '').replace(/\/$/, '') || `${proto}://${req.get('host')}`;
