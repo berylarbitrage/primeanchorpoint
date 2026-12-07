@@ -48366,7 +48366,8 @@ function _wobBuild() {
   const approved = {}, proposed = {};
   const unmatched = [], bank = [];
   for (const ev of events) {
-    const e = { id: ev.id, kind: ev.kind, name: ev.name, date: ev.date, subject: ev.subject, label: wob.EMAIL_KIND_LABEL[ev.kind] || ev.kind,
+    const e = { id: ev.id, kind: ev.kind, name: ev.name, date: ev.date, subject: ev.subject,
+      label: /waiting for your approval/i.test(ev.subject || '') ? '填完资料，等审核 (W2)' : wob.EMAIL_KIND_LABEL[ev.kind] || ev.kind,
       detail: _wobJson(ev.detail, null), box: ev.box, tax: ev.box === 'w2' ? 'W2' : '1099',
       sent: sentBy[ev.id] || (ev.added_by === '邮箱自动同步' ? [{ to: '转发名单', at: ev.created_at, guess: true }] : []) };
     // 银行信息邮件: 不进清单, 做成提醒 (对到人就标在那个人身上; 对不上的也照样提醒)
@@ -48422,7 +48423,8 @@ function _wobBuild() {
     w.email_proposals = (proposed[w.key] || []).sort(byStep);
     // 1099 / W2: 手选的为准; 没选按入职邮件来自哪个邮箱 (W2 邮箱 → W2), 再按 Gusto 合同工名册 (那是 1099 公司的)
     const mb = [...w.emails, ...w.email_proposals].filter(e => e.kind === 'accepted' || e.kind === 'ready');
-    w.gusto_tax_auto = mb.some(e => e.box === 'w2') ? 'w2' : mb.length || (w.gusto && w.gusto.link) ? '1099' : '';
+    // W2: 来自 W2 邮箱, 或者是「is waiting for your approval」(W2 只有这一封)
+    w.gusto_tax_auto = mb.some(e => e.box === 'w2' || /is waiting for your approval/i.test(e.subject || '')) ? 'w2' : mb.length || (w.gusto && w.gusto.link) ? '1099' : '';
     w.gusto_tax_eff = w.gusto_tax || w.gusto_tax_auto;
     // 清单只认 admin 确认过的邮件; 别人关联、等 admin 确认的显示成「等 admin 确认」
     w.email_confirm = w.emails.filter(e => !e.admin_ok).length;
@@ -48431,9 +48433,7 @@ function _wobBuild() {
     for (const [sid, m] of Object.entries(w.manual || {})) ((m && (m.ok_by || okAdmins.has(m.by))) ? mOk : mConf)[sid] = m;
     w.checklist = wob.buildChecklist({ contractor: w.gusto && w.gusto.link ? { raw: w.gusto.raw || {} } : null,
       emails: w.emails.filter(e => e.admin_ok), confirmEmails: w.emails.filter(e => !e.admin_ok),
-      pendingEmails: w.email_proposals, manual: mOk, manualConfirm: mConf, firstPayment: w.first_payment,
-      // W2: 收到过 W2 邮箱的入职邮件 / 「is waiting for your approval」(W2 只有这一封)
-      w2: [...w.emails, ...w.email_proposals].some(e => e.kind === 'accepted' && (e.box === 'w2' || /is waiting for your approval/i.test(e.subject || ''))) });
+      pendingEmails: w.email_proposals, manual: mOk, manualConfirm: mConf, firstPayment: w.first_payment, w2: w.gusto_tax_eff === 'w2' });
     const s1 = w.checklist.steps.find(s => s.id === 'added');
     w.step_confirm = s1 && s1.awaiting && mConf.added ? 1 : 0;
     w.step_by = w.step_confirm ? mConf.added.by || '' : '';
@@ -48627,8 +48627,11 @@ function _wobScoped(req) {
 
 // Gusto 入职: 先关联 Gusto 名册里的这个人 (通过了的), 才能做后面的步骤。
 // Gusto 名册是空的 (还没同步过) 就没法关联, 那就不卡, 不然谁都做不下去
-function _wobNeedGustoLink(row) {
+// W2 员工不在 Gusto 合同工名册里 (名册是 1099 公司的), 不用关联
+function _wobNeedGustoLink(row, key) {
   if ((row.pay_method !== 'gusto' && row.pay_method2 !== 'gusto') || (row.gusto_uuid && row.gusto_ok)) return false;
+  if (row.gusto_tax === 'w2') return false;
+  if (!row.gusto_tax && key) { const w = _wobBuild().list.find(x => x.key === key); if (w && w.gusto_tax_eff === 'w2') return false; }
   try { return db.prepare('SELECT COUNT(*) AS n FROM gusto_contractors').get().n > 0; } catch (e) { return false; }
 }
 // 「所有修改需要审批」的账号在入职页提交的修改: 翻成中文, 标出是哪个工人 / 哪封邮件, 入职页上直接显示、直接审批
@@ -49077,7 +49080,7 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       // 同意别人提交的 (重放) 也一样按步骤卡, 不然第二步没完成就能把第三步的邮件通过了
       if ((b.approve || b.reject) && ['accepted', 'ready'].includes(ev.kind)) {
         if (next.pay_method !== 'gusto' && next.pay_method2 !== 'gusto') return res.status(400).json({ error: '付款方式还不是「Gusto 入职」，先选 Gusto 入职再审核 Gusto 邮件' });
-        if (_wobNeedGustoLink(next)) return res.status(400).json({ error: '先关联 Gusto 名册里的这个人（点「手动关联」），再审核 Gusto 邮件' });
+        if (_wobNeedGustoLink(next, key)) return res.status(400).json({ error: '先关联 Gusto 名册里的这个人（点「手动关联」），再审核 Gusto 邮件' });
         const w = _wobBuild().list.find(x => x.key === key);
         const steps = (w && w.checklist && w.checklist.steps) || [];
         const i = steps.findIndex(s => s.id === ev.kind);
@@ -49199,7 +49202,7 @@ app.post('/api/acct/onboarding/:key', requireAdmin, requireWobWrite, (req, res) 
       const step = str(b.step, 40);
       if (!wob.GUSTO_STEPS.some(s => s.id === step)) return res.status(400).json({ error: '没有这一步' });
       if (!approver) return res.status(403).json({ error: 'Gusto 入职清单只有 manager / admin 能勾' });
-      if (b.checked && _wobNeedGustoLink(next)) return res.status(400).json({ error: '先关联 Gusto 名册里的这个人（点「手动关联」），再做入职步骤' });
+      if (b.checked && _wobNeedGustoLink(next, key)) return res.status(400).json({ error: '先关联 Gusto 名册里的这个人（点「手动关联」），再做入职步骤' });
       if (!wob.GUSTO_STEPS.find(s => s.id === step).tickable) return res.status(400).json({ error: '这一步只能等 Gusto 邮件自动完成，不能手动勾' });
       if (b.checked) {
         const w = _wobScoped(req).list.find(x => x.key === key);
@@ -51127,7 +51130,8 @@ app.get('/api/acct/onboarding-mail-coverage', requireAdmin, requireWobView, (req
     const seen = db.prepare(`SELECT COUNT(*) AS n, SUM(CASE WHEN kind!='' THEN 1 ELSE 0 END) AS onboarding FROM gusto_mail_seen`).get();
     const gustoPeople = list.filter(w => w.pay_method === 'gusto' || w.pay_method2 === 'gusto' || (w.gusto && w.gusto.link));
     const has = (w, k) => (w.emails || []).some(e => e.kind === k) || (w.email_proposals || []).some(e => e.kind === k);
-    const people = gustoPeople.map(w => ({ key: w.key, name: w.name, accepted: has(w, 'accepted'), ready: has(w, 'ready'),
+    // W2 员工只有一封 approval 邮件 (记成 accepted), 不会有「可以付款」
+    const people = gustoPeople.map(w => ({ key: w.key, name: w.name, accepted: has(w, 'accepted'), ready: has(w, 'ready') || w.gusto_tax_eff === 'w2',
       api: !!(w.checklist && w.checklist.gusto && w.checklist.gusto.stage) }));
     res.json({ workers: list.length, gusto_workers: people.length, by_kind: byKind, mails_seen: seen.n || 0, onboarding_mails: seen.onboarding || 0,
       missing_accepted: people.filter(p => !p.accepted).map(p => p.name), missing_ready: people.filter(p => !p.ready).map(p => p.name),

@@ -162,6 +162,10 @@ const GUSTO_STEPS = [
   { id: 'accepted', label: '工人接受邀请', hint: '等 Gusto 邮件「… accepted your offer」（W2 是「… is waiting for your approval」）' },
   { id: 'ready', label: '工人入职完成', hint: '等 Gusto 邮件「… can now be paid」' },
 ];
+// W2 员工只有一步: 员工自己在 Gusto 填完资料, Gusto 发「… is waiting for your approval for …」(邮件 kind 还是 accepted)
+const GUSTO_STEPS_W2 = [
+  { id: 'accepted', label: '员工填完资料，等在 Gusto 审核', hint: '等 Gusto 邮件「… is waiting for your approval for …」' },
+];
 
 // ctx: { contractor: {raw}|null, emails: [{kind,date}] (admin 确认过的), confirmEmails: [{kind,date,by}] (别人关联、等 admin 确认的),
 //        pendingEmails: [{kind,date}] (对上了等确认的),
@@ -186,15 +190,11 @@ function buildChecklist(ctx) {
   const pend = k => (ctx.pendingEmails || []).filter(e => e.kind === k).pop();
   const conf = k => k === 'added' ? ((ctx.manualConfirm || {}).added ? { by: ctx.manualConfirm.added.by, tick: true } : null)
     : (ctx.confirmEmails || []).filter(e => e.kind === k).pop();
-  // W2 员工只有一封邮件 (「… is waiting for your approval」): 两步, 收到这封就算入职完成, 没有「can now be paid」那一步
+  // W2 员工只有一封邮件 (「… is waiting for your approval」): 只有一步, 收到这封 (或付过款) 就算入职完成
   const w2 = !!ctx.w2;
   if (w2 && auto.ready && !em.accepted) auto.accepted = auto.ready;
   let prevDone = true;   // 上一步做完了, 或者 director 已经通过、等 admin 确认
-  const defs = w2 ? GUSTO_STEPS.filter(s => s.id !== 'ready').map(s => s.id === 'added'
-      ? { ...s, label: '在 Gusto 添加员工 (W2) 并发邀请', hint: 'Gusto → People → Add employee，填姓名和邮箱发邀请；做完回来打勾' }
-      : { ...s, label: '工人填完入职资料 (W2 就这一封邮件)', hint: '等 Gusto 邮件「… is waiting for your approval」，收到就算入职完成' })
-    : GUSTO_STEPS;
-  const steps = defs.map(s => {
+  const steps = (w2 ? GUSTO_STEPS_W2 : GUSTO_STEPS).map(s => {
     const m = s.tickable ? manual[s.id] : null;   // 后两步就算以前手动勾过也不算
     const done = !!(auto[s.id] || m);
     const c = !done ? conf(s.id) : null;
