@@ -7577,7 +7577,29 @@ function _palletManualDetailRows(r, row) {
     + (addr ? row('送货地址', esc(addr)) : '')
     + (r.linked_po ? row('关联 PO', esc(r.linked_po)) : '')
     + (r.notes ? row('备注', esc(r.notes)) : '')
-    + row('附件', atts || '<span style="color:var(--g400)">无</span>');
+    + row('附件', atts || '<span style="color:var(--g400)">无</span>')
+    + (r.approval_status === 'approved' ? row('Bintique', _palletManualBintique(r)) : '');
+}
+// 审核通过后推到 Bintique 的状态: 推过去了 / 没推成 (原因 + 重推)
+function _palletManualBintique(r) {
+  const retry = USER.role === 'admin' ? ` <button class="btn btn-sm" style="padding:0 6px;font-size:.72rem" onclick="palletManualPush(${r.manual_id})">↻ ${r.bintique_id ? '再同步一次' : '重推'}</button>` : '';
+  if (r.bintique_id && !r.bintique_push_error) return `<span style="color:#047857;font-weight:700">✓ 已推到 Bintique</span> <span style="font-size:.72rem;color:var(--g400)">#${esc(String(r.bintique_id))} · ${esc(r.bintique_pushed_at || '')}</span>${retry}`;
+  if (r.bintique_push_error) return `<span style="color:#b91c1c;font-weight:700">⚠ 没推到 Bintique</span> <span style="font-size:.74rem;color:#b91c1c">${esc(r.bintique_push_error)}</span>${r.bintique_id ? ` <span style="font-size:.72rem;color:var(--g400)">（之前推过 #${esc(String(r.bintique_id))}，这次的修改没同步过去）</span>` : ''}${retry}`;
+  return `<span style="color:var(--g500)">还没推到 Bintique</span>${retry}`;
+}
+// 推到 Bintique 的结果提示 (审核通过 / 编辑保存 / 管理员添加后服务器顺手推的)
+function _palletPushToast(okMsg, b) {
+  if (!b) return toast(okMsg);
+  if (b.ok) return toast(okMsg + '，已推到 Bintique');
+  toast(`${okMsg}，但没推到 Bintique：${b.error || '未知原因'}（发票详情里可以重推）`, true);
+}
+async function palletManualPush(id) {
+  try {
+    await bapi(`/api/acct/pallet-manual/${id}/push`, { method: 'POST' });
+    toast('✅ 已推到 Bintique');
+  } catch (e) { toast(e.message || '推送失败', true); }
+  await loadPalletList(true);
+  if (document.getElementById('palletDetailModal')?.style.display !== 'none') openPalletDetail('m-' + id);
 }
 function _palletManualActions(r) {
   const btns = [];
@@ -7606,10 +7628,13 @@ function _palletManualActions(r) {
 async function palletManualApprove(id, action) {
   let note = '';
   if (action === 'reject') { note = await pagePrompt('驳回原因（提交人能看到，可不填）：', ''); if (note === null) return; }
-  if (action === 'revoke' && !await pageConfirm('撤回这张发票的审核？撤回后回到「待审核」，不计入汇总，可以重新通过或驳回。')) return;
+  const cur = (_palletRows || []).find(x => x.manual_id === id);
+  const inB = cur && cur.bintique_id ? `\n\n注意：这张已经推到 Bintique（#${cur.bintique_id}），撤回审核不会删掉 Bintique 那张，要去 Bintique 那边手动处理。` : '';
+  if (action === 'revoke' && !await pageConfirm('撤回这张发票的审核？撤回后回到「待审核」，不计入汇总，可以重新通过或驳回。' + inB)) return;
   try {
-    await bapi(`/api/acct/pallet-manual/${id}/approval`, { method: 'POST', body: JSON.stringify({ action, note }) });
-    toast(action === 'approve' ? '✅ 已审核通过' : action === 'revoke' ? '↩ 已撤回审核，回到待审核' : '已驳回');
+    const res = await bapi(`/api/acct/pallet-manual/${id}/approval`, { method: 'POST', body: JSON.stringify({ action, note }) });
+    if (action === 'approve') _palletPushToast('✅ 已审核通过', res && res.bintique);
+    else toast(action === 'revoke' ? '↩ 已撤回审核，回到待审核' : '已驳回');
     _palletDetailClose();
     await loadPalletList(true);
     if (_palletReview && action !== 'revoke') { _palletReview.done++; palletReviewNext(); }
@@ -7639,7 +7664,9 @@ function palletReviewNext(skipId) {
 }
 function palletReviewStop() { _palletReview = null; }
 async function palletManualDelete(id) {
-  if (!await pageConfirm('删除这张手动添加的木板发票？（附件和付款批注一并删除）')) return;
+  const cur = (_palletRows || []).find(x => x.manual_id === id);
+  const inB = cur && cur.bintique_id ? `\n\n注意：这张已经推到 Bintique（#${cur.bintique_id}），这里删了不会删掉 Bintique 那张，要去 Bintique 那边手动处理。` : '';
+  if (!await pageConfirm('删除这张手动添加的木板发票？（附件和付款批注一并删除）' + inB)) return;
   try {
     await bapi(`/api/acct/pallet-manual/${id}`, { method: 'DELETE' });
     toast('已删除');
@@ -7890,11 +7917,11 @@ async function submitPalletAdd() {
     document.getElementById('palletAddModal').style.display = 'none';
     if (editing) {
       _pmaEditId = null;
-      toast(res.changed === false ? '没有改动' : '✅ 已保存修改');
+      if (res.changed === false) toast('没有改动'); else _palletPushToast('✅ 已保存修改', res.bintique);
       await loadPalletList(true);
       openPalletDetail('m-' + editing);
     } else {
-      toast(`✅ 已添加 ${res.invoice_number || ''}${res.approval_status === 'pending' ? '，待管理员审核' : ''}`);
+      _palletPushToast(`✅ 已添加 ${res.invoice_number || ''}${res.approval_status === 'pending' ? '，待管理员审核' : ''}`, res.bintique);
       loadPalletList(true);
     }
   } catch (e) { msg(e.message || '保存失败'); }
