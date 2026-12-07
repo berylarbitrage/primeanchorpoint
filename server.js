@@ -43517,6 +43517,11 @@ function _acctPayNoteOut(n) {
   delete n.photos;
   return n;
 }
+// 工资付款 (worker_payouts) 关联的银行流水
+function _payBankOf(id) {
+  const n = db.prepare("SELECT * FROM acct_pay_notes WHERE target_type='payout' AND target_id=?").get(id);
+  return n && JSON.parse(n.txn_ids || '[]').length ? _acctPayNoteOut(n) : null;
+}
 // 付款批注读取: {target_id: note} 映射 (含关联交易与凭证)
 function _acctPayNotesFor(type) {
   const map = {};
@@ -43526,10 +43531,16 @@ function _acctPayNotesFor(type) {
 // 会计付款批注 upsert: 付了没有 / 哪个银行付的 / 付了多少 / 备注 / 关联银行交易(收款凭证)
 app.post('/api/acct/pay-note', requireAdmin, requireAcctWrite, (req, res) => {
   const { target_type, target_id, paid_status, bank, amount, note, txn_ids } = req.body || {};
-  if (!['invoice', 'claim', 'fee', 'pallet', 'palletbill', 'palletmanual', 'truck', 'truckorder', 'referral', 'referralweek'].includes(target_type)) return res.status(400).json({ error: '无效对象类型' });
+  if (!['invoice', 'claim', 'fee', 'pallet', 'palletbill', 'palletmanual', 'truck', 'truckorder', 'referral', 'referralweek', 'payout'].includes(target_type)) return res.status(400).json({ error: '无效对象类型' });
   const tid = parseInt(target_id);
   if (!tid) return res.status(400).json({ error: '无效对象' });
-  const exists = target_type === 'invoice'
+  // 工资付款: 付了 (确认付清 / 传了付款截图) 才能关联银行流水; 只存关联的流水, 已付状态还是看付款清单
+  if (target_type === 'payout') {
+    const p = db.prepare('SELECT id, status, proofs FROM worker_payouts WHERE id=?').get(tid);
+    if (!p) return res.status(404).json({ error: '这条付款不存在，刷新再看' });
+    if (p.status !== 'paid' && !JSON.parse(p.proofs || '[]').length) return res.status(400).json({ error: '还没付款（没传付款截图），先付款再关联银行流水' });
+  }
+  const exists = target_type === 'payout' ? { id: tid } : target_type === 'invoice'
     ? db.prepare('SELECT id FROM invoices WHERE id=?').get(tid)
     : target_type === 'fee'
       ? db.prepare(`SELECT id FROM fee_records WHERE id=? ${_cnSeeAll(req) ? '' : "AND fee_type<>'cnpay'"}`).get(tid)
@@ -50137,6 +50148,8 @@ function _payRows(invs) {
           // 分几笔付的: [{pid, amount, full, by, at, files}], 加起来多少
           payments: _payWithAi(_payPayments(s).list), paid_sum: _payPayments(s).total,
           generated_at: s.generated_at, generated_by: s.generated_by, paid_at: s.paid_at, paid_by: s.paid_by, proofs, note: s.note || '', check_no: s.check_no || '',
+          // 会计关联的银行流水 (付款批注 target_type='payout')
+          bank: _payBankOf(s.id),
           // 几周一起付: group = 跟这条一起付的之前那几条; into = 这条跟哪条一起付
           group: _payGroupOthers(s).map(_payBrief), into: s.combined_into ? _payBrief(db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(s.combined_into)) : null } : null,
         // 生成之后付款信息又改了 (换了账号 / 改了工时), 还没付的提示重新生成
@@ -50196,7 +50209,9 @@ app.get('/api/acct/payouts', requireAdmin, requirePayout, (req, res) => {
     if (!week) week = (weeks.slice(1).find(w => w.invoices) || weeks[0]).week;   // 默认上周 (这周的发票一般还没出)
     const list = view === 'todo' ? invs.filter(v => v.counts.ready || v.counts.generated) : invs.filter(v => v.week === week);
     res.json({ ok: true, view, week, weeks, invoices: list, today: _payTodayPaid(),
-      method_label: wpay.METHOD_LABEL, can_undo: _payCanUndo(req), can_del_any: req.userRole === 'admin', own_del_ms: _PAY_OWN_DEL_MS, user: req.userName || '' });
+      method_label: wpay.METHOD_LABEL, can_undo: _payCanUndo(req), can_del_any: req.userRole === 'admin', own_del_ms: _PAY_OWN_DEL_MS, user: req.userName || '',
+      // 关联银行流水: 会计 / admin (跟付款批注一样)
+      can_bank: ['admin', 'accounting'].includes(req.userRole) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
