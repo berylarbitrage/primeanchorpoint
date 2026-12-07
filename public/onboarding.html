@@ -780,6 +780,8 @@ function card(w, k) {
           // 两步各一个关联按钮; 第二步做完了或者 director 通过了在等 admin 确认, 第三步就能关联
           const acc = w.checklist.steps.find(s => s.id === 'accepted') || {};
           const can3 = acc.done || acc.awaiting;
+          // W2 只有一封邮件 (is waiting for your approval): 只有第 2 步, 没有第 3 步
+          if (w.checklist.w2) return `<button class="btn ${needGustoLink(w) || !(acc.done || acc.awaiting) ? 'btn-blue' : 'btn-outline'} btn-sm" onclick="pickGusto(${k},'accepted')">🔗 关联 W2 邮件（填完入职资料）</button><span class="tag" style="background:#ede9fe;color:#5b21b6" title="W2 员工 Gusto 只发一封「… is waiting for your approval」，收到就算入职完成">W2 · 只有一封邮件</span>`;
           return `<button class="btn ${needGustoLink(w) || !(acc.done || acc.awaiting) ? 'btn-blue' : 'btn-outline'} btn-sm" onclick="pickGusto(${k},'accepted')">🔗 关联第 2 步邮件（接受邀请）</button>`
             + `<button class="btn ${can3 && !(w.checklist.steps.find(s => s.id === 'ready') || {}).done ? 'btn-blue' : 'btn-outline'} btn-sm" ${can3 ? '' : 'disabled title="先关联第 2 步的邮件"'} onclick="pickGusto(${k},'ready')">🔗 关联第 3 步邮件（入职完成）</button>`;
         })() : ''}
@@ -788,7 +790,7 @@ function card(w, k) {
         ${(w.emails || []).map(e => `<div class="row" style="margin:.2rem 0 0">${e.admin_ok
           ? `<span class="tag" style="background:#dcfce7;color:#166534">✓ 邮件 ${esc(e.date)} · ${esc(e.label)} · ${esc(e.name)}</span>`
           : `${D.can_confirm ? rvMark(`${e.by || '别人'} 手动选的`) : ''}<span class="tag" style="background:#fef3c7;color:#92400e">邮件 ${esc(e.date)} · ${esc(e.label)} · ${esc(e.name)}</span>`}${(e.shared_with || []).length ? `<span class="tag" style="background:#e0f2fe;color:#075985" title="几个人的 Gusto 邀请发到了同一个人的邮箱，这封邮件这几个人共用">👥 和 ${esc(e.shared_with.join('、'))} 共用</span>` : ''}${sentTag(e)}<span class="muted">${e.by ? esc(e.by) + ' 通过' : ''}${e.admin_ok ? (e.admin_ok !== e.by ? ` · ${esc(e.admin_ok)} 确认` : '') : '，等 admin 确认'}</span>${!e.admin_ok && D.can_confirm ? `<button class="btn btn-blue btn-sm" onclick="confirmEmail(${k},${e.id},true)">✓ 对，确认</button><button class="btn btn-outline btn-sm" style="color:#dc2626" onclick="confirmEmail(${k},${e.id},false)">✗ 不是这个人</button>` : ''}${D.can_approve ? `<button class="btn btn-outline btn-sm" onclick="undoApprove(${k},'email',${e.id})">↩ 撤销通过</button>` : ''}</div>`).join('')}</div>
-      <div class="ck" style="grid-template-columns:repeat(3,minmax(0,1fr))">${steps}</div>`;
+      <div class="ck" style="grid-template-columns:repeat(${w.checklist.steps.length},minmax(0,1fr))">${steps}</div>`;
   }
   const bankBox = w.bank_alerts.length ? `<div class="ck" style="grid-template-columns:1fr;background:#fef2f2">${w.bank_alerts.map(b => `<div class="row" style="margin:0">
       <span class="tag" style="background:${b.ack_at ? 'var(--g100);color:var(--g500)' : '#fee2e2;color:#991b1b'}">⚠ ${esc(b.date)} · ${esc(b.label)}</span><span class="muted">${esc(b.subject)}</span>${bankDetail(b.detail)}
