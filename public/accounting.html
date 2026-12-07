@@ -7618,9 +7618,41 @@ async function palletPushAll() {
   try {
     const r = await bapi('/api/acct/pallet-manual/push-all', { method: 'POST' });
     if (r.running) toast('已经在推了，等一会儿刷新看看');
-    else toast(`推到 Bintique：成功 ${r.ok} 张${r.failed ? `，失败 ${r.failed} 张（发票详情里看原因）` : ''}${r.skipped_dup ? `，${r.skipped_dup} 张疑似重复没推` : ''}`, !!r.failed);
+    else if (!r.failed && !r.skipped_dup) toast(`✅ 推到 Bintique：成功 ${r.ok} 张`);
+    else _palletPushResultDialog(r);
   } catch (e) { toast(e.message || '推送失败', true); }
   await loadPalletList(true);
+}
+// 推到 Bintique 的结果弹窗: 成功几张, 没推成的按原因分组, 每组列出发票号 (不会自己消失, 点关闭才关)
+function _palletPushResultDialog(r) {
+  const numOf = id => { const x = (_palletRows || []).find(y => y.manual_id === id); return x ? x.invoice_number : '#' + id; };
+  const groups = new Map();
+  (r.errors || []).forEach(e => {
+    const dup = String(e.error || '').startsWith('[dup]');
+    // 疑似重复的每张提到的 Bintique 订单不一样, 合成一组; 其余按原因原文分组
+    const key = dup ? '[dup]' : String(e.error || '未知原因').replace(/^Bintique 没收下:\s*/, '');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(numOf(e.id));
+  });
+  const block = (title, color, nums) => `<div style="margin:.55rem 0;padding:.5rem .7rem;border-left:3px solid ${color};background:#f8fafc;border-radius:4px">
+      <div style="font-weight:700;color:${color};margin-bottom:.25rem">${title} <span style="font-weight:400;color:var(--g500)">（${nums.length} 张）</span></div>
+      <div style="font-size:.76rem;color:var(--g600);line-height:1.6;word-break:break-all">${nums.map(esc).join('、')}</div></div>`;
+  let body = '';
+  for (const [k, nums] of groups) body += k === '[dup]'
+    ? block('⚠ Bintique 好像已经有一样的订单（同客户/供应商、同金额、同一天），没推 —— 是同一张就不用推；不是的话在那一行点「不是同一张，仍然推」', '#b45309', nums)
+    : block('✗ ' + esc(k), '#b91c1c', nums);
+  const oldDup = (r.skipped_dup || 0) - (groups.get('[dup]') || []).length;
+  if (oldDup > 0) body += `<div style="font-size:.76rem;color:#b45309;margin-top:.4rem">另外 ${oldDup} 张之前已经标了疑似重复，这次没再推（在列表里那一行确认）。</div>`;
+  const m = document.createElement('div');
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:3100;display:flex;align-items:center;justify-content:center;padding:1rem';
+  m.innerHTML = `<div style="background:#fff;border-radius:10px;max-width:680px;width:100%;max-height:85vh;overflow:auto;padding:1rem 1.2rem;box-shadow:0 10px 30px rgba(0,0,0,.25)">
+    <div style="font-weight:800;font-size:1rem;margin-bottom:.3rem">推到 Bintique 的结果</div>
+    <div style="font-size:.84rem;margin-bottom:.3rem">成功 <b style="color:#047857">${r.ok}</b> 张 · 没推成 <b style="color:#b91c1c">${r.failed}</b> 张${r.total != null ? ` · 这次一共推 ${r.total} 张` : ''}</div>
+    ${body || '<div style="color:var(--g500);font-size:.8rem">没有原因记录</div>'}
+    <div style="text-align:right;margin-top:.8rem"><button class="btn btn-sm btn-blue" onclick="this.closest('[data-pushres]').remove()">关闭</button></div></div>`;
+  m.setAttribute('data-pushres', '1');
+  m.addEventListener('click', e => { if (e.target === m) m.remove(); });
+  document.body.appendChild(m);
 }
 // 列表里手动发票那一格: 推到 Bintique 的状态, 没推成的直接写原因 (管理员可以点重推 / 仍然推)
 function _palletManualBintiqueCell(r) {

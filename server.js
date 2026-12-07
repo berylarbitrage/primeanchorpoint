@@ -44407,7 +44407,7 @@ async function _palletPushAll() {
     const out = { total: ids.length, ok: 0, failed: 0, errors: [] };
     for (const id of ids) {
       const p = await _palletPushManual(id);
-      if (p.ok) out.ok++; else { out.failed++; if (out.errors.length < 20) out.errors.push({ id, error: p.error }); }
+      if (p.ok) out.ok++; else { out.failed++; out.errors.push({ id, error: p.error }); }
     }
     out.skipped_dup = db.prepare(`SELECT COUNT(*) AS n FROM pallet_manual_invoices WHERE approval_status='approved' AND COALESCE(bintique_order,'')='' AND COALESCE(bintique_push_error,'') LIKE '[dup]%'`).get().n;
     return out;
