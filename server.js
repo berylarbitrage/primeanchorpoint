@@ -44170,12 +44170,17 @@ async function _palletFetchInvoices() {
     if (resp.ok) {
       const data = await resp.json();
       // 我们自己推过去的手动发票 (pa_manual_id) 不算 Bintique 发票: 这边按手动发票那一行算, 不重复显示 / 重复对账
-      if (Array.isArray(data && data.invoices)) _palletInvCache = { at: now, invoices: data.invoices.filter(x => !x.pa_manual_id) };
+      // Bintique 用批量发票把推过去的订单合开成一张 (pa_manual_ids) → 那张批量发票为准, 手动发票记成「已并入」
+      if (Array.isArray(data && data.invoices)) {
+        const invoices = data.invoices.filter(x => !x.pa_manual_id), merged = {};
+        invoices.forEach(x => (Array.isArray(x.pa_manual_ids) ? x.pa_manual_ids : []).forEach(mid => { merged[mid] = { id: x.id, invoice_number: x.invoice_number || '' }; }));
+        _palletInvCache = { at: now, invoices, merged };
+      }
     }
   } catch (e) { /* pallet 不可达: 沿用旧缓存 / 静默降级 */ }
   return _palletInvCache.invoices;
 }
-// 手动木板发票审核通过 → 推到 Bintique, 那边建成 SO (销售) / PO (采购) 订单 + 一张已发送的发票
+// 手动木板发票审核通过 → 推到 Bintique, 那边建成 SO (销售) / PO (采购) 订单, 不开发票: 在 Bintique 用批量发票合开
 // (按 pa_manual_id 新建 / 更新, 不会重复建)。推不成不挡审核: 记下原因, 页面上显示「没推到 Bintique」+ 重推按钮。
 // Bintique 那边已经有同客户、同金额、同一天的订单 → 原因前面带 [dup], 确认后 force 再推。返回 { ok, error }
 async function _palletPushManual(id, opts) {
@@ -44207,7 +44212,8 @@ async function _palletPushManual(id, opts) {
     if (data.code === 'dup') return fail(`[dup] ${data.error}`);
     if (!resp.ok || !data.ok) return fail(`Bintique 没收下: ${data.error || ('HTTP ' + resp.status)}`);
     db.prepare(`UPDATE pallet_manual_invoices SET bintique_id=?, bintique_order=?, bintique_pushed_at=datetime('now'), bintique_push_error=? WHERE id=?`)
-      .run(data.id || null, data.order_number || '', data.locked ? 'Bintique 那边已经在付款 / 审计 / 结算，这次的修改没同步过去' : '', m.id);
+      .run(data.id || null, data.order_number || '', data.locked ? (data.invoice_number
+        ? `Bintique 那边订单已经开进发票 ${data.invoice_number}，这次的修改没同步过去` : 'Bintique 那边已经在付款 / 审计 / 结算，这次的修改没同步过去') : '', m.id);
     return { ok: true, id: data.id, order_number: data.order_number || '', locked: !!data.locked };
   } catch (e) {
     return fail(e.name === 'AbortError' ? '连不上 Bintique (超时)' : `连不上 Bintique: ${e.message}`);
@@ -44241,15 +44247,21 @@ app.get('/api/acct/pallet-bills', requireAdmin, requireAcctView, async (req, res
     }));
     // 会计手动添加的木板发票: 待审核/已驳回的也列出来 (前端标徽章、不进汇总), 只有审核通过的才挂付款
     const manNotes = _acctPayNotesFor('palletmanual');
+    const merged = _palletInvCache.merged || {};
     const manual = db.prepare('SELECT * FROM pallet_manual_invoices ORDER BY invoice_date DESC, id DESC').all()
-      .map(m => _palletManualRow(m, manNotes));
+      .map(m => {
+        const r = _palletManualRow(m, manNotes);
+        // 已经在 Bintique 并进批量发票的: 以那张批量发票为准, 这一行只显示「已并入」, 不进汇总 / 不核对收付
+        if (r.approval_status === 'approved' && merged[m.id]) r.merged_into = merged[m.id];
+        return r;
+      });
     _acctRecoverTxns(rows, 'palletbill');
     const manApproved = manual.filter(r => r.approval_status === 'approved');
     _acctRecoverTxns(manApproved, 'palletmanual');
     const all = rows.concat(manual);
     all.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.id).localeCompare(String(a.id)));
     // 付款状态和发票一样走核查口径: 银行记录找得到 + 银行标注审核通过的钱才算
-    const counted = all.filter(r => !r.manual || r.approval_status === 'approved');
+    const counted = all.filter(r => !r.manual || (r.approval_status === 'approved' && !r.merged_into));
     _acctAttachAnnTxns(counted);
     _acctInvoiceVerify(counted);
     res.json({ count: all.length, rows: all, configured: !!process.env.PALLET_API_KEY });

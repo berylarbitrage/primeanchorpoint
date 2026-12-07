@@ -7112,7 +7112,9 @@ function _palletManualBadge(r) {
   return `<span data-tip="${esc(tip).replace(/"/g, '&quot;')}" style="white-space:nowrap;cursor:help">✍️${st}</span>`;
 }
 // 只有非手动 / 审核通过的发票才计入汇总和付款
-function _palletCounted(r) { return !r.manual || r.approval_status === 'approved'; }
+// 已经在 Bintique 并进批量发票的手动发票 (r.merged_into) 以那张批量发票为准, 不重复算
+function _palletCounted(r) { return !r.manual || (r.approval_status === 'approved' && !r.merged_into); }
+function _palletMergedTxt(r) { return `已并入 Bintique 发票 ${esc(r.merged_into.invoice_number || '')}`; }
 // Bintique 那边的收付记录, 只作参考信息 —— 不显示对方的「已付款」状态:
 // 这里所有账单一律从未收款开始, 收没收款只认本系统会计的付款批注,
 // 由会计逐张核对处理 (和发票页「不显示历史已收款」同一规矩)。
@@ -7140,6 +7142,7 @@ function _palletStatus(r) {
 }
 function _palletPayBadge(r) {
   if (r.manual && r.approval_status !== 'approved') return '<span style="color:var(--g400);font-size:.76rem;white-space:nowrap">审核通过后才记收付</span>';
+  if (r.merged_into) return `<span style="color:var(--g400);font-size:.76rem;white-space:nowrap">收付记在 ${esc(r.merged_into.invoice_number || 'Bintique 发票')}</span>`;
   const st = _palletStatus(r);
   const why = r.verify && r.verify.reasons.length
     ? ` <span data-tip="${esc('没核查通过的：\n' + r.verify.reasons.join('\n')).replace(/"/g, '&quot;')}" style="cursor:help;color:#b45309;font-weight:700">ⓘ</span>` : '';
@@ -7586,6 +7589,7 @@ function _palletManualBintique(r) {
   const admin = USER.role === 'admin';
   const retry = admin ? ` <button class="btn btn-sm" style="padding:0 6px;font-size:.72rem" onclick="palletManualPush(${r.manual_id})">↻ ${r.bintique_order ? '再同步一次' : '重推'}</button>` : '';
   const err = r.bintique_push_error || '';
+  if (r.merged_into) return `<span style="color:var(--g500);font-weight:700">🔗 ${_palletMergedTxt(r)}</span>${r.bintique_order ? ` <span style="font-size:.72rem;color:var(--g400)">（${r.direction === 'out' ? 'PO' : 'SO'} 订单 ${esc(r.bintique_order)}）</span>` : ''}<div style="font-size:.72rem;color:var(--g500)">以那张批量发票为准，这张不计入汇总、不在这里记收付</div>`;
   if (r.bintique_order && !err) return `<span style="color:#047857;font-weight:700">✓ 已推到 Bintique · ${r.direction === 'out' ? 'PO' : 'SO'} 订单 ${esc(r.bintique_order)}</span> <span style="font-size:.72rem;color:var(--g400)">${esc(r.bintique_pushed_at || '')}</span>${retry}`;
   if (err.startsWith('[dup]')) return `<span style="color:#b45309;font-weight:700">⚠ 没推：${esc(err.slice(5).trim())}</span>`
     + (admin ? ` <button class="btn btn-sm" style="padding:0 6px;font-size:.72rem;color:#b45309;border-color:#fcd34d" onclick="palletManualPush(${r.manual_id}, true)">不是同一张，仍然推过去</button>` : '')
@@ -7603,7 +7607,7 @@ async function palletManualPush(id, force) {
   if (force && !await pageConfirm('确认这张和 Bintique 那张不是同一笔？推过去会在 Bintique 多建一个订单。')) return;
   try {
     const r = await bapi(`/api/acct/pallet-manual/${id}/push`, { method: 'POST', body: JSON.stringify({ force: !!force }) });
-    toast(r && r.locked ? 'Bintique 那边已经在付款 / 审计 / 结算，没再改' : `✅ 已推到 Bintique${r && r.order_number ? ' · 订单 ' + r.order_number : ''}`);
+    toast(r && r.locked ? 'Bintique 那边订单已经开进发票 / 在付款结算，没再改' : `✅ 已推到 Bintique${r && r.order_number ? ' · 订单 ' + r.order_number : ''}`);
   } catch (e) { toast(e.message || '推送失败', true); }
   await loadPalletList(true);
   const dm = document.getElementById('palletDetailModal');
@@ -7612,7 +7616,7 @@ async function palletManualPush(id, force) {
 // 把审核通过、还没推到 Bintique 的手动发票全部推过去 (之前审核过的补推)
 async function palletPushAll() {
   const n = (_palletRows || []).filter(_palletNeedPush).length;
-  if (!await pageConfirm(`把 ${n} 张审核通过、还没推到 Bintique 的手动发票推过去？\n销售的建成 SO 订单、采购的建成 PO 订单（各带一张已发送的发票）。\nBintique 里看起来已经有的会跳过，要在发票详情里确认。`)) return;
+  if (!await pageConfirm(`把 ${n} 张审核通过、还没推到 Bintique 的手动发票推过去？\n销售的建成 SO 订单、采购的建成 PO 订单（只建订单，发票在 Bintique 用批量发票合开）。\nBintique 里看起来已经有的会跳过，要在发票详情里确认。`)) return;
   const btn = document.getElementById('palletPushAllBtn');
   if (btn) { btn.disabled = true; btn.textContent = '⏳ 正在推…'; }
   try {
@@ -7662,6 +7666,7 @@ function _palletManualBintiqueCell(r) {
   if (r.approval_status === 'rejected') return tag + '<span style="color:var(--g400)">已驳回，不推</span>';
   const err = r.bintique_push_error || '';
   const link = (t, force) => admin ? ` <a onclick="event.stopPropagation();palletManualPush(${r.manual_id}${force ? ', true' : ''})" style="cursor:pointer;color:#0f4c6b;text-decoration:underline;white-space:nowrap">${t}</a>` : '';
+  if (r.merged_into) return tag + `<span style="color:var(--g500);font-weight:700">🔗 ${_palletMergedTxt(r)}</span>`;
   if (r.bintique_order && !err) return tag + `<span style="color:#047857;font-weight:700">✓ Bintique ${r.direction === 'out' ? 'PO' : 'SO'} ${esc(r.bintique_order)}</span>`;
   if (err.startsWith('[dup]')) return tag + `<span style="color:#b45309;font-weight:700">⚠ 没推：</span><span style="color:#b45309">${esc(err.slice(5).trim())}</span>${link('不是同一张，仍然推', true)}`;
   if (err) return tag + `<span style="color:#b91c1c;font-weight:700">⚠ 没推到 Bintique：</span><span style="color:#b91c1c">${esc(err.replace(/^Bintique 没收下:\s*/, ''))}</span>${link('重推')}`;
@@ -8032,7 +8037,7 @@ function renderPalletList() {
   if (pb) { pb.style.display = USER.role === 'admin' && pushN ? '' : 'none'; pb.disabled = false; pb.textContent = `⬆ 推到 Bintique（${pushN} 张还没推）`; }
   document.getElementById('palletHeadRow').innerHTML = csfHeadHtml('pallet');
   document.getElementById('palletCsfClear').style.display = csfActive('pallet') ? '' : 'none';
-  document.getElementById('palletBody').innerHTML = rows.length ? rows.map(r => `<tr${r.manual && r.approval_status === 'pending' ? ' style="background:#fffbeb"' : r.manual && r.approval_status === 'rejected' ? ' style="opacity:.55"' : ''}>
+  document.getElementById('palletBody').innerHTML = rows.length ? rows.map(r => `<tr${r.manual && r.approval_status === 'pending' ? ' style="background:#fffbeb"' : r.manual && r.approval_status === 'rejected' ? ' style="opacity:.55"' : r.merged_into ? ' style="opacity:.55;background:#f8fafc"' : ''}>
     <td style="white-space:nowrap">${esc(r.date)}</td>
     <td style="white-space:nowrap">${_palletTypePill(r)}${USER.role === 'admin' && r.manual && r.approval_status === 'pending'
       ? ` <a onclick="palletManualApprove(${r.manual_id}, 'approve')" data-tip="审核通过" style="cursor:pointer;color:#047857;font-weight:800;border:1px solid #a7f3d0;background:#ecfdf5;border-radius:4px;padding:0 5px;font-size:.74rem">✓</a> <a onclick="palletManualApprove(${r.manual_id}, 'reject')" data-tip="驳回" style="cursor:pointer;color:#b91c1c;font-weight:800;border:1px solid #fecaca;background:#fef2f2;border-radius:4px;padding:0 5px;font-size:.74rem">✗</a>` : ''}</td>
