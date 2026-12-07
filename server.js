@@ -9516,6 +9516,8 @@ function _isChangeRequest(req) {
   if (p === '/api/admin/gusto-pay-csv' || p === '/api/admin/gusto-pay-files') return false;
   // 工资付款清单 (/payouts): 生成付款信息、上传付款截图是记录线下已经做的事, 直接生效 (都记日志); 撤销已付款接口里只让 admin
   if (p.startsWith('/api/acct/payouts/')) return false;
+  // 付款清单上关联银行流水 (付款批注 target_type='payout'): 跟付款清单一样直接生效
+  if (req.method === 'POST' && p === '/api/acct/pay-note' && req.body && req.body.target_type === 'payout') return false;
   // 换号申请 / 批准本身就是一道审批, director 批准时不能再被拦去等审批
   if (p === '/api/device-sms/my-line' || p.startsWith('/api/device-sms/line-requests')) return false;
   if (_isWobGustoWork(req, p)) return false;
@@ -43535,8 +43537,9 @@ app.post('/api/acct/pay-note', requireAdmin, requireAcctWrite, (req, res) => {
   const tid = parseInt(target_id);
   if (!tid) return res.status(400).json({ error: '无效对象' });
   // 工资付款: 付了 (确认付清 / 传了付款截图) 才能关联银行流水; 只存关联的流水, 已付状态还是看付款清单
+  let payoutRow = null;
   if (target_type === 'payout') {
-    const p = db.prepare('SELECT id, status, proofs FROM worker_payouts WHERE id=?').get(tid);
+    const p = payoutRow = db.prepare('SELECT id, status, proofs, name_key, invoice_number FROM worker_payouts WHERE id=?').get(tid);
     if (!p) return res.status(404).json({ error: '这条付款不存在，刷新再看' });
     if (p.status !== 'paid' && !JSON.parse(p.proofs || '[]').length) return res.status(400).json({ error: '还没付款（没传付款截图），先付款再关联银行流水' });
   }
@@ -43583,6 +43586,9 @@ app.post('/api/acct/pay-note', requireAdmin, requireAcctWrite, (req, res) => {
     ON CONFLICT(target_type, target_id) DO UPDATE SET paid_status=excluded.paid_status, bank=excluded.bank,
       amount=excluded.amount, note=excluded.note, txn_ids=excluded.txn_ids, created_by=excluded.created_by, updated_at=CURRENT_TIMESTAMP`)
     .run(target_type, tid, st, String(bank || '').slice(0, 120), amt, String(note || '').slice(0, 500), JSON.stringify(ids), req.userName || '');
+  // 付款清单关联银行流水 (director 也直接生效): 记进这个人的历史
+  if (payoutRow) _wobLog(payoutRow.name_key, req.userName, ids.length ? '关联银行流水' : '取消关联银行流水',
+    `${payoutRow.invoice_number || ''}${ids.length ? ' · ' + ids.length + ' 笔' : ''}`);
   if (target_type === 'referralweek' && (!prevNote || prevNote.paid_status !== st || (prevNote.amount ?? null) !== amt))
     _refPayLog(exists.referral_id, 'w' + tid, 'pay_note_' + (st || 'clear'), req.userName, amt, String(bank || '').slice(0, 120));
   res.json({ success: true, pay_note: _acctPayNoteOut(db.prepare('SELECT * FROM acct_pay_notes WHERE target_type=? AND target_id=?').get(target_type, tid)) });
