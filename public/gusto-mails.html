@@ -93,7 +93,7 @@ let TOKEN = localStorage.getItem('acct_token') || localStorage.getItem('adminTok
 let ROWS = [], KIND = 'all', LINK = 'all', SENT = 'all', IS_ADMIN = false, CAN_CONFIRM = false;
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // 「入职相关」= 只看 接受邀请 + 可以付款
-const KINDS = [['all', '全部', '所有 Gusto 邮件'], ['onboard', '入职相关', '接受邀请 + 可以付款'], ['accepted', '接受邀请', 'accepted your offer'], ['ready', '可以付款', 'can now be paid'],
+const KINDS = [['all', '全部', '所有 Gusto 邮件'], ['onboard', '入职相关', '接受邀请 + 可以付款'], ['accepted', '接受邀请', 'accepted your offer / W2: waiting for your approval'], ['ready', '可以付款', 'can now be paid'],
   ['bank_bad', '银行有误', 'bank details incorrect'], ['bank_updated', '银行已更新', 'bank details updated'], ['other', '其他 Gusto 邮件', '工资单、通知等']];
 const LINKS = [['all', '全部'], ['linked', '✓ 已关联'], ['confirm', '👤 别人关联，等你确认'], ['proposed', '🔎 系统对上，等确认'], ['unmatched', '✗ 对不上人'], ['ignored', '暂时忽略']];
 const SENTS = [['all', '全部'], ['yes', '📨 已转发'], ['no', '没转发']];

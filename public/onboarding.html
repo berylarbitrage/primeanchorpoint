@@ -246,7 +246,7 @@ textarea{width:100%}
 <div class="modal" id="emailModal" onclick="if(event.target===this)closeEmail()">
   <div class="card">
     <div style="font-weight:800;margin-bottom:.3rem">📧 粘贴 Gusto 通知邮件</div>
-    <div class="muted" style="margin-bottom:.5rem">在 Gmail 搜 <code>from:gusto</code>，把列表整屏选中复制粘贴到这里（一行一封）。能认出：<b>accepted your offer</b>（接受邀请）、<b>can now be paid</b>（入职完成）、<b>bank account details are incorrect / were updated</b>（银行有误 / 已更新）。重复粘贴不会重复记。</div>
+    <div class="muted" style="margin-bottom:.5rem">在 Gmail 搜 <code>from:gusto</code>，把列表整屏选中复制粘贴到这里（一行一封）。能认出：<b>accepted your offer</b> / W2 的 <b>is waiting for your approval</b>（接受邀请）、<b>can now be paid</b>（入职完成）、<b>bank account details are incorrect / were updated</b>（银行有误 / 已更新）。重复粘贴不会重复记。</div>
     <textarea id="emailText" rows="10" placeholder="Cesar accepted your offer at Prime AnchorPoint LLC! …"></textarea>
     <div id="emailOut" style="font-size:.8rem;margin:.5rem 0"></div>
     <div style="display:flex;gap:.4rem;justify-content:flex-end">
@@ -2154,7 +2154,7 @@ async function pickGusto(k, kind) {
   const m = document.getElementById('gModal'), w = D.rows[k];
   // 第 2 步按钮只列「accepted your offer」, 第 3 步按钮只列「can now be paid」
   if (kind !== 'ready') kind = 'accepted';
-  const kindTxt = kind === 'ready' ? '可以付款了（can now be paid）' : '接受了邀请（accepted your offer）';
+  const kindTxt = kind === 'ready' ? '可以付款了（can now be paid）' : '接受了邀请（accepted your offer / W2 waiting for your approval）';
   document.getElementById('gTitle').textContent = `关联 Gusto · ${w.name}`;
   document.getElementById('gBody').innerHTML = `<input id="gnQ" placeholder="筛选名字" style="width:100%;margin-bottom:.4rem" oninput="gnRender(${k})">
     <div class="muted" style="margin-bottom:.35rem">第 ${kind === 'ready' ? 3 : 2} 步：Gusto「${kindTxt}」邮件里的所有名字，按和「${esc(w.name)}」像不像排好了</div>
