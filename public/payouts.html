@@ -219,6 +219,89 @@ function pageConfirm(msg, ok = '确定', danger) {
     m.style.display = 'flex'; y.focus();
   });
 }
+// ── 会计关联银行流水: 付了款之后, 把银行里那笔 (Zelle / 支票 / Gusto 批量扣款…) 关联到这条付款 ──
+function bankLine(p) {
+  const t = (p.bank && p.bank.txns) || [];
+  if (!t.length) return '';
+  return `<div style="font-size:.76rem;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:.3rem .5rem;margin-top:.3rem">🏦 <b>银行流水</b> ${t.map(x =>
+    `<span style="white-space:nowrap">${esc(x.date || '')} · ${esc(x.merchant || x.name || '')} · <b style="color:${x.amount > 0 ? '#dc2626' : '#15803d'}">${x.amount > 0 ? '−' : '+'}${money(Math.abs(x.amount || 0))}</b>${x.acct_label ? ` <span class="muted">${esc(x.acct_label)}</span>` : ''}</span>`).join('；')}
+    <span class="muted">· ${esc(p.bank.created_by || '')} 关联</span></div>`;
+}
+let BK = null;   // {pid, inv, sel:Set, info:{}}
+function bankFind(pid) {
+  for (const v of D.invoices || []) for (const r of v.rows || []) if (r.payout && r.payout.id === pid) return { v, r };
+  return {};
+}
+function bankOpen(pid) {
+  const { v, r } = bankFind(pid);
+  if (!r) return;
+  const p = r.payout;
+  BK = { pid, v, sel: new Set((p.bank && p.bank.txn_ids) || []), info: {} };
+  ((p.bank && p.bank.txns) || []).forEach(t => { BK.info[t.txn_id] = t; });
+  const amt = Number(p.paid_sum || p.actual_amount || p.amount) || 0;
+  const pe = String(r.period_end || v.period_end || '');
+  const from = pe ? new Date(Date.parse(pe) - 3 * 86400000).toISOString().slice(0, 10) : '';
+  // 同一张发票里别的已付的人 (Gusto 一笔批量扣款的, 一起关联)
+  const others = (v.rows || []).filter(x => x.payout && x.payout.id !== pid && !x.payout.into && (x.status === 'paid' || (x.payout.payments || []).length));
+  let m = document.getElementById('bkModal');
+  if (!m) { m = document.createElement('div'); m.id = 'bkModal'; m.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:60'; document.body.appendChild(m); m.onclick = e => { if (e.target === m) m.remove(); }; }
+  m.innerHTML = `<div style="background:#fff;border-radius:14px;width:min(720px,95vw);max-height:90vh;overflow:auto;padding:1rem 1.1rem">
+    <div style="font-weight:800;font-size:1.05rem;color:#0f4c6b;margin-bottom:.2rem">🏦 关联银行流水 · ${esc(r.name)}</div>
+    <div class="muted" style="font-size:.8rem;margin-bottom:.5rem">${esc(v.company || '')} · ${esc(v.invoice_number || '')} · 付了 <b>${money(amt)}</b>（${esc((D.method_label || {})[p.pay_method] || p.pay_method || '')}）。勾上银行里对应的那一笔或几笔；Gusto 一笔批量扣款的，勾同一笔、下面选「一起关联」。</div>
+    <div style="display:flex;flex-wrap:wrap;gap:.35rem;margin-bottom:.45rem">
+      <input id="bkQ" placeholder="搜名字 / 备注（如 Zelle、Gusto、名字）" style="flex:1;min-width:180px;font-size:.82rem">
+      <input id="bkAmt" inputmode="decimal" placeholder="金额" value="${amt ? amt.toFixed(2) : ''}" style="width:100px;font-size:.82rem">
+      <input id="bkFrom" type="date" value="${from}" style="font-size:.82rem">
+      <button class="btn btn-blue btn-sm" onclick="bankLoad()">🔎 找</button>
+      <button class="btn btn-outline btn-sm" onclick="document.getElementById('bkAmt').value='';bankLoad()">不限金额</button>
+    </div>
+    <div id="bkList" style="border:1px solid #e2e8f0;border-radius:10px;max-height:46vh;overflow:auto;font-size:.8rem;padding:.2rem .4rem">加载中…</div>
+    <div id="bkSum" style="font-size:.8rem;margin:.4rem 0"></div>
+    ${others.length ? `<label style="display:flex;gap:.4rem;align-items:flex-start;font-size:.8rem;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:.35rem .5rem;margin-bottom:.4rem"><input type="checkbox" id="bkAll" style="margin-top:.15rem">
+      <span>这张发票里另外 <b>${others.length}</b> 个已付的人也一起关联这几笔（${others.map(x => esc(x.name)).join('、')}）<br><span class="muted">Gusto 一次扣款付了好几个人的时候用；他们原来关联的会被换掉</span></span></label>` : ''}
+    <div style="display:flex;gap:.4rem;justify-content:flex-end"><button class="btn btn-outline btn-sm" onclick="document.getElementById('bkModal').remove()">取消</button>
+      <button class="btn btn-green btn-sm" onclick="bankSave()">保存</button></div></div>`;
+  BK.amt = amt; BK.others = others.map(x => x.payout.id);
+  document.getElementById('bkQ').onkeydown = e => { if (e.key === 'Enter') bankLoad(); };
+  bankLoad();
+}
+async function bankLoad() {
+  const box = document.getElementById('bkList');
+  const q = new URLSearchParams({ limit: '200' });
+  const kw = document.getElementById('bkQ').value.trim(); if (kw) q.set('q', kw);
+  const a = parseFloat(document.getElementById('bkAmt').value); if (a > 0) q.set('amount', String(a));
+  const f = document.getElementById('bkFrom').value; if (f) q.set('start', f);
+  const j = await api('/api/plaid/transactions?' + q).catch(e => ({ error: e.message }));
+  if (j.error) { box.innerHTML = `<span style="color:#dc2626">${esc(j.error)}</span>`; return; }
+  const rows = j.transactions || [];
+  rows.forEach(t => { BK.info[t.txn_id] = t; });
+  const pinned = [...BK.sel].filter(id => !rows.some(t => t.txn_id === id)).map(id => BK.info[id]).filter(Boolean);
+  const all = [...pinned, ...rows];
+  box.innerHTML = all.length ? all.map(t => { const on = BK.sel.has(t.txn_id), hit = BK.amt && Math.abs(Math.abs(t.amount || 0) - BK.amt) < 0.005;
+    return `<label style="display:flex;gap:.45rem;align-items:center;padding:.3rem .2rem;border-bottom:1px solid #eef2f7;cursor:pointer;${on ? 'background:#eff6ff' : hit ? 'background:#ecfdf5' : ''}">
+      <input type="checkbox" ${on ? 'checked' : ''} onchange="bankTog('${esc(t.txn_id)}',this.checked)">
+      <span class="muted" style="white-space:nowrap">${esc(t.date || '')}</span>
+      <span style="flex:1;word-break:break-word">${esc(t.merchant || t.name || '')}${t.name && t.merchant && t.name !== t.merchant ? `<br><span class="muted" style="font-size:.72rem">${esc(t.name)}</span>` : ''}</span>
+      ${hit ? '<span class="tag full" style="white-space:nowrap">金额吻合</span>' : ''}
+      <b style="white-space:nowrap;color:${t.amount > 0 ? '#dc2626' : '#15803d'}">${t.amount > 0 ? '−' : '+'}${money(Math.abs(t.amount || 0))}</b></label>`; }).join('')
+    : '<span class="muted">没找到。试试「不限金额」、改开始日期，或者搜名字 / Zelle / Gusto</span>';
+  bankSum();
+}
+function bankTog(id, on) { on ? BK.sel.add(id) : BK.sel.delete(id); bankSum(); }
+function bankSum() {
+  const s = [...BK.sel].reduce((t, id) => t + Math.abs((BK.info[id] || {}).amount || 0), 0);
+  document.getElementById('bkSum').innerHTML = BK.sel.size ? `勾了 <b>${BK.sel.size}</b> 笔，合计 <b>${money(s)}</b>${BK.amt && Math.abs(s - BK.amt) > 0.005 ? ` <span style="color:#b45309">（跟这笔付款 ${money(BK.amt)} 差 ${money(Math.abs(s - BK.amt))}；Gusto 批量扣款的会比一个人多，正常）</span>` : BK.amt ? ' <span style="color:#166534">✓ 跟这笔付款对得上</span>' : ''}` : '<span class="muted">还没勾（全部取消勾选再保存 = 取消关联）</span>';
+}
+async function bankSave() {
+  const ids = [BK.pid, ...((document.getElementById('bkAll') || {}).checked ? BK.others : [])];
+  for (const id of ids) {
+    const j = await api('/api/acct/pay-note', { method: 'POST', body: { target_type: 'payout', target_id: id, txn_ids: [...BK.sel] } });
+    if (j.error) return toast(j.error, true);
+  }
+  document.getElementById('bkModal').remove();
+  toast(BK.sel.size ? `✓ 已关联${ids.length > 1 ? `（${ids.length} 人）` : ''}` : '已取消关联');
+  load();
+}
 async function api(path, opts = {}) {
   const r = await fetch(path, { method: opts.method || 'GET',
     headers: { ...(TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {}), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
@@ -368,7 +451,7 @@ function rowHtml(v, r) {
   else if (r.status === 'skip') body = `<div class="muted">${esc(r.reason)}</div>`;
   else if (r.status === 'ready') body = `<pre class="txt dim">${esc(r.text)}</pre><div class="muted">生成后才能复制</div>`;
   else {
-    body = `<pre class="txt">${esc(p.pay_text)}</pre>`;
+    body = `<pre class="txt">${esc((p.group || []).length ? payText(r) : p.pay_text)}</pre>`;
     if (r.stale) body += `<div class="warn">⚠ 生成之后付款信息改了（账号 / 工时），点上面「⚡ 生成这张」更新<pre class="txt" style="margin-top:.3rem;background:#fff">${esc(r.text)}</pre></div>`;
     body += groupHtml({ ...r, invoice_number: v.invoice_number, period_start: v.period_start, period_end: v.period_end });
     if (r.status === 'paid') body += `<div class="muted" style="color:#166534">✓ ${esc(p.paid_by)} ${esc(fmtTime(p.paid_at))} 确认已付${p.check_no ? ` · 支票号 <b>${esc(p.check_no)}</b>` : ''}</div>`;
@@ -388,6 +471,7 @@ function rowHtml(v, r) {
           : y.ai_ok && y.group_total != null ? `<div class="aiOk">✓ 截图${y.files.length > 1 ? `（${y.files.length} 张加起来）` : '上'} ${money(y.ai_sum)}，跟几周一起付的合计对得上</div>`
           : y.ai_ok && y.files.length > 1 ? `<div class="aiOk">✓ ${y.files.length} 张截图加起来 ${money(y.ai_sum)}，跟这笔对得上</div>` : ''}</div>`).join('')}
       ${p.note ? `<div class="muted" style="font-size:.78rem">备注：${esc(p.note)}</div>` : ''}
+      ${bankLine(p)}
       ${partial ? `<div style="font-size:.82rem;color:#9a3412;font-weight:700">已付 ${money(paidSum)} / 应付 ${money(amt)} · ${left > 0 ? `还差 ${money(left)}` : '已经够了，最后一笔标「全部付清」才算完结'}</div>` : ''}</div>`;
     // 付支票的: 先填这次的支票号, 再上传支票照片才算已付
     const chk = hasCheck(p.pay_method);
@@ -396,8 +480,9 @@ function rowHtml(v, r) {
       ${r.status === 'paid' || p.into ? '' : `<span style="display:inline-flex;align-items:center;gap:.25rem;font-size:.78rem;font-weight:700;color:#065f46;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:.15rem .4rem" title="这次实际付了多少钱；分几次付的每次传一笔${(p.group || []).length ? '；几周一起付的填合计' : ''}">这次付了${(p.group || []).length ? '（合计）' : ''} $<input id="pa${p.id}" inputmode="decimal" placeholder="必填" value="${pays.length ? '' : esc(String((p.group || []).length ? groupDue(p) : amt))}" style="width:86px;font-size:.78rem;padding:.15rem .35rem;border-color:#f59e0b" oninput="payTypeAuto(${p.id})">
         <select id="pf${p.id}" style="font-size:.78rem;padding:.1rem .2rem"><option value="full">全部付清</option><option value="part">部分付款</option></select></span>`}
       ${p.into ? '' : `<label class="btn ${r.status === 'paid' ? 'btn-outline' : 'btn-blue'} btn-sm" style="cursor:pointer">📷 ${r.status === 'paid' ? '补传' + (chk ? '照片' : '截图') + '（算最后一笔）' : `上传这笔的${chk ? '支票照片' : '付款截图'}`}<span style="font-weight:400;opacity:.85">（图片 / PDF，可拖进来）</span><input type="file" accept="image/*,application/pdf,.pdf" multiple style="display:none" onchange="upload(${p.id},this)"></label>`}
-      ${r.status === 'generated' && !pays.length && !p.into ? `<button class="btn btn-outline btn-sm" title="两周（几周）发一次工资的：把之前没付的加进来，传一次截图一起付" onclick="combineOpen(${p.id})">➕ 加上之前没付的一起付</button>` : ''}
+      ${(r.status === 'generated' || r.status === 'paid') && !p.into && !(pays.length && pays[pays.length - 1].group_main != null && pays[pays.length - 1].group_main !== p.id) ? `<button class="btn btn-outline btn-sm" title="两周（几周）发一次工资的：把之前没付的加进来，传一次截图一起付；已经传了截图（截图上连之前的也付了）也能加" onclick="combineOpen(${p.id})">➕ ${pays.length ? '这笔截图还付了之前的周' : '加上之前没付的一起付'}</button>` : ''}
       ${r.status === 'generated' && !pays.length && !p.into && !(p.group || []).length ? `<button class="btn btn-outline btn-sm" onclick="cancelGen(${p.id})">↩ 撤销生成</button>` : ''}
+      ${D.can_bank && !p.into && (r.status === 'paid' || pays.length) ? `<button class="btn ${p.bank ? 'btn-outline' : 'btn-blue'} btn-sm" onclick="bankOpen(${p.id})">🏦 ${p.bank ? '改关联的银行流水' : '关联银行流水'}</button>` : ''}
       <input placeholder="备注（会写进 PDF）" value="${esc(p.note)}" style="flex:1;min-width:120px;font-size:.76rem;padding:.2rem .4rem" onchange="saveNote(${p.id},this.value)">`;
   }
   if (r.car) body = carHtml(r) + body;
@@ -469,27 +554,44 @@ async function combineOpen(id) {
   const j = await api(`/api/acct/payouts/${id}/combine-candidates`);
   if (j.error) return toast(j.error, true);
   const items = j.items || [];
+  // 已经传了付款截图: 那一笔改成几周一起付, 要填截图上一共付了多少 (默认 AI 读到的截图金额)
+  const pays = r.payout.payments || [], last = pays[pays.length - 1];
+  const lastAmt = last ? (last.group_total != null ? last.group_total : last.amount) : 0;
+  COMBINE_DEF = last ? { ai: last.ai_sum, base: lastAmt } : null;
   const ov = document.createElement('div');
   ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:90;display:flex;align-items:center;justify-content:center;padding:16px';
   ov.innerHTML = `<div class="card" style="max-width:480px;width:100%;padding:1rem 1.1rem;max-height:90vh;overflow:auto">
     <b>➕ ${esc(r.name)}：把之前没付的加进来一起付</b>
     <div class="muted" style="font-size:.78rem;margin:.2rem 0 .6rem">两周（几周）发一次工资的：加进来以后在这条传一次付款截图，按合计核对，几条一起标已付。</div>
+    ${last ? `<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:.5rem .6rem;margin-bottom:.6rem;font-size:.8rem">
+      这条已经传了付款截图（记的是 ${money(lastAmt)}）。加进来以后，这笔截图算<b>几周一起付</b>：先付满之前那周，剩下的算这周，一起标已付。
+      <div style="margin-top:.35rem;font-weight:700">截图上这笔一共付了 $<input id="combTotal" inputmode="decimal" style="width:96px;font-size:.8rem;padding:.15rem .35rem;border-color:#f59e0b" value="${last.ai_sum != null ? esc(String(last.ai_sum)) : ''}" placeholder="合计"></div>
+      <div class="muted" style="font-size:.74rem">${last.ai_sum != null ? `已经填了 AI 从截图上读到的 ${money(last.ai_sum)}，不对就改` : '不填就按 这条记的金额 + 加进来那周的金额 算'}</div></div>` : ''}
     ${items.length ? items.map(x => `<div style="display:flex;gap:.5rem;align-items:center;border:1px solid #e5e7eb;border-radius:8px;padding:.4rem .55rem;margin-bottom:.35rem;font-size:.82rem">
       <div><b>${md(x.period_start)}–${md(x.period_end)}</b> · ${esc(x.company)}<div class="muted" style="font-size:.74rem">📄 ${esc(x.invoice_number)}${x.generated ? '' : x.blocked ? '' : ' · 还没生成（加进来时自动生成）'}</div>
         ${x.blocked ? `<div style="color:#991b1b;font-size:.74rem">⛔ ${esc(x.blocked)}</div>` : ''}</div>
       <b style="margin-left:auto">${money(x.amount)}</b>
-      ${x.blocked ? '' : `<button class="btn btn-blue btn-sm" onclick="combineAdd(${id},${x.invoice_id},this)">加进来</button>`}</div>`).join('')
+      ${x.blocked ? '' : `<button class="btn btn-blue btn-sm" onclick="combineAdd(${id},${x.invoice_id},this,${x.amount})">加进来</button>`}</div>`).join('')
       : '<div class="muted">之前 5 周没有这个人还没付的工资</div>'}
     <div style="text-align:right;margin-top:.6rem"><button class="btn btn-outline btn-sm" onclick="this.closest('[style*=fixed]').remove()">关闭</button></div></div>`;
   ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
   document.body.appendChild(ov);
 }
-async function combineAdd(id, invoiceId, btn) {
+let COMBINE_DEF = null;   // 已传截图的那条: { ai: AI 读到的截图金额, base: 这条那笔记的金额 }
+async function combineAdd(id, invoiceId, btn, addAmt) {
+  const body = { invoice_id: invoiceId };
+  if (COMBINE_DEF) {
+    const v = String((document.getElementById('combTotal') || {}).value || '').replace(/[$,\s]/g, '');
+    const total = v ? Number(v) : Math.round((COMBINE_DEF.base + (Number(addAmt) || 0)) * 100) / 100;
+    if (!(total > 0)) return toast('截图上一共付了多少要填对', true);
+    if (!await pageConfirm(`这笔截图一共付了 ${money(total)}，算这周和加进来那周一起付的？`, '确定')) return;
+    body.total = total;
+  }
   btn.disabled = true;
-  const j = await api(`/api/acct/payouts/${id}/combine`, { method: 'POST', body: { invoice_id: invoiceId } });
+  const j = await api(`/api/acct/payouts/${id}/combine`, { method: 'POST', body });
   if (j.error) { btn.disabled = false; return toast(j.error, true); }
   btn.closest('[style*=fixed]').remove();
-  toast('🔗 加进来了，在这条传付款截图就行'); load();
+  toast(COMBINE_DEF ? '🔗 加进来了，这笔截图按合计算两周一起付' : '🔗 加进来了，在这条传付款截图就行'); load();
 }
 async function uncombine(id, withId) {
   if (!await pageConfirm('不跟这条一起付了？分开以后各自传付款截图。', '取消一起付')) return;
@@ -511,8 +613,11 @@ async function copyText(t) {
 function payText(r) {
   const p = r.payout, g = p.group || [];
   if (!g.length) return p.pay_text;
+  // 几周一起付: 每周的付款文字都写上 (早的在前), 最后写合计
   const v = D.invoices.find(x => x.rows.includes(r)) || {};
-  return `${p.pay_text}\n\n${g.length + 1} 周一起付：\n${g.map(o => `${o.invoice_number} ${md(o.period_start)}-${md(o.period_end)} $${o.amount.toFixed(2)}`).join('\n')}\n${v.invoice_number || ''} ${md(v.period_start)}-${md(v.period_end)} $${Number(p.amount).toFixed(2)}\n合计 $${groupTotal(p).toFixed(2)}`;
+  const one = (o, inv, ps, pe, amt) => o.pay_text || `${inv} ${md(ps)}-${md(pe)} $${Number(amt).toFixed(2)}`;
+  const parts = [...g.map(o => one(o, o.invoice_number, o.period_start, o.period_end, o.amount)), one(p, v.invoice_number || '', v.period_start, v.period_end, p.amount)];
+  return `${parts.join('\n\n')}\n\n${g.length + 1} 周一起付：${[...g.map(o => `$${o.amount.toFixed(2)}`), `$${Number(p.amount).toFixed(2)}`].join(' + ')} = 合计 $${groupTotal(p).toFixed(2)}`;
 }
 async function copyOne(id) {
   const r = findPayout(id);

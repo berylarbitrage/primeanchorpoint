@@ -9520,6 +9520,8 @@ function _isChangeRequest(req) {
   if (p === '/api/admin/gusto-pay-csv' || p === '/api/admin/gusto-pay-files') return false;
   // 工资付款清单 (/payouts): 生成付款信息、上传付款截图是记录线下已经做的事, 直接生效 (都记日志); 撤销已付款接口里只让 admin
   if (p.startsWith('/api/acct/payouts/')) return false;
+  // 付款清单上关联银行流水 (付款批注 target_type='payout'): 跟付款清单一样直接生效
+  if (req.method === 'POST' && p === '/api/acct/pay-note' && req.body && req.body.target_type === 'payout') return false;
   // 换号申请 / 批准本身就是一道审批, director 批准时不能再被拦去等审批
   if (p === '/api/device-sms/my-line' || p.startsWith('/api/device-sms/line-requests')) return false;
   if (_isWobGustoWork(req, p)) return false;
@@ -43521,6 +43523,11 @@ function _acctPayNoteOut(n) {
   delete n.photos;
   return n;
 }
+// 工资付款 (worker_payouts) 关联的银行流水
+function _payBankOf(id) {
+  const n = db.prepare("SELECT * FROM acct_pay_notes WHERE target_type='payout' AND target_id=?").get(id);
+  return n && JSON.parse(n.txn_ids || '[]').length ? _acctPayNoteOut(n) : null;
+}
 // 付款批注读取: {target_id: note} 映射 (含关联交易与凭证)
 function _acctPayNotesFor(type) {
   const map = {};
@@ -43530,10 +43537,17 @@ function _acctPayNotesFor(type) {
 // 会计付款批注 upsert: 付了没有 / 哪个银行付的 / 付了多少 / 备注 / 关联银行交易(收款凭证)
 app.post('/api/acct/pay-note', requireAdmin, requireAcctWrite, (req, res) => {
   const { target_type, target_id, paid_status, bank, amount, note, txn_ids } = req.body || {};
-  if (!['invoice', 'claim', 'fee', 'pallet', 'palletbill', 'palletmanual', 'truck', 'truckorder', 'referral', 'referralweek'].includes(target_type)) return res.status(400).json({ error: '无效对象类型' });
+  if (!['invoice', 'claim', 'fee', 'pallet', 'palletbill', 'palletmanual', 'truck', 'truckorder', 'referral', 'referralweek', 'payout'].includes(target_type)) return res.status(400).json({ error: '无效对象类型' });
   const tid = parseInt(target_id);
   if (!tid) return res.status(400).json({ error: '无效对象' });
-  const exists = target_type === 'invoice'
+  // 工资付款: 付了 (确认付清 / 传了付款截图) 才能关联银行流水; 只存关联的流水, 已付状态还是看付款清单
+  let payoutRow = null;
+  if (target_type === 'payout') {
+    const p = payoutRow = db.prepare('SELECT id, status, proofs, name_key, invoice_number FROM worker_payouts WHERE id=?').get(tid);
+    if (!p) return res.status(404).json({ error: '这条付款不存在，刷新再看' });
+    if (p.status !== 'paid' && !JSON.parse(p.proofs || '[]').length) return res.status(400).json({ error: '还没付款（没传付款截图），先付款再关联银行流水' });
+  }
+  const exists = target_type === 'payout' ? { id: tid } : target_type === 'invoice'
     ? db.prepare('SELECT id FROM invoices WHERE id=?').get(tid)
     : target_type === 'fee'
       ? db.prepare(`SELECT id FROM fee_records WHERE id=? ${_cnSeeAll(req) ? '' : "AND fee_type<>'cnpay'"}`).get(tid)
@@ -43576,6 +43590,9 @@ app.post('/api/acct/pay-note', requireAdmin, requireAcctWrite, (req, res) => {
     ON CONFLICT(target_type, target_id) DO UPDATE SET paid_status=excluded.paid_status, bank=excluded.bank,
       amount=excluded.amount, note=excluded.note, txn_ids=excluded.txn_ids, created_by=excluded.created_by, updated_at=CURRENT_TIMESTAMP`)
     .run(target_type, tid, st, String(bank || '').slice(0, 120), amt, String(note || '').slice(0, 500), JSON.stringify(ids), req.userName || '');
+  // 付款清单关联银行流水 (director 也直接生效): 记进这个人的历史
+  if (payoutRow) _wobLog(payoutRow.name_key, req.userName, ids.length ? '关联银行流水' : '取消关联银行流水',
+    `${payoutRow.invoice_number || ''}${ids.length ? ' · ' + ids.length + ' 笔' : ''}`);
   if (target_type === 'referralweek' && (!prevNote || prevNote.paid_status !== st || (prevNote.amount ?? null) !== amt))
     _refPayLog(exists.referral_id, 'w' + tid, 'pay_note_' + (st || 'clear'), req.userName, amt, String(bank || '').slice(0, 120));
   res.json({ success: true, pay_note: _acctPayNoteOut(db.prepare('SELECT * FROM acct_pay_notes WHERE target_type=? AND target_id=?').get(target_type, tid)) });
@@ -49967,7 +49984,7 @@ try { db.exec("ALTER TABLE worker_payouts ADD COLUMN combine_with TEXT DEFAULT '
 try { db.exec('ALTER TABLE worker_payouts ADD COLUMN combined_into INTEGER'); } catch (e) {}
 const _payR2 = n => Math.round((Number(n) || 0) * 100) / 100;
 const _payBrief = o => o ? { id: o.id, invoice_id: o.invoice_id, invoice_number: o.invoice_number || '', company: o.company || '', period_start: o.period_start || '', period_end: o.period_end || '',
-  amount: Number(o.amount) || 0, paid_sum: _payPayments(o).total, status: o.status, has_proofs: _wobJson(o.proofs, []).length > 0 } : null;
+  amount: Number(o.amount) || 0, paid_sum: _payPayments(o).total, status: o.status, has_proofs: _wobJson(o.proofs, []).length > 0, pay_text: o.pay_text || '' } : null;
 const _payGroupIds = s => (_wobJson(s && s.combine_with, []) || []).map(Number).filter(n => n > 0);
 const _payGroupOthers = s => _payGroupIds(s).map(id => db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(id)).filter(Boolean);
 // 一起付的一笔 total 分给每条 (不算 pid 这一笔自己以前分的): 之前那几条按顺序付满各自还差的, 剩下的给主条
@@ -50195,6 +50212,8 @@ function _payRows(invs) {
           // 分几笔付的: [{pid, amount, full, by, at, files}], 加起来多少
           payments: _payWithAi(_payPayments(s).list), paid_sum: _payPayments(s).total,
           generated_at: s.generated_at, generated_by: s.generated_by, paid_at: s.paid_at, paid_by: s.paid_by, proofs, note: s.note || '', check_no: s.check_no || '',
+          // 会计关联的银行流水 (付款批注 target_type='payout')
+          bank: _payBankOf(s.id),
           // 几周一起付: group = 跟这条一起付的之前那几条; into = 这条跟哪条一起付
           group: _payGroupOthers(s).map(_payBrief), into: s.combined_into ? _payBrief(db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(s.combined_into)) : null } : null,
         // 生成之后付款信息又改了 (换了账号 / 改了工时), 还没付的提示重新生成
@@ -50254,7 +50273,9 @@ app.get('/api/acct/payouts', requireAdmin, requirePayout, (req, res) => {
     if (!week) week = (weeks.slice(1).find(w => w.invoices) || weeks[0]).week;   // 默认上周 (这周的发票一般还没出)
     const list = view === 'todo' ? invs.filter(v => v.counts.ready || v.counts.generated) : invs.filter(v => v.week === week);
     res.json({ ok: true, view, week, weeks, invoices: list, today: _payTodayPaid(),
-      method_label: wpay.METHOD_LABEL, can_undo: _payCanUndo(req), can_del_any: req.userRole === 'admin', own_del_ms: _PAY_OWN_DEL_MS, user: req.userName || '' });
+      method_label: wpay.METHOD_LABEL, can_undo: _payCanUndo(req), can_del_any: req.userRole === 'admin', own_del_ms: _PAY_OWN_DEL_MS, user: req.userName || '',
+      // 关联银行流水: 会计 / admin (跟付款批注一样)
+      can_bank: ['admin', 'accounting'].includes(req.userRole) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -50644,12 +50665,21 @@ app.get('/api/acct/payouts/:id/combine-candidates', requireAdmin, requirePayout,
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // 加进来一起付: { invoice_id } (那张发票上这个人的付款; 还没生成的先生成)
+// 这条已经传了付款截图 (先传了截图, 截图上其实连上周的也一起付了) 也能加: 带 { total } = 那一笔截图上一共付了多少,
+// 最后那一笔改成「几周一起付」的一笔, 按合计重新分 (之前那几条先付满, 剩下的算这条), 几条一起标已付
 app.post('/api/acct/payouts/:id/combine', requireAdmin, requirePayout, (req, res) => {
   try {
     const s = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(parseInt(req.params.id, 10));
     if (!s) return res.status(404).json({ error: '找不到这条付款' });
-    if (s.status === 'paid' || _wobJson(s.proofs, []).length) return res.status(400).json({ error: '这条已经传了付款证据，不能再加别的周进来（先删掉证据）' });
     if (s.combined_into) return res.status(400).json({ error: '这条已经跟别的一起付了' });
+    const sPays = _payPayments(s).list;
+    const lastPay = sPays.length ? sPays[sPays.length - 1] : null;
+    let groupTotal = null;
+    if (lastPay) {
+      if (lastPay.group_main != null && lastPay.group_main !== s.id) return res.status(400).json({ error: '这条的付款截图是在别的那条上传的，去那条加' });
+      groupTotal = _payActual((req.body || {}).total);
+      if (groupTotal == null) return res.status(400).json({ error: '这条已经传了付款截图：填一下那笔截图上一共付了多少（合计）' });
+    }
     const invId = parseInt((req.body || {}).invoice_id, 10);
     const c = _payCombineCands(s).find(x => x.invoice_id === invId);
     if (!c) return res.status(400).json({ error: '这一周不能加进来（已经付了 / 已经跟别的一起付了 / 不是这个人的）' });
@@ -50669,6 +50699,17 @@ app.post('/api/acct/payouts/:id/combine', requireAdmin, requirePayout, (req, res
     db.prepare('UPDATE worker_payouts SET combined_into=? WHERE id=?').run(s.id, oid);
     const o = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(oid);
     _wobLog(s.name_key, by, '几周一起付', `${o.invoice_number}（${wpay.mmdd(o.period_start)}–${wpay.mmdd(o.period_end)}）$${wpay.num(o.amount)} 加进 ${s.invoice_number} $${wpay.num(s.amount)} 一起付`);
+    if (lastPay) {
+      // 已经传过的最后那一笔 → 改成一起付的一笔: 合计先付满之前那几条, 剩下的记在这条
+      const s2 = db.prepare('SELECT * FROM worker_payouts WHERE id=?').get(s.id);
+      const al = _payGroupAlloc(_payGroupOthers(s2), groupTotal, !!lastPay.full, lastPay.pid);
+      const proofs = _wobJson(s2.proofs, []).map(f => (f.pid || '_old') === lastPay.pid
+        ? { ...f, pid: lastPay.pid, amount: al.main, full: !!lastPay.full, group: { main: s.id, total: _payR2(groupTotal) } } : f);
+      db.prepare('UPDATE worker_payouts SET proofs=? WHERE id=?').run(JSON.stringify(proofs), s.id);
+      _payGroupSpread({ ...s2, proofs: JSON.stringify(proofs) }, lastPay.pid, groupTotal, !!lastPay.full);
+      _paySyncPaid(s.id, by);
+      _wobLog(s.name_key, by, '付款截图改成几周一起付', `${s.invoice_number} 已传的那笔改成一起付，合计 $${wpay.num(groupTotal)}：${al.others.map(x => `${x.o.invoice_number} $${wpay.num(x.amount)}`).join('、')}，这条 $${wpay.num(al.main)}`);
+    }
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
