@@ -3150,8 +3150,15 @@ function _refHrBonus(r) {
     }
     return { ...m, ...x, amount, calc, row: (r.hr_bonus || {})[m.k] || null };
   })
-    // 换仓库: 没有过面试 / 满 1 周; 之前已经确认 / 付过的照样列出来 (标红, 好撤销)
-    .flatMap(b => !r.transfer ? [b] : b.row ? [{ ...b, label: `${b.label}（换仓库没有，请撤销）`, undo: true, st: 'done', calc: '' }] : []);
+    // 换仓库: 没有过面试 / 满 1 周。标换仓库之前就确认 / 付过的照原来的不变 (正常显示);
+    // 标了之后才确认的照样列出来 (标红, 好撤销)
+    .flatMap(b => !r.transfer || (b.row && _refPreTransfer(r, b.row.decided_at)) ? [b]
+      : b.row ? [{ ...b, label: `${b.label}（换仓库没有，请撤销）`, undo: true, st: 'done', calc: '' }] : []);
+}
+// 换仓库的卡: 这一条是标换仓库之前就确认的 → 原来的不变, 不按换仓库的规则核对 (跟服务器 _refPreTransfer 一样)
+function _refPreTransfer(r, at) {
+  const since = r.transfer_since || r.transfer_at;
+  return !!(r.transfer && at && since && String(at) < String(since));
 }
 // 前 4 周奖励: 每张发票 (每周付款表的一行) 一条, 两周的发票算一组; 跨过第 4 周的只算前 4 周里的那几周。
 // 节点 key = m4_<每周付款行 id>; 还没关联发票的周列一条「先关联发票」(不能确认)
@@ -4424,7 +4431,7 @@ function renderRefList() {
           <th style="${th}">周</th><th style="${th}">账期</th><th style="${th}">发票</th><th style="${th};text-align:right">发票金额</th><th style="${th};text-align:right">这周介绍费</th><th style="${th}">管理员确认</th><th style="${th}">付款</th></tr></thead><tbody>`
         + (r.iv_week ? (() => { const w = r.iv_week; const paid = w.pay_note && w.pay_note.paid_status === 'paid';
             return `<tr style="${_refWeekBad(w) ? 'background:#fef2f2;box-shadow:inset 3px 0 0 #dc2626' : paid ? 'background:#ecfdf5;box-shadow:inset 3px 0 0 #10b981' : w.admin_status === 'rejected' ? 'background:#fafafa;color:var(--g400)' : 'background:#fffbeb'}">
-            <td style="${td};font-weight:800;color:#b45309;white-space:nowrap">🎯 过面试${r.transfer ? ' <span style="font-weight:700;font-size:.7rem;color:#dc2626">（换仓库没有，请撤销）</span>' : ''}</td>
+            <td style="${td};font-weight:800;color:#b45309;white-space:nowrap">🎯 过面试${r.transfer && !_refPreTransfer(r, w.admin_status === 'approved' ? w.admin_at : null) ? ' <span style="font-weight:700;font-size:.7rem;color:#dc2626">（换仓库没有，请撤销）</span>' : ''}</td>
             <td style="${td};color:var(--g400)">—</td>
             <td style="${td};font-size:.74rem;color:var(--g500)">关联的发票上有工时就算通过面试</td>
             <td style="${td}"></td>

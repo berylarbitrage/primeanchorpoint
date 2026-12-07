@@ -991,6 +991,9 @@ try { db.exec(`ALTER TABLE referrals ADD COLUMN transfer_by TEXT DEFAULT ''`); }
 try { db.exec(`ALTER TABLE referrals ADD COLUMN transfer_at TEXT DEFAULT NULL`); } catch(e) {}
 // 审核时写的备注 (是换仓库 / 其他什么原因手机号一样)
 try { db.exec(`ALTER TABLE referrals ADD COLUMN transfer_note TEXT DEFAULT ''`); } catch(e) {}
+// 什么时候标成换仓库的: 这之前已经确认 / 付过的照原来的不变, 换仓库的规则只管之后的 (老记录按审核时间补)
+try { db.exec(`ALTER TABLE referrals ADD COLUMN transfer_since TEXT DEFAULT NULL`); } catch(e) {}
+try { db.exec(`UPDATE referrals SET transfer_since=transfer_at WHERE transfer=1 AND transfer_since IS NULL AND transfer_at IS NOT NULL`); } catch(e) {}
 // 客服录入时发现这个人已经在上班 (同名 / 同手机号): 不另建一条, 合并进原来那条 —
 // 换仓库 (之前的仓库标中途不去了, 仓库 / 岗位 / 工资换成新的, 推荐金接着算) / 兼职 (原来的不变, 加一个兼职仓库)。
 // wh_history = JSON [{type:'transfer'|'parttime', 新仓库信息..., prev:{之前的仓库信息, end_date}}]
@@ -45833,8 +45836,8 @@ function _referralOut(r, invMap, payNotes, weeksBy, weekNotes, linesByInv) {
       w.fee_eff = w.admin_status === 'rejected' ? 0 : w.admin_status === 'approved' && w.admin_fee != null ? w.admin_fee : (w.fee != null ? w.fee : 0);
       return;
     }
-    // 换仓库: 没有「第一周」价, 第一张也按之后每周的价
-    const isFirst = wi++ === 0 && !r.transfer;
+    // 换仓库: 没有「第一周」价, 第一张也按之后每周的价 (标换仓库之前就确认过的照原来的第一周价, 不变)
+    const isFirst = wi++ === 0 && (!r.transfer || _refPreTransfer(r, w.admin_status === 'approved' ? w.admin_at : null));
     w.tier_eff = w.tier || (isFirst ? 'first' : 'after');
     // 算几周: 手选的为准, 没选按账期长短 (≥ 13 天 = 两周发一次)
     const pd = w.invoice.period_start && w.invoice.period_end ? Math.round((Date.parse(w.invoice.period_end) - Date.parse(w.invoice.period_start)) / 86400000) + 1 : 0;
@@ -45868,6 +45871,11 @@ function _referralOut(r, invMap, payNotes, weeksBy, weekNotes, linesByInv) {
       : (w.fee != null ? w.fee : w.fee_default);
   });
   return r;
+}
+// 换仓库的卡: 这一条是标换仓库之前就确认的 (at < 标的时间) → 原来的不变, 不按换仓库的规则核对
+function _refPreTransfer(r, at) {
+  const since = r.transfer_since || r.transfer_at;
+  return !!(r.transfer && at && since && String(at) < String(since));
 }
 // 工头过面试奖励: 有工时就给, 单独一行
 const REF_FM_IV_FEE = 5;
@@ -45983,10 +45991,10 @@ app.get('/api/acct/referrals', requireAdmin, requireAcctView, (req, res) => {
       .all(...lineInvIds).forEach(v => { linesByInv[v.id] = _invoiceLinesNumbered(v); });
     const out = rows.map(r => _referralOut(r, invMap, payNotes, weeksBy, weekNotes, linesByInv));
     // 工头「过面试 $5」: 关联的发票上有工时就补一行; 没工时了、又还没确认 / 付款的就去掉
-    // 换仓库的没有过面试 $5 (之前已确认 / 付过的留着, fee_rule = 0 让前端标「金额不对」)
+    // 换仓库的没有过面试 $5: 标换仓库之前就确认的留着不变; 之后才确认的 fee_rule = 0 让前端标「金额不对」
     out.forEach(r => {
       const has = !r.hr_self && !r.transfer && r.weeks.some(w => Number(w.hours) > 0);
-      if (r.transfer && r.iv_week) r.iv_week.fee_rule = 0;
+      if (r.transfer && r.iv_week && !_refPreTransfer(r, r.iv_week.admin_status === 'approved' ? r.iv_week.admin_at : null)) r.iv_week.fee_rule = 0;
       if (has && !r.iv_week) {
         db.prepare("INSERT OR IGNORE INTO referral_weeks (referral_id, invoice_id, kind) VALUES (?, ?, 'iv')").run(r.id, -r.id);
         const row = db.prepare("SELECT * FROM referral_weeks WHERE referral_id=? AND kind='iv'").get(r.id);
@@ -46325,7 +46333,7 @@ app.post('/api/acct/referrals', requireAdmin, requireRole('accounting', 'admin',
       f.interview_at, f.amount, f.description, JSON.stringify(atts), jb.job_id, jb.job_title, req.userName || '', f.hr_self);
   db.prepare('UPDATE referrals SET recruit_job_id=?, recruit_shift=?, first_week_amount=?, hr_name=?, fee_unit=? WHERE id=?').run(jb.recruit_job_id || null, jb.recruit_shift || '', f.first_week_amount, f.hr_name, f.fee_unit, r.lastInsertRowid);
   // 表单勾的换仓库只记勾了; 手机号重复的照样要 admin / director 审核 (写备注)
-  if (f.transfer) db.prepare('UPDATE referrals SET transfer=1 WHERE id=?').run(r.lastInsertRowid);
+  if (f.transfer) db.prepare("UPDATE referrals SET transfer=1, transfer_since=datetime('now') WHERE id=?").run(r.lastInsertRowid);
   // 录入查重选了「换仓库」但之前那条还没有发票: 不合并, 新建这一条; 之前那条标中途不去了 (已经标了的不动)
   const qp = parseInt((req.body || {}).quit_prev_id);
   if (qp > 0) {
@@ -46374,20 +46382,24 @@ app.put('/api/acct/referrals/:id', requireAdmin, requireRole('accounting', 'admi
       f.interview_at, f.amount, f.description, JSON.stringify(atts), jb.job_id, jb.job_title, f.hr_self, cur.id);
   db.prepare('UPDATE referrals SET recruit_job_id=?, recruit_shift=?, first_week_amount=?, hr_name=?, fee_unit=? WHERE id=?').run(jb.recruit_job_id || null, jb.recruit_shift || '', f.first_week_amount, f.hr_name, f.fee_unit, cur.id);
   // 表单勾的换仓库只改勾选, 不算审核 (审核要 admin / director 写备注)
-  if (f.transfer !== (cur.transfer ? 1 : 0)) db.prepare('UPDATE referrals SET transfer=? WHERE id=?').run(f.transfer, cur.id);
+  // 什么时候标的换仓库: 这之前确认 / 付过的不变; 去掉换仓库就清掉
+  if (f.transfer !== (cur.transfer ? 1 : 0)) db.prepare("UPDATE referrals SET transfer=?, transfer_since=CASE WHEN ?=1 THEN datetime('now') ELSE NULL END WHERE id=?").run(f.transfer, f.transfer, cur.id);
   res.json({ success: true });
 });
 
 // 手机号跟之前的介绍一样: admin / director 一条一条审核是不是换仓库, 必须写备注 (换仓库 / 其他原因);
 // transfer 1 = 换仓库, 0 = 不是; 审核过 (transfer_by 有值) 就不再弹窗
 app.post('/api/acct/referrals/:id/transfer', requireAdmin, requireRole('admin'), (req, res) => {
-  const cur = db.prepare('SELECT id FROM referrals WHERE id=?').get(parseInt(req.params.id));
+  const cur = db.prepare('SELECT id, transfer, transfer_since FROM referrals WHERE id=?').get(parseInt(req.params.id));
   if (!cur) return res.status(404).json({ error: '记录不存在' });
   const v = (req.body || {}).transfer;
   const t = v === 1 || v === '1' || v === true ? 1 : 0;
   const note = String((req.body || {}).note || '').trim().slice(0, 500);
   if (!note) return res.status(400).json({ error: '请写备注（为什么手机号一样：换仓库 / 其他原因）' });
   db.prepare("UPDATE referrals SET transfer=?, transfer_by=?, transfer_at=datetime('now'), transfer_note=? WHERE id=?").run(t, req.userName || '', note, cur.id);
+  // 第一次标成换仓库才记时间 (已经是换仓库、只改备注的不动); 改成不是就清掉
+  if (!t) db.prepare('UPDATE referrals SET transfer_since=NULL WHERE id=?').run(cur.id);
+  else if (!cur.transfer || !cur.transfer_since) db.prepare("UPDATE referrals SET transfer_since=datetime('now') WHERE id=?").run(cur.id);
   res.json({ success: true });
 });
 // 录入前查重: 上班中 (开始上班了、没标中途不去了、没满 13 周) 和 中途不去了 的有没有同名或同手机号的;
