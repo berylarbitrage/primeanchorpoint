@@ -24192,13 +24192,14 @@ const invoiceXlsxUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
-    const ok = /\.xlsx?$/i.test(file.originalname || '')
-      || /spreadsheetml\.sheet|ms-excel/i.test(file.mimetype || '');
+    // .csv: SLM GROUP 每周对账单就是 CSV
+    const ok = /\.(xlsx?|csv)$/i.test(file.originalname || '')
+      || /spreadsheetml\.sheet|ms-excel|text\/csv/i.test(file.mimetype || '');
     cb(null, ok);
   },
 });
 app.post('/api/admin/invoices/parse-excel', requireAdmin, invoiceXlsxUpload.single('file'), async (req, res) => {
-  if (!req.file || !req.file.buffer) return res.status(400).json({ error: '请上传 .xls / .xlsx 文件' });
+  if (!req.file || !req.file.buffer) return res.status(400).json({ error: '请上传 .xls / .xlsx / .csv 文件' });
   // 先存原件 (解析失败也留着); 存不上不影响导入
   let sourceFileId = null;
   try {

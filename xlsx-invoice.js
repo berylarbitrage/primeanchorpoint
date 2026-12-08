@@ -14,6 +14,7 @@
 
 const zlib = require('zlib');
 const { isTimesheetTemplate, parseTimesheetTemplate } = require('./timesheet-template');
+const { parseCsv, slmHeaderIdx, buildFromSlmStatement } = require('./slm-statement');
 
 // Read the ZIP central directory → Map<filename, Buffer(uncompressed)>.
 function unzip(buf) {
@@ -764,7 +765,29 @@ function buildFromShiftLog(rows, warnings) {
   };
 }
 
+// .csv 文件 (不是 ZIP / 旧版 OLE2 Excel 的二进制头, 且文件名是 .csv 或内容像逗号分隔文本)
+function _isCsv(buf, filename) {
+  if (!buf || buf.length < 2) return false;
+  if (buf[0] === 0x50 && buf[1] === 0x4b) return false;            // PK… = .xlsx
+  if (buf[0] === 0xd0 && buf[1] === 0xcf) return false;            // OLE2 = .xls
+  if (/\.csv$/i.test(filename || '')) return true;
+  const head = buf.slice(0, 2048).toString('utf8');
+  return !/[\x00-\x08]/.test(head) && head.includes(',');
+}
+
 module.exports = function parseInvoiceWorkbook(buf, filename) {
+  // CSV: 自己解析 (不经 SheetJS, 免得 "2026-11-30" 这类日期被转成数字)
+  if (_isCsv(buf, filename)) {
+    const rows = parseCsv(buf.toString('utf8'));
+    // SLM GROUP 每周对账单 (Part 1 工时 / Part 2 柜子 / Part 3 合计)
+    if (slmHeaderIdx(rows) >= 0) return buildFromSlmStatement(rows);
+    const d = buildInvoiceData(rows);
+    if (d && d.ok && !d.periodStart && filename) {
+      const p = _periodFromFilename(filename);
+      if (p) { d.periodStart = p.start; d.periodEnd = p.end; if (!d.period) d.period = p.start + ' ~ ' + p.end; d.warnings = (d.warnings || []).filter(w => !/服务周期/.test(w)); }
+    }
+    return d;
+  }
   // 读全部分页: 「每个班次一个 sheet」的时间表, 用 sheet 名 (如 "7.20 night")
   // 生成日期块头再拼成一张大表; 单 sheet 文件行为不变。说明页跳过。
   let sheets = [];
@@ -773,6 +796,9 @@ module.exports = function parseInvoiceWorkbook(buf, filename) {
   // 我们自己的「客户时间表模板」(A1 = PA TIMESHEET, 按周 / 按日期): 下载填好再上传
   const ts = sheets.find(sh => isTimesheetTemplate(sh.rows));
   if (ts) return parseTimesheetTemplate(ts.rows);
+  // SLM 对账单另存成 Excel 的情况
+  const slm = sheets.find(sh => slmHeaderIdx(sh.rows) >= 0);
+  if (slm) return buildFromSlmStatement(slm.rows);
   if (sheets.length) {
     const combined = [];
     for (const sh of sheets) {
