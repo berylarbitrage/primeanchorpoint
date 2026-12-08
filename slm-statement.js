@@ -10,7 +10,8 @@
 //   Part 1 汇总行 (Part 1 Total)
 //   Part 2 Containers: 装柜 / 卸柜 (Date | Type | Container No | Qty | Unit Rate | Amount) + 合计行
 //   Part 3: Part 1 Total + Part 2 Total = Due This Week
-// 发票生成器的「工时计费」只导入 Part 1; Part 2 的柜子另开 Container 发票, 在警告里列出来。
+// 发票生成器的「工时计费」只导入 Part 1; Part 2 的柜子另开 Container 发票
+// (Container 计费里「导入 SLM 对账单柜子」)。Part 2 装柜也是按小时算: Qty = 工时, Unit Rate = 每小时价钱。
 
 const COMPANY = 'SLM Group Inc';
 
@@ -214,8 +215,8 @@ function buildFromSlmStatement(rows) {
   if (backPay.length) warnings.push(`有补发工资 (Back Pay)：${backPay.join('、')}。没有导入，请手动加行。`);
   if (extras.length) warnings.push(`有 Bonus / Fees：${extras.join('、')}。没有导入，请手动加行。`);
   if (containers.length || part2Total) {
-    const lines = containers.map(x => `${x.date || ''} ${x.type}${x.container_no ? ' ' + x.container_no : ''} ${x.qty != null ? x.qty : ''}${x.unit_rate != null ? ' × $' + x.unit_rate : ''} = ${money(x.amount)}`.trim());
-    warnings.push(`这张对账单还有 Part 2 柜子 ${money(part2Total)}${lines.length ? '（' + lines.join('；') + '）' : ''}——工时发票只导入了 Part 1，柜子请另开一张「📦 Container 计费」发票。`
+    const lines = containers.map(x => `${x.date || ''} ${x.type}${x.container_no ? ' ' + x.container_no : ''} ${x.qty != null ? x.qty : ''}${/^load/i.test(x.type) ? ' h' : ''}${x.unit_rate != null ? ' × $' + x.unit_rate + (/^load/i.test(x.type) ? '/h' : '') : ''} = ${money(x.amount)}`.trim());
+    warnings.push(`这张对账单还有 Part 2 柜子 ${money(part2Total)}${lines.length ? '（' + lines.join('；') + '）' : ''}——工时发票只导入了 Part 1。柜子另开一张「📦 Container 计费」发票，点「📄 导入 SLM 对账单柜子」上传同一个文件（装柜按 工时 × 每小时价钱）。`
       + (dueThisWeek != null ? ` SLM 本周应付合计 ${money(dueThisWeek)}。` : ''));
   }
   const partial = employees.filter(e => e.rateFrom && e.rateTo && periodStart && (e.rateFrom !== periodStart || e.rateTo !== periodEnd));
