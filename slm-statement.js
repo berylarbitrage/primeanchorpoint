@@ -196,17 +196,27 @@ function buildFromSlmStatement(rows) {
   }
   if (part2Total == null && containers.length) part2Total = r2(containers.reduce((s, x) => s + (x.amount || 0), 0));
 
-  // Part 2 装柜 (LOAD) 是 工时 × 每小时价钱, 直接并进工时发票当一行: 工时 = Qty, 时薪 = Unit Rate, 不加 Markup
+  let topMarkup = 0, topN = -1;
+  for (const k of Object.keys(markupCounts)) if (markupCounts[k] > topN) { topN = markupCounts[k]; topMarkup = parseFloat(k); }
+  const markupMultiplier = Math.round((1 + topMarkup) * 10000) / 10000;
+
+  // Part 2 装柜 (LOAD) 是 工时 × 每小时价钱, 直接并进工时发票当一行: 工时 = Qty。
+  // SLM 的 Unit Rate 已含 Markup (141.6 = 实付 118 × 1.2): 时薪填实付 (Unit Rate ÷ (1+Markup)),
+  // 照常吃 Markup, 实付时薪也填上; 除不尽 (不是含 Markup 的价) 就按 Unit Rate 原价、不加 Markup
   const merged = [], leftover = [];
   for (const x of containers) {
     if (/^load/i.test(x.type) && x.qty > 0 && x.unit_rate > 0) {
       const amt = x.amount != null ? x.amount : r2(x.qty * x.unit_rate);
+      const pre = topMarkup > 0 ? r2(x.unit_rate / (1 + topMarkup)) : null;
+      const withMk = pre != null && Math.abs(r2(pre * (1 + topMarkup)) - x.unit_rate) < 0.005;
+      const base = withMk ? pre : x.unit_rate;
+      x.base_rate = base; x.with_markup = withMk;
       const inPeriod = x.date && (!periodStart || (x.date >= periodStart && x.date <= periodEnd));
       employees.push({
         name: 'Container Loading' + (x.container_no ? ' ' + x.container_no : ''), type: '',
-        regRate: x.unit_rate, otRate: null, regHours: x.qty, otHours: 0, totalHours: x.qty,
+        regRate: base, otRate: null, regHours: x.qty, otHours: 0, totalHours: x.qty,
         days: inPeriod ? { [x.date]: x.qty } : null,
-        reimbursement: 0, markupRate: 0,
+        reimbursement: 0, markupRate: withMk ? topMarkup : 0, wageRate: withMk ? base : null,
         regPay: amt, otPay: 0, totalPay: amt, afterMarkup: amt,
         rateFrom: null, rateTo: null, part2: true,
       });
@@ -215,9 +225,6 @@ function buildFromSlmStatement(rows) {
   }
   const mergedTotal = r2(merged.reduce((s, x) => s + (x.amount != null ? x.amount : r2(x.qty * x.unit_rate)), 0));
 
-  let topMarkup = 0, topN = -1;
-  for (const k of Object.keys(markupCounts)) if (markupCounts[k] > topN) { topN = markupCounts[k]; topMarkup = parseFloat(k); }
-  const markupMultiplier = Math.round((1 + topMarkup) * 10000) / 10000;
 
   // 对账: 按发票生成器的算法 (每行 (正常+加班) × (1+Markup) 四舍五入到分) 算一遍, 跟 SLM 的 Part 1 Total 比。
   // 发票生成器每行算出来跟 SLM 的 Total Payment 差 5 分以内就直接用 SLM 的金额 (SLM 工时小数位更多, 尾差几分)。
@@ -239,7 +246,7 @@ function buildFromSlmStatement(rows) {
   if (backPay.length) warnings.push(`有补发工资 (Back Pay)：${backPay.join('、')}。没有导入，请手动加行。`);
   if (extras.length) warnings.push(`有 Bonus / Fees：${extras.join('、')}。没有导入，请手动加行。`);
   if (merged.length) {
-    warnings.push(`Part 2 装柜已并进这张发票：${merged.map(x => `${x.date || ''} ${x.qty} h × $${x.unit_rate}/h = ${money(x.amount)}`).join('；')}（不加 Markup）。不要再开 Container 发票导入装柜，免得重复收费。`
+    warnings.push(`Part 2 装柜已并进这张发票：${merged.map(x => `${x.date || ''} ${x.qty} h × ${x.with_markup ? `实付 $${x.base_rate}/h × Markup ${markupMultiplier}` : `$${x.unit_rate}/h（不加 Markup）`} = ${money(x.amount)}`).join('；')}。不要再开 Container 发票导入装柜，免得重复收费。`
       + (dueThisWeek != null ? ` SLM 本周应付合计 ${money(dueThisWeek)}。` : ''));
   }
   if (leftover.length) {

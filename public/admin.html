@@ -39358,6 +39358,7 @@ function invpApplyExcelData(data) {
       linked_employee_name: prev ? (prev.linked_employee_name || '') : '',
     };
     if (prev && Number(prev.wage_rate) > 0) emp.wage_rate = prev.wage_rate;
+    else if (Number(e.wageRate) > 0) emp.wage_rate = String(e.wageRate);   // 文件里带了实付时薪 (SLM 装柜)
     // SLM 对账单: 记下 SLM 每人的 Total Payment, 账单按它 (见 _invpRowBilled)
     if (data.format === 'slm_statement' && Number(e.afterMarkup) > 0) emp.stmtBilled = Number(e.afterMarkup);
     // Excel 的正常/加班拆分若无法用「>40h/周」规则复现（补差价/跨账期行，
