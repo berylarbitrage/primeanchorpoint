@@ -200,16 +200,20 @@ function buildFromSlmStatement(rows) {
   for (const k of Object.keys(markupCounts)) if (markupCounts[k] > topN) { topN = markupCounts[k]; topMarkup = parseFloat(k); }
   const markupMultiplier = Math.round((1 + topMarkup) * 10000) / 10000;
 
-  // 对账: 按发票生成器的算法 (每行 (正常+加班) × (1+Markup) 四舍五入到分) 算一遍, 跟 SLM 的 Part 1 Total 比
+  // 对账: 按发票生成器的算法 (每行 (正常+加班) × (1+Markup) 四舍五入到分) 算一遍, 跟 SLM 的 Part 1 Total 比。
+  // 发票生成器每行算出来跟 SLM 的 Total Payment 差 5 分以内就直接用 SLM 的金额 (SLM 工时小数位更多, 尾差几分)。
   const sumStmt = r2(employees.reduce((s, e) => s + (e.afterMarkup || 0), 0));
-  const ours = r2(employees.reduce((s, e) => s + r2((e.regHours * e.regRate + e.otHours * (e.otRate || 0)) * (1 + e.markupRate)), 0));
+  const ours = r2(employees.reduce((s, e) => {
+    const calc = r2((e.regHours * e.regRate + e.otHours * (e.otRate || 0)) * (1 + e.markupRate));
+    return s + (e.afterMarkup > 0 && Math.abs(calc - e.afterMarkup) <= 0.05 ? e.afterMarkup : calc);
+  }, 0));
   const target = part1Total != null ? part1Total : sumStmt;
   if (part1Total != null && Math.abs(part1Total - sumStmt) > 0.011)
     warnings.push(`SLM 对账单各工人 Total Payment 合计 ${money(sumStmt)}，与它的 Part 1 Total ${money(part1Total)} 不一致，请跟 SLM 确认。`);
   if (Math.abs(ours - target) > 0.005) {
     const diff = r2(ours - target);
     warnings.push(`按工时×时薪×Markup 算出的工时账单 ${money(ours)}，SLM Part 1 Total 是 ${money(target)}，差 ${diff > 0 ? '+' : ''}${diff.toFixed(2)}`
-      + (Math.abs(diff) <= 0.05 ? '（SLM 的工时带更多小数位、Markup 先取整，几分钱的尾差正常；以 SLM 金额为准的话手动调一下）。' : '，差得较多，请逐行核对。'));
+      + '，请逐行核对。');
   }
   if (dtRows.length) warnings.push(`有 2× 双倍加班：${dtRows.join('、')}。发票生成器只按 1.5× 算加班，这部分没有导入，请手动加一行（时薪填 2 倍）。`);
   if (backPay.length) warnings.push(`有补发工资 (Back Pay)：${backPay.join('、')}。没有导入，请手动加行。`);

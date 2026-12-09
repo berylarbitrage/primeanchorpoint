@@ -33915,6 +33915,7 @@ async function openInvpForEdit(id) {
     window._invpManualEmps = inv.items.map(item => {
       const emp = { uid: _invpManualUidSeq++, name: item.name || '', category: item.category || '', subcontractor: item.subcontractor || '', referrer: item.referrer || '', missedPay: item.missedPay ? 1 : 0, note: item.note || '', noteType: item.noteType || '', noteDate: item.noteDate || '', rate: String(item.rate || ''), otRate: item.otRate ? String(item.otRate) : '', markup: (item.markup && item.markup > 0) ? String(item.markup) : '', days: {}, linked_employee_id: item.employee_id || null, linked_employee_code: item.employee_code || '', linked_employee_name: item.employee_name || '', wage_rate: Number(item.wage_rate) > 0 ? String(item.wage_rate) : '' };
       // 恢复 Excel 锁定拆分行（补差价/跨账期行），重开后金额保持与工资表一致
+      if (Number(item.stmt_billed) > 0) emp.stmtBilled = Number(item.stmt_billed);
       if (item.fixed_split) {
         emp.fixedSplit = true;
         emp.fixedReg = Number(item.regHours) || 0;
@@ -38598,7 +38599,7 @@ function renderInvpManualTable(skipSave) {
     const subtotal = regHrs * rate + otHrs * otRateVal;
     const globalMk = parseFloat(document.getElementById('invPageMarkupRate').value) || 1;
     const empMarkup = parseFloat(emp.markup) || globalMk;
-    const empBilled = _invpBilledAmt(regHrs * rate, otHrs * otRateVal, empMarkup);
+    const empBilled = _invpRowBilled(emp, regHrs * rate, otHrs * otRateVal, empMarkup);
     const linkBadge = emp.linked_employee_id
       ? `<span style="display:inline-flex;align-items:center;background:#dcfce7;border:1px solid #86efac;border-radius:10px;font-size:.7rem;line-height:1.5;white-space:nowrap;flex-shrink:0;overflow:hidden">` +
         `<span title="点击重新选择系统员工" style="display:inline-flex;align-items:center;gap:2px;padding:0 5px;cursor:pointer;color:#166534" onclick="invpOpenLinkModal(${emp.uid})">🔗${emp.linked_employee_code ? ' '+esc(emp.linked_employee_code) : ''}</span>` +
@@ -39051,7 +39052,7 @@ function invpUpdateRowTotal(row) {
   const markup = parseFloat(markupInp?.value) || globalMk2;
   const billedCell = row.querySelector('.invp-man-billed');
   if (billedCell) {
-    billedCell.textContent = '$' + _invpBilledAmt(regHrs * rate, otHrs * otRate, markup).toFixed(2);
+    billedCell.textContent = '$' + _invpRowBilled(emp, regHrs * rate, otHrs * otRate, markup).toFixed(2);
     billedCell.style.color = markupInp?.value ? '#1d4ed8' : '#64748b';
   }
   clearTimeout(window._invpWageSumT);
@@ -39283,6 +39284,8 @@ function invpApplyExcelData(data) {
       linked_employee_name: prev ? (prev.linked_employee_name || '') : '',
     };
     if (prev && Number(prev.wage_rate) > 0) emp.wage_rate = prev.wage_rate;
+    // SLM 对账单: 记下 SLM 每人的 Total Payment, 账单按它 (见 _invpRowBilled)
+    if (data.format === 'slm_statement' && Number(e.afterMarkup) > 0) emp.stmtBilled = Number(e.afterMarkup);
     // Excel 的正常/加班拆分若无法用「>40h/周」规则复现（补差价/跨账期行，
     // 如上期 80h 正常工时），锁定按 Excel 原样计算，金额与工资表完全一致。
     {
@@ -42257,6 +42260,14 @@ function _invpBilledAmt(regAmt, otAmt, markup) {
   const otFee = _invpOtFeeRate();
   return otFee == null ? (regAmt + otAmt) * markup : regAmt * markup + otAmt * otFee;
 }
+// 每行账单金额 (到分)。SLM 对账单导入的行记着 SLM 的 Total Payment (stmtBilled):
+// SLM 的工时带更多小数位, 按 工时×时薪×Markup 算会差一两分; 算出来跟它差 5 分以内
+// 就用 SLM 的金额, 合计才跟 Part 1 Total 一分不差。改了工时/时薪差得多了就照常算。
+function _invpRowBilled(emp, regAmt, otAmt, markup) {
+  const calc = Math.round(_invpBilledAmt(regAmt, otAmt, markup) * 100) / 100;
+  const st = emp ? Number(emp.stmtBilled) : NaN;
+  return (Number.isFinite(st) && st > 0 && Math.abs(calc - st) <= 0.05) ? st : calc;
+}
 // 合同档位（Total Assigned Personnel）：1–30 → ×1.10，31–70 → ×1.05，71+ → ×1.00。
 function _invpOtFeeForHeadcount(n) { return n >= 71 ? 1.0 : (n >= 31 ? 1.05 : 1.1); }
 // 加班服务费系数只适用于 Elogistek 的合同; 其他客户加班照常吃 Markup。
@@ -42334,9 +42345,10 @@ function getInvpManualItems() {
       const total = regAmt + otAmt;
       const globalMk = parseFloat(document.getElementById('invPageMarkupRate').value) || 1;
       const markup = parseFloat(emp.markup) || globalMk;
-      const billed = Math.round(_invpBilledAmt(regAmt, otAmt, markup) * 100) / 100;
+      const billed = _invpRowBilled(emp, regAmt, otAmt, markup);
       const it = { name, category: emp.category || '', subcontractor: emp.subcontractor || '', referrer: emp.referrer || '', missedPay: emp.missedPay ? 1 : 0, note: emp.note || '', noteType: emp.noteType || '', noteDate: emp.noteDate || '', hours: totalHours, regHours, otHours, rate, otRate, total, regAmt, otAmt, markup, otFee: _invpOtFeeRate(), billed, employee_id: emp.linked_employee_id || null, employee_code: emp.linked_employee_code || '', employee_name: emp.linked_employee_name || '' };
       if (emp.fixedSplit) it.fixed_split = 1; // 重开发票时按原样恢复锁定
+      if (Number(emp.stmtBilled) > 0) it.stmt_billed = Number(emp.stmtBilled); // SLM 对账单金额, 重开后照样用
       // 每天的工时随发票存档，重开后还原（按日期分类模板要用）；平均摊出来的不是真数据，不存
       if (!emp._spread) {
         const dd = {};
