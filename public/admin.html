@@ -1702,7 +1702,7 @@ tr:hover td.invp-frz{background:var(--sky-light)}
       <button class="btn btn-outline" style="color:#047857;border-color:#6ee7b7" onclick="invpDownloadTimesheetTemplate('biweekly')" title="空白模板（所有公司通用）：两周一段，一人一行，14 天每天一列（Mon 1~Sun 2）。加班按每周超 40 小时计算。交给 AI 按客户工时填好，再在新建 Invoice 上传">📥 空白模板·按两周</button>
       <button class="btn btn-outline" style="color:#047857;border-color:#6ee7b7" onclick="invpDownloadTimesheetTemplate('daily')" title="空白模板（所有公司通用）：一人一天一行。交给 AI 按客户工时填好，再在新建 Invoice 上传">📥 空白模板·按日期</button>
       <button class="btn btn-outline" style="color:#047857;border-color:#6ee7b7" onclick="invpDownloadTimesheetTemplate('shift')" title="空白模板（所有公司通用）：一人一班一行（日期 / 班次 day·night / 姓名 / 工时 / 时薪）。发票按「8/29 day」分组打印，每组小计 + 总计。填好在新建 Invoice 上传">📥 空白模板·按天分组</button>
-      <button class="btn btn-outline" style="color:#047857;border-color:#6ee7b7" onclick="invpDownloadTimesheetTemplate('amount')" title="空白模板（所有公司通用）：一人一行，只填姓名 + 金额，不用工时。上传后发票自动用「只显示总金额」模板（不列员工和工时，只有总金额）">📥 空白模板·只填金额</button>
+      <button class="btn btn-outline" style="color:#047857;border-color:#6ee7b7" onclick="invpDownloadTimesheetTemplate('amount')" title="空白模板（所有公司通用）：一人一行，只填姓名 + 金额，不用工时。上传后发票自动用「只显示金额」模板（列每个人的名字和金额，不显示工时）">📥 空白模板·只填金额</button>
       <button class="btn btn-outline" onclick="loadInvpList()">刷新</button>
       <button class="btn btn-outline" style="color:#b45309;border-color:#fcd34d" onclick="scanInvpDuplicates()">🔍 检查串单</button>
       <button class="btn btn-outline" style="color:#0369a1;border-color:#7dd3fc" onclick="fixInvpNumberStates()" title="批量检查并修正：发票号里的州与账单地址所在州不一致的发票">🔧 修正发票号州</button>
@@ -33772,6 +33772,8 @@ function openInvpBuilderModal() {
   window._invpShiftBlocks = null;
   window._invpTotalOnlyDefault = false;
   window._invpTotalOnly = false;
+  window._invpAmountOnlyDefault = false;
+  window._invpAmountOnly = false;
   window._invpSourceFileIds = [];
   const fields = ['invPageNumber','invPageDate','invPageStart','invPageEnd','invPageBillName','invPageBillToName','invPageBillAddr','invPageUniformRate','invPageMarkupRate','invPageOtFeeRate','invPageEditId'];
   fields.forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
@@ -33847,7 +33849,9 @@ async function openInvpForEdit(id) {
   // 存档时用的是「只显示总金额」模板 → 重开照样用
   window._invpTotalOnlyDefault = !!(inv.profile && inv.profile.total_only);
   window._invpTotalOnly = window._invpTotalOnlyDefault;
-  const sr =document.getElementById('invPageCompanySearch'); if (sr) sr.value = '';
+  window._invpAmountOnlyDefault = !!(inv.profile && inv.profile.amount_only);
+  window._invpAmountOnly = window._invpAmountOnlyDefault;
+  const sr = document.getElementById('invPageCompanySearch'); if (sr) sr.value = '';
   // 编辑已存发票：默认保留它存的地址；客户公司有多个地址（如后来新加的）时也显示下拉，可改选。
   {
     const _nm = (inv.company_name || '').trim().toLowerCase();
@@ -38221,6 +38225,9 @@ async function saveInvpInvoice(status) {
   // 「只显示总金额」模板随发票存档，重开 / 打印照样用
   if (mode === 'hourly' && window._invpTotalOnly) profileWithMode.total_only = 1; else delete profileWithMode.total_only;
   window._invpTotalOnlyDefault = mode === 'hourly' && !!window._invpTotalOnly;
+  // 「只显示金额」模板（名字 + 金额，不显示工时）也随发票存档
+  if (mode === 'hourly' && window._invpAmountOnly) profileWithMode.amount_only = 1; else delete profileWithMode.amount_only;
+  window._invpAmountOnlyDefault = mode === 'hourly' && !!window._invpAmountOnly;
   // 两边分开记账：从「按月付款」转来的发票，行项目按公司价（从公司收）开给客户，真实「付给
   // 工人」工资单独存进 profile.wage_cost，后台列表才能正确显示工资/利润。由转入时留底的逐人
   // 工资时薪重算；重新编辑已存发票（行项目里没有工资时薪）时沿用原值，避免利润被清零。
@@ -39343,10 +39350,12 @@ function invpApplyExcelData(data) {
   if (data.periodEnd) document.getElementById('invPageEnd').value = data.periodEnd;
   // 班次流水导入: 记住每班明细, 发票按 shift 分组样式打印 (组内编号+每班小计+总计)
   window._invpShiftBlocks = (data.format === 'shiftlog' && Array.isArray(data.shift_blocks) && data.shift_blocks.length) ? data.shift_blocks : null;
-  // 「只填金额」模板: 没有工时 (每人记成 1h × 金额)，发票默认用「只显示总金额」模板
-  window._invpTotalOnlyDefault = !!data.totalOnly;
-  window._invpTotalOnly = !!data.totalOnly;
-  if (data.totalOnly) window._invpByDate = false;
+  // 「只填金额」模板: 没有工时 (每人记成 1h × 金额)，发票默认用「只显示金额」模板（列名字 + 金额）
+  window._invpAmountOnlyDefault = !!data.amountOnly;
+  window._invpAmountOnly = !!data.amountOnly;
+  window._invpTotalOnlyDefault = false;
+  window._invpTotalOnly = false;
+  if (data.amountOnly) window._invpByDate = false;
   if (data.markupMultiplier && data.markupMultiplier > 0) {
     document.getElementById('invPageMarkupRate').value = data.markupMultiplier;
   }
@@ -43012,7 +43021,7 @@ async function generateInvpPreview() {
 function closeInvpPreview() {
   document.getElementById('invpPreviewModal').style.display = 'none';
   window._invpHideOtCols = false;
-  window._invpAmountOnly = false;
+  window._invpAmountOnly = !!window._invpAmountOnlyDefault;
   window._invpTotalOnly = !!window._invpTotalOnlyDefault;  // 这张发票默认用的模板（只填金额模板导入 / 存档时选的）
   window._invpByDate = false;
   window._invpPreviewKind = 'invoice';
