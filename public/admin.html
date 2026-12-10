@@ -37880,6 +37880,14 @@ function toggleInvpAmountOnly() {
   generateInvpPreviewSafe();
 }
 
+// 「只显示总金额」模板：不列员工、不列工时，只有一行服务 + 最后的总金额。
+window._invpTotalOnly = false;
+function toggleInvpTotalOnly() {
+  window._invpTotalOnly = !window._invpTotalOnly;
+  if (window._invpTotalOnly) window._invpByDate = false;  // 两个模板互斥
+  generateInvpPreviewSafe();
+}
+
 // 「按日期分类」模板：每天一段，列当天上班的员工、工时、时薪、金额，每天小计。
 window._invpByDate = false;
 function toggleInvpByDate() {
@@ -38005,13 +38013,17 @@ function updateInvpPreviewBtns() {
   const amtToggle = (window._invpMode || 'hourly') === 'hourly'
     ? `<button class="btn btn-outline" onclick="toggleInvpAmountOnly()" title="切换发票模板：只列员工和金额，不显示工时" style="color:#0369a1;border-color:#7dd3fc;background:${window._invpAmountOnly ? '#e0f2fe' : '#fff'}">${window._invpAmountOnly ? '⏱ 显示工时（标准模板）' : '💲 只显示金额模板'}</button>`
     : '';
-  const dateToggle = (window._invpMode || 'hourly') === 'hourly' && !_invpActiveShiftBlocks(getInvpManualItems())
+  const totalToggle = (window._invpMode || 'hourly') === 'hourly'
+    ? `<button class="btn btn-outline" onclick="toggleInvpTotalOnly()" title="切换发票模板：不列员工和工时，只显示最后的总金额" style="color:#0369a1;border-color:#7dd3fc;background:${window._invpTotalOnly ? '#e0f2fe' : '#fff'}">${window._invpTotalOnly ? '📋 显示明细' : '🧾 只显示总金额'}</button>`
+    : '';
+  const dateToggle = (window._invpMode || 'hourly') === 'hourly' && !window._invpTotalOnly && !_invpActiveShiftBlocks(getInvpManualItems())
     ? `<button class="btn btn-outline" onclick="toggleInvpByDate()" title="切换发票模板：按日期分段，每天列当天的员工和小计" style="color:#0369a1;border-color:#7dd3fc;background:${window._invpByDate ? '#e0f2fe' : '#fff'}">${window._invpByDate ? '👤 按员工汇总' : '📅 按日期分类'}</button>`
     : '';
   wrap.innerHTML = `
     ${copyBtn}
     ${otToggle}
     ${amtToggle}
+    ${totalToggle}
     ${dateToggle}
     ${saveBtns}
     <button class="btn btn-outline" style="${hasRecord ? '' : 'opacity:.45;pointer-events:none;'}" onclick="printInvpInvoice()" ${hasRecord ? '' : 'disabled'}>🖨️ 打印 / 另存为 PDF</button>
@@ -42821,6 +42833,29 @@ async function generateInvpPreview() {
         </tbody>
       </table>`;
     }
+
+    // ── 只显示总金额模板：不列员工 / 工时 / 时薪 / markup 算式，只有一行服务和总金额 ──
+    if (window._invpTotalOnly) {
+      lineItemTableHtml = `
+      <table style="width:100%;border-collapse:collapse;margin-bottom:.85rem;font-size:.84rem;border:1px solid #29AAE1">
+        <thead>
+          <tr style="background:#f0f9ff;color:#075985;font-size:.74rem;text-transform:uppercase;letter-spacing:.04em;border-bottom:2px solid #0E7BB8">
+            <th style="padding:8px 10px;font-weight:700;text-align:left">Description</th>
+            <th style="padding:8px 10px;font-weight:700;text-align:right;white-space:nowrap">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td style="padding:12px 10px;border-bottom:1px solid #e2e8f0;text-align:left;font-weight:500">Staffing Services</td>
+            <td style="padding:12px 10px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:600">$${billedAmt.toFixed(2)}</td>
+          </tr>
+          <tr style="background:#e8f5fb;font-weight:700;color:#1e293b;border-top:2px solid #29AAE1">
+            <td style="padding:7px 10px;text-align:right;text-transform:uppercase;letter-spacing:.04em">Total</td>
+            <td style="padding:7px 10px;text-align:right">$${billedAmt.toFixed(2)}</td>
+          </tr>
+        </tbody>
+      </table>`;
+    }
   }
 
   // Two simple lines: ①收款方/银行/账号 ②三个汇款号码（ACH / Wire / SWIFT）
@@ -42896,6 +42931,7 @@ async function generateInvpPreview() {
               if (!hasMarkup) return '';
               return `<tr><td colspan="2" style="padding:0 0 .35rem 0;text-align:right;font-size:.78rem;color:#64748b;white-space:nowrap">Subtotal $${baseAmt.toFixed(2)} &nbsp;×&nbsp; Markup ${markupRate.toFixed(2)} &nbsp;=&nbsp; <strong style="color:#1e293b">$${billedAmt.toFixed(2)}</strong></td></tr>`;
             }
+            if (window._invpTotalOnly) return '';  // 只显示总金额模板：不露出底价 × markup
             // 只要有 markup，就逐组列出算式（多种 markup 时每组一行 + 合计）
             const lines = _invMarkupLines(items, markupRate, _invpOtFeeRate(), billedAmt, v => '$' + (Number(v) || 0).toFixed(2), esc, _invpDisplayWorkerName);
             if (!lines.length) return '';
@@ -42964,6 +43000,7 @@ function closeInvpPreview() {
   document.getElementById('invpPreviewModal').style.display = 'none';
   window._invpHideOtCols = false;
   window._invpAmountOnly = false;
+  window._invpTotalOnly = false;
   window._invpByDate = false;
   window._invpPreviewKind = 'invoice';
 }
