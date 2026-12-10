@@ -11,12 +11,14 @@
 //   SHIFT  — 按天 / 班次分组, 一人一班一行; 发票按「8/29 day」分组打印, 组内编号 + 每组小计 + 总计
 //            Date | Shift | Name | Hours | Rate | Time In | Time Out | Break (min)
 //            时薪一口价 (不按 40h 拆加班), 和「日期+班次」排班流水导入一样
+//   AMOUNT — 只填金额, 没有工时: 一人一行  Name | Amount | Note
+//            发票自动用「只显示总金额」模板 (不列员工 / 工时, 只有一行服务 + 总金额)
 // 表头上方是键值行: Company / Week Start (或 Period Start / Period End) / Markup。
 // 上传时 parseTimesheetTemplate() 把每人每天的工时读成 days 映射,
 // 正常/加班按每周 (周一~周日) 超 40 小时拆分。
 
 const MARK = 'PA TIMESHEET';
-const KINDS = ['weekly', 'biweekly', 'daily', 'shift'];
+const KINDS = ['weekly', 'biweekly', 'daily', 'shift', 'amount'];
 const WEEK_KINDS = ['weekly', 'biweekly']; // 一人一行、每天一列的模板
 
 const r2 = n => Math.round(n * 100) / 100;
@@ -155,6 +157,23 @@ const INSTRUCTIONS = {
     [],
     ['填写说明: 只改 Timesheet 页。一人一班一行: 日期、班次 (day/night)、姓名、工时、时薪。同一天同一班次的人在发票上排成一组并有小计; 时薪按一口价, 不另算加班。'],
   ],
+  amount: [
+    ['HOW TO FILL — Amount-only timesheet (no hours; the invoice shows only the total amount)'],
+    [],
+    ['Only edit the "Timesheet" sheet. Keep cell A1 = "PA TIMESHEET" and B1 = "AMOUNT". Do not rename or move the header row.'],
+    ['B2  Company', 'Client company name (optional, used to auto-select the client).'],
+    ['B3  Period Start', 'Service period start date, MM/DD/YYYY. Required.'],
+    ['B4  Period End', 'Service period end date, MM/DD/YYYY. Required.'],
+    ['B5  Markup', 'Bill multiplier, e.g. 1.25 for 25%. Leave blank if Amount is already the final billed amount.'],
+    ['Name', 'Worker full name, one row per worker (the same name on several rows is added up).'],
+    ['Amount', 'Pay amount for the period (number, no $). Invoice total = sum of Amount x Markup.'],
+    ['Note', 'Anything else (optional, not imported).'],
+    [],
+    ['No hours are needed. The invoice uses the "total only" layout: one service line + the total amount.'],
+    ['Then upload the file in Invoice → 新建 Invoice → 上传工资表 Excel.'],
+    [],
+    ['填写说明: 只改 Timesheet 页。B3/B4 填服务周期; 每人一行填姓名和金额 (不用工时)。Markup 留空 = 金额就是最后的账单金额。发票自动用「只显示总金额」模板。'],
+  ],
 };
 
 function buildTimesheetTemplate(opts = {}) {
@@ -171,6 +190,11 @@ function buildTimesheetTemplate(opts = {}) {
       ['Name', 'Rate', 'OT Rate', ...DAY_NAMES.map(d => d + ' 1'), ...DAY_NAMES.map(d => d + ' 2')]];
     for (let i = 0; i < 30; i++) aoa.push(['']);
     cols = [26, 8, 8, ...Array(14).fill(7)];
+  } else if (kind === 'amount') {
+    aoa = [[MARK, 'AMOUNT'], ['Company', ''], ['Period Start', ''], ['Period End', ''], ['Markup', ''], [],
+      ['Name', 'Amount', 'Note']];
+    for (let i = 0; i < 40; i++) aoa.push(['']);
+    cols = [28, 12, 30];
   } else if (kind === 'shift') {
     aoa = [[MARK, 'SHIFT'], ['Company', ''], ['Period Start', ''], ['Period End', ''], ['Markup', ''], [],
       ['Date', 'Shift', 'Name', 'Hours', 'Rate', 'Time In', 'Time Out', 'Break (min)']];
@@ -190,7 +214,7 @@ function buildTimesheetTemplate(opts = {}) {
   XLSX.utils.book_append_sheet(wb, ws, 'Timesheet');
   XLSX.utils.book_append_sheet(wb, help, 'Instructions');
   const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
-  const label = { weekly: 'Weekly', biweekly: 'Biweekly', daily: 'Daily', shift: 'Shift' }[kind];
+  const label = { weekly: 'Weekly', biweekly: 'Biweekly', daily: 'Daily', shift: 'Shift', amount: 'Amount' }[kind];
   return { buffer: buf, fileName: `Timesheet_${label}_Template.xlsx`, kind };
 }
 
@@ -203,16 +227,18 @@ function parseTimesheetTemplate(rows) {
   const warnings = [];
   let markIdx = rows.findIndex(r => low((r || [])[0]) === MARK.toLowerCase());
   const kindCell = low((rows[markIdx] || [])[1]);
-  let kind = kindCell === 'daily' ? 'daily' : kindCell === 'shift' ? 'shift' : kindCell === 'biweekly' ? 'biweekly' : 'weekly';
+  let kind = kindCell === 'daily' ? 'daily' : kindCell === 'shift' ? 'shift' : kindCell === 'amount' ? 'amount' : kindCell === 'biweekly' ? 'biweekly' : 'weekly';
   const meta = {};
   let hdrIdx = -1;
   for (let i = markIdx + 1; i < Math.min(rows.length, markIdx + 20); i++) {
     const r = rows[i] || [];
     const k = low(r[0]);
-    if ((k === 'name' && WEEK_KINDS.includes(kind)) || (k === 'date' && !WEEK_KINDS.includes(kind))) { hdrIdx = i; break; }
+    const nameHdr = WEEK_KINDS.includes(kind) || kind === 'amount';
+    if ((k === 'name' && nameHdr) || (k === 'date' && !nameHdr)) { hdrIdx = i; break; }
     if (k) meta[k] = r[1];
   }
-  if (hdrIdx < 0) throw new Error('时间表模板找不到表头行（' + (WEEK_KINDS.includes(kind) ? 'Name' : 'Date') + '）');
+  if (hdrIdx < 0) throw new Error('时间表模板找不到表头行（' + (WEEK_KINDS.includes(kind) || kind === 'amount' ? 'Name' : 'Date') + '）');
+  if (kind === 'amount') return parseAmount(rows, hdrIdx, meta, warnings);
   if (kind === 'shift') return parseShift(rows, hdrIdx, meta, warnings);
   const company = str(meta.company);
   const mult = num(meta.markup) > 0 ? num(meta.markup) : null;
@@ -401,6 +427,49 @@ function parseShift(rows, hdrIdx, meta, warnings) {
     period: periodStart && periodEnd ? `${periodStart} ~ ${periodEnd}` : '', periodStart, periodEnd,
     defaultMarkupRate: markupMultiplier ? r3(markupMultiplier - 1) : null, markupMultiplier, employees, warnings,
     shift_blocks: blocks,
+  };
+}
+
+// AMOUNT: 一人一行只填金额, 没有工时。发票的数据模型是「工时 × 时薪」, 所以每人记成
+// 服务周期第一天 1 小时 × 时薪 = 金额 (一口价, 不拆加班), 合计照样等于金额之和 × Markup。
+// totalOnly: true → 发票页自动切到「只显示总金额」模板, 工时不会印在发票上。
+function parseAmount(rows, hdrIdx, meta, warnings) {
+  const hdr = (rows[hdrIdx] || []).map(low);
+  const colOf = (...names) => hdr.findIndex(h => names.includes(h));
+  const cName = colOf('name'), cAmt = colOf('amount', 'total', 'pay');
+  if (cAmt < 0) throw new Error('金额模板找不到「Amount」列');
+  const company = str(meta.company);
+  const mult = num(meta.markup) > 0 ? num(meta.markup) : null;
+  const markupMultiplier = mult == null ? 1 : (mult < 1 ? r3(1 + mult) : mult); // 留空 = 金额就是账单金额
+  const ps = cellDate(meta['period start']), pe = cellDate(meta['period end']);
+  if (!ps || !pe) throw new Error('金额模板读不出服务周期：请在 B3「Period Start」、B4「Period End」填日期（如 11/30/2026、12/06/2026）');
+  if (pe < ps) throw new Error('金额模板的 Period End 早于 Period Start');
+  const order = [], byKey = new Map();
+  for (let i = hdrIdx + 1; i < rows.length; i++) {
+    const r = rows[i] || [];
+    const name = str(r[cName]).replace(/\s+/g, ' ');
+    if (!name || /^(grand\s*)?totals?$/i.test(name)) continue;
+    const raw = r[cAmt];
+    const amt = typeof raw === 'number' ? raw : num(str(raw).replace(/[$,\s]/g, ''));
+    if (amt == null || !(amt > 0)) { if (str(raw)) warnings.push(`${name} 的金额「${str(raw)}」读不出来，已跳过。`); continue; }
+    const key = name.toLowerCase();
+    if (!byKey.has(key)) { byKey.set(key, { name, amount: 0 }); order.push(key); }
+    byKey.get(key).amount = r2(byKey.get(key).amount + amt);
+  }
+  if (!order.length) throw new Error('金额模板里没有填任何金额');
+  const employees = order.map(k => {
+    const p = byKey.get(k);
+    return {
+      name: p.name, type: '', regRate: p.amount, otRate: p.amount,
+      regHours: 1, otHours: 0, totalHours: 1, days: { [ps]: 1 },
+      reimbursement: 0, markupRate: r3(markupMultiplier - 1),
+      regPay: null, otPay: null, totalPay: null, afterMarkup: null,
+    };
+  });
+  return {
+    ok: true, format: 'timesheet-amount', totalOnly: true, warehouse: '', companyHint: company || undefined,
+    period: `${ps} ~ ${pe}`, periodStart: ps, periodEnd: pe,
+    defaultMarkupRate: r3(markupMultiplier - 1), markupMultiplier, employees, warnings,
   };
 }
 
