@@ -65,7 +65,7 @@ function control(f, v, dis) {
     return `<div style="overflow-x:auto"><table class="rel-table"><tr><th></th>${RELATIVE_COLS.map((c) => `<th>${c.label}</th>`).join('')}</tr>
       ${RELATIVES.map(([rk, rl]) => `<tr><td class="nowrap"><b>${rl}</b></td>${RELATIVE_COLS.map((c) => `<td>${c.type === 'select'
     ? `<select class="input" data-rel="${rk}" data-col="${c.k}"${d}>${opts(c.options, v?.[rk]?.[c.k], '—')}</select>`
-    : `<input class="input" data-rel="${rk}" data-col="${c.k}" value="${esc(v?.[rk]?.[c.k] || '')}" placeholder="${c.hint || ''}"${d}>`}</td>`).join('')}</tr>`).join('')}</table></div>`;
+    : `<input class="input" data-rel="${rk}" data-col="${c.k}" value="${esc(v?.[rk]?.[c.k] || '')}" placeholder="${esc(c.hint || '')}"${d}>`}</td>`).join('')}</tr>`).join('')}</table></div>`;
   }
   if (f.type === 'siblings') {
     const n = Math.min(Number(data._answers.sibling_count) || 0, 4);
