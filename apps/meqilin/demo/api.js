@@ -4,7 +4,7 @@
 // 刷新页面恢复原样。由 scripts/build-demo.mjs 复制到 demo-dist/js/api.js。
 import { portal } from './router.js';
 import { toast } from './ui.js';
-import { ALL_CATEGORIES, PERMISSION_KEYS } from './categories.js';
+import { ALL_CATEGORIES, PERMISSION_KEYS, PROFILE_FIELDS } from './categories.js';
 import { normalizeOrg, normalizePerson, normalizeIdentity, langPair } from './validate.js';
 import { vttToText } from './vtt.js';
 import { makeCode, ymdBeijing, countryCode, checkAddress, LANGUAGES, splitNameEn, displayName } from './intl.js';
@@ -324,6 +324,44 @@ function pickDonor(caseId, donorId) {
   return { id, code };
 }
 
+// ───────── 捐献者档案、对接人 ─────────
+const coordPerm = (kind) => (kind === 'sperm' ? 'donor.sperm' : 'donor.egg');
+const userName = (id) => DATA['/users'].find((u) => u.id === id)?.display_name || null;
+function coordinators(kind) {
+  return DATA['/users'].filter((u) => u.active && u.portals.includes('donor') && (u.role === 'admin' || (u.permissions || []).includes(coordPerm(kind))))
+    .map((u) => ({ id: u.id, display_name: u.display_name, role: u.role, active_donors: DATA['/donors'].filter((r) => r.owner_id === u.id && r.kind === kind && !['Disqualified', 'Retired'].includes(r.status)).length }));
+}
+function checkOwnerDemo(ownerId, kind) {
+  if (!ownerId) return null;
+  if (!coordinators(kind).some((u) => u.id === Number(ownerId))) throw new DemoError(`这位员工没有开"${kind === 'sperm' ? '对接捐精者' : '对接捐卵者'}"权限`, null, 400);
+  return Number(ownerId);
+}
+function cleanProfileDemo(p = {}, kind) {
+  const out = {};
+  for (const f of PROFILE_FIELDS) {
+    if (f.kind && f.kind !== kind) continue;
+    let v = p[f.k];
+    if (v === undefined || v === null || String(v).trim() === '') continue;
+    if (f.type === 'number') { v = Number(v); if (!Number.isFinite(v)) continue; } else v = String(v).trim();
+    out[f.k] = v;
+  }
+  return out;
+}
+function patchDonorProfile(id, b) {
+  need('donor.edit');
+  const det = DATA[`/donors/${id}`];
+  const x = det.donor;
+  if (b.profile) {
+    const keep = Object.fromEntries(Object.entries(x.profile).filter(([k]) => !PROFILE_FIELDS.some((f) => f.k === k)));
+    x.profile = { ...keep, ...cleanProfileDemo(b.profile, x.kind) };
+  }
+  if (b.region !== undefined) x.region = String(b.region).trim();
+  if (b.fee !== undefined) x.fee_cents = b.fee === '' ? null : Math.round(Number(b.fee) * 100);
+  if (b.owner_id !== undefined) { x.owner_id = checkOwnerDemo(b.owner_id, x.kind); det.owner = x.owner_id ? { id: x.owner_id, display_name: userName(x.owner_id) } : null; }
+  for (const r of [...DATA['/donors'], ...DATA['/funnel']]) if (r.id === x.id) Object.assign(r, { profile: x.profile, region: x.region, fee_cents: x.fee_cents, owner_id: x.owner_id, owner_name: userName(x.owner_id) });
+  return x;
+}
+
 // ───────── 新线索（捐献者） ─────────
 function createDonor(b) {
   const country = countryCode(b.country) || 'US';
@@ -333,11 +371,12 @@ function createDonor(b) {
   const id = nextKey('/donors/');
   const code = nextCode('D', country);
   const steps = buildSteps('donor_onboarding', {});
-  const donor = { id, code, kind: b.kind, status: 'Lead', listed: false, profile: b.profile || {}, proven: false, cycles_done: 0, country, language: LANGUAGES[b.language] ? b.language : 'en',
+  const ownerId = checkOwnerDemo(b.owner_id, b.kind);
+  const donor = { id, code, kind: b.kind, status: 'Lead', listed: false, profile: cleanProfileDemo(b.profile, b.kind), proven: false, owner_id: ownerId, cycles_done: 0, country, language: LANGUAGES[b.language] ? b.language : 'en',
     region: b.region || identity.addr?.state || '', fee_cents: null, funnel_stage: 'lead', created_at: nowIso() };
-  DATA[`/donors/${id}`] = { donor, identity, steps, progress: progressOf(steps), cycles: [], docs: [], comms: [] };
+  DATA[`/donors/${id}`] = { donor, identity, owner: ownerId ? { id: ownerId, display_name: userName(ownerId) } : null, steps, progress: progressOf(steps), cycles: [], docs: [], comms: [] };
   const row = { id, code, kind: b.kind, status: 'Lead', funnel_stage: 'lead', listed: false, profile: donor.profile, proven: false, cycles_done: 0,
-    region: donor.region, fee_cents: null, legal_name: identity.legal_name, active_cycle: null, next_step: steps[0]?.name, created_at: donor.created_at };
+    region: donor.region, fee_cents: null, legal_name: identity.legal_name, active_cycle: null, next_step: steps[0]?.name, created_at: donor.created_at, owner_id: ownerId, owner_name: userName(ownerId) };
   DATA['/donors'].push(row);
   DATA['/funnel'].unshift({ ...row });
   MAILCTX[`donor_id=${id}`] = { ref: code, patient: `donor ${code}`, docs: [] };
@@ -1225,7 +1264,8 @@ async function handle(method, url, body) {
     }
     if ((m = path.match(/^\/orgs\/(\d+)$/))) return orgDetail(Number(m[1]));
     if (path === '/users' || path === '/staff-log') { if (ME.role !== 'admin') throw new DemoError('只有管理员可以操作', null, 403); return DATA[path]; }
-    if (path === '/funnel' || path === '/donors') return (path === '/donors' ? filterList(DATA['/donors'], q, [(r) => r.code, (r) => r.profile]) : DATA['/funnel']).map((r) => (can('donor.identity') ? r : { ...r, legal_name: null }));
+    if (path === '/donor-coordinators') return coordinators(q.kind === 'sperm' ? 'sperm' : 'egg');
+    if (path === '/funnel' || path === '/donors') return (path === '/donors' ? filterList(DATA['/donors'], { ...q, owner: undefined }, [(r) => r.code, (r) => r.profile]).filter((r) => !q.owner || (q.owner === 'none' ? !r.owner_id : String(r.owner_id) === q.owner)) : DATA['/funnel']).map((r) => (can('donor.identity') ? r : { ...r, legal_name: null }));
     if ((m = path.match(/^\/donors\/(\d+)$/)) && DATA[path]) return can('donor.identity') ? DATA[path] : { ...DATA[path], identity: null };
     if ((m = path.match(/^\/cases\/(\d+)$/)) && DATA[path] && !can('client.contact')) { const d = DATA[path]; return { ...d, case: { ...d.case, ...hide(d.case), people: hidePeople(d.case.people) } }; }
     if (path === '/dashboard') {
@@ -1262,6 +1302,7 @@ async function handle(method, url, body) {
     if ((m = path.match(/^\/clients\/(\d+)$/))) { need('client.edit'); return patchClient(Number(m[1]), body); }
     if ((m = path.match(/^\/orgs\/(\d+)$/))) { need('clinic.edit'); return saveOrg(Number(m[1]), body); }
     if ((m = path.match(/^\/donors\/(\d+)\/identity$/))) { need('donor.identity'); return patchIdentity(Number(m[1]), body); }
+    if ((m = path.match(/^\/donors\/(\d+)\/profile$/))) return patchDonorProfile(Number(m[1]), body);
     if ((m = path.match(/^\/people\/(\d+)\/portal$/))) {
       need('client.edit');
       const a = ACCOUNTS.get(Number(m[1]));

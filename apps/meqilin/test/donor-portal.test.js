@@ -294,3 +294,30 @@ test('录像上传：和捐献者的面试录像算进"视频面试"一步，文
   const list = await call('GET', `/api/meetings?donor_id=${st.donor_id}`);
   assert.ok(list.body.meetings.some((x) => x.recording_doc_id === doc.id));
 });
+
+test('捐献者档案：只收定义过的字段；对接人要有对应的"对接捐卵 / 捐精"权限', async () => {
+  const d = await donorOf(R.D045);
+  const egg = await call('GET', '/api/donor-coordinators?kind=egg');
+  assert.equal(egg.status, 200);
+  assert.ok(egg.body.some((u) => u.id === admin.id), '管理员能当对接人');
+  // 一个只开了"对接捐精者"的员工
+  const u = await one(`INSERT INTO users(username, display_name, role, permissions, portals, active) VALUES ('sp', 'Sperm Coord', 'donor_coord', '{donor.sperm}', '{donor}', true) RETURNING id`);
+  assert.ok(!egg.body.some((x) => x.id === u.id) && !(await call('GET', '/api/donor-coordinators?kind=egg')).body.some((x) => x.id === u.id));
+  assert.ok((await call('GET', '/api/donor-coordinators?kind=sperm')).body.some((x) => x.id === u.id));
+  const bad = await call('PATCH', `/api/donors/${d.id}/profile`, { owner_id: u.id });
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error, /对接捐卵者/);
+
+  const r = await call('PATCH', `/api/donors/${d.id}/profile`, { profile: { height_cm: '168', blood: 'O+', amh: '3.2', motility: '60%', hack: 'x', bio: 'Loves hiking' }, fee: '12000', owner_id: admin.id });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.profile.height_cm, 168);
+  assert.equal(r.body.profile.amh, 3.2);
+  assert.equal(r.body.profile.motility, undefined, '捐卵的不存精液字段');
+  assert.equal(r.body.profile.hack, undefined, '没定义的字段不收');
+  assert.equal(r.body.fee_cents, 1200000);
+  assert.equal(r.body.owner_id, admin.id);
+  const list = await call('GET', `/api/donors?owner=${admin.id}`);
+  assert.ok(list.body.some((x) => x.id === d.id && x.owner_name));
+  const det = await call('GET', `/api/donors/${d.id}`);
+  assert.equal(det.body.owner.id, admin.id);
+});

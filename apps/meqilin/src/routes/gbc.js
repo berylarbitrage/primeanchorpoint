@@ -42,7 +42,9 @@ export async function upsertFromGbc(q, a) {
   const { identity, error } = normalizeIdentity({ first_name: a.first_name, last_name: a.last_name, email: a.email, phone: a.phone }, country);
   if (error) throw Object.assign(new Error(error), { status: 400 });
   const profile = Object.fromEntries(Object.entries({
+    height_cm: num(a.height_in) && Math.round(num(a.height_in) * 2.54), weight_kg: num(a.weight_lb) && Math.round(num(a.weight_lb) * 0.4536),
     height_in: num(a.height_in), weight_lb: num(a.weight_lb), bmi: num(a.bmi), education: a.education || undefined,
+    age: /^\d{4}-\d{2}-\d{2}/.test(a.date_of_birth || '') ? Math.floor((Date.now() - new Date(a.date_of_birth)) / 31557600000) : undefined,
     location: [a.city, a.state || a.region, a.zip || a.postal_code].filter(Boolean).join(', ') || undefined, source: 'goodbeginningsclub',
   }).filter(([, v]) => v !== undefined));
   const region = a.state || a.region || null;

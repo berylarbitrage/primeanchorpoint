@@ -2,7 +2,7 @@
 import { api } from '../api.js';
 import { can } from '../session.js';
 import { esc, dual, fmt, fmtDate, money, toast, modal, opts } from '../ui.js';
-import { DONOR_STATUS, CYCLE_STATUS, ALL_CATEGORIES } from '../categories.js';
+import { DONOR_STATUS, CYCLE_STATUS, ALL_CATEGORIES, PROFILE_FIELDS } from '../categories.js';
 import { GBC_LABELS } from '../gbc.js';
 import { renderSteps, bindSteps } from './steps.js';
 import { renderMailPanel } from './mail.js';
@@ -30,9 +30,22 @@ const readIdentity = (f) => {
 const kindPill = (k) => `<span class="pill ${k === 'egg' ? 'gold' : 'blue'}">${k === 'egg' ? '卵' : '精'}</span>`;
 const dStatus = (s) => `<span class="pill ${s === 'Candidate' ? '' : s === 'Active Donor' ? 'gold' : ['Disqualified', 'Paused', 'Retired'].includes(s) ? 'red' : 'grey'}">${esc(DONOR_STATUS[s] || s)}</span>`;
 const attrs = (p, kind) => [
-  ['年龄', p.age], ['身高', p.height_cm && `${p.height_cm} cm`], ['血型', p.blood], ['学历', p.education], ['族裔', p.ethnicity],
-  ...(kind === 'sperm' ? [['活力', p.motility], ['密度', p.count]] : [['AMH', p.amh], ['眼 / 发', p.eyes && `${p.eyes} / ${p.hair}`]]),
+  ['年龄', p.age], ['身高', p.height_cm && `${p.height_cm} cm`], ['体重', p.weight_kg && `${p.weight_kg} kg`], ['BMI', p.bmi], ['血型', p.blood], ['学历', p.education], ['学校', p.school], ['职业', p.occupation], ['族裔', p.ethnicity],
+  ['眼 / 发', (p.eyes || p.hair) && `${p.eyes || '—'} / ${p.hair || '—'}`],
+  ...(kind === 'sperm' ? [['活力', p.motility], ['密度', p.count]] : [['AMH', p.amh], ['AFC', p.afc]]),
 ].filter(([, v]) => v).map(([k, v]) => `<span class="k">${k}</span><span>${esc(v)}</span>`).join('');
+
+// ───────── 捐献者档案表单（去身份化：客户在目录里看到）和对接人 ─────────
+const profileFields = (p = {}, kind = 'egg') => `<div class="grid g3">${PROFILE_FIELDS.filter((f) => !f.kind || f.kind === kind).filter((f) => f.type !== 'textarea').map((f) => `<label class="field" data-kind="${f.kind || ''}"><span>${esc(f.label)}</span>${
+  f.type === 'select' ? `<select class="input" name="p_${f.k}"><option value=""></option>${f.options.map((o) => `<option${p[f.k] === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}${p[f.k] && !f.options.includes(p[f.k]) ? `<option selected>${esc(p[f.k])}</option>` : ''}</select>`
+  : `<input class="input" name="p_${f.k}" type="${f.type === 'number' ? 'number' : 'text'}"${f.step ? ` step="${f.step}"` : ''} value="${esc(p[f.k] ?? '')}"${f.hint ? ` placeholder="${esc(f.hint)}"` : ''}>`}</label>`).join('')}</div>
+  ${PROFILE_FIELDS.filter((f) => f.type === 'textarea').map((f) => `<label class="field"><span>${esc(f.label)}</span><textarea class="input" name="p_${f.k}" rows="3">${esc(p[f.k] || '')}</textarea></label>`).join('')}`;
+const readProfile = (f) => Object.fromEntries(PROFILE_FIELDS.filter((x) => f[`p_${x.k}`]).map((x) => [x.k, f[`p_${x.k}`].value]));
+/** 对接人下拉：只列开了这一类"对接"权限的员工，带上她们正在对接几位 */
+async function ownerSelect(kind, cur) {
+  const list = await api.get(`/donor-coordinators?kind=${kind}`).catch(() => []);
+  return `<select class="input" name="owner_id"><option value="">（暂不指定）</option>${list.map((u) => `<option value="${u.id}"${u.id === cur ? ' selected' : ''}>${esc(u.display_name)} · 对接中 ${u.active_donors}</option>`).join('')}</select>`;
+}
 
 // ───────── ivf：捐献者目录 ─────────
 export async function renderCatalog(view, _p, ctx) {
@@ -52,52 +65,62 @@ export async function renderFunnel(view, _p, ctx) {
   ctx.crumbs('donor.meqilin', '招募漏斗');
   const rows = await api.get('/funnel');
   view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Recruiting</div><h1>招募漏斗</h1><div class="sub">线索 → 预审 → 完整申请 → 视频面试 → Aspirant → Candidate。和 goodbeginningsclub 同步：那边交预审、改状态，这边自动建档、往前推。</div></div>
-    <div class="actions">${can('donor.create') ? '<button class="btn" id="new-donor">＋ 新线索</button>' : ''}</div></div>
+    <div class="actions">${can('donor.create') ? '<button class="btn" id="new-donor">＋ 新建捐献者档案</button>' : ''}</div></div>
     <div class="board">${FUNNEL_COLS.map(([k, name]) => {
       const list = rows.filter((r) => r.funnel_stage === k || (k === 'lead' && r.funnel_stage === 'prescreen'));
       return `<div class="col"><h3>${name}<span class="n">${list.length}</span></h3>${list.map((r) => `<div class="kcard" data-href="/donor/donors/${r.id}">
         <div class="t"><span class="code">${esc(r.code)}</span>${kindPill(r.kind)}${dStatus(r.status)}${gbcPill(r.gbc_status)}</div>
         <div class="nm">${esc(r.legal_name || '')} · ${esc(r.region || '')} · ${esc(r.profile.age || '')} 岁</div>
-        <div class="nx">${r.next_step ? `下一步：${esc(r.next_step)}` : '<span class="muted">建档完成</span>'}</div></div>`).join('')}</div>`;
+        <div class="nx">${r.next_step ? `下一步：${esc(r.next_step)}` : '<span class="muted">建档完成</span>'} · 对接：${r.owner_name ? esc(r.owner_name) : '<span style="color:var(--red)">未分配</span>'}</div></div>`).join('')}</div>`;
     }).join('')}</div>`;
   view.addEventListener('click', (e) => { const h = e.target.closest('[data-href]'); if (h) ctx.nav(h.dataset.href); });
   const nb = view.querySelector('#new-donor');
-  if (nb) nb.onclick = () => {
-    const { el } = modal({ title: '新线索', submit: '建档', wide: true,
+  if (nb) nb.onclick = async () => {
+    const owners = { egg: await ownerSelect('egg', ctx.me.id), sperm: await ownerSelect('sperm', ctx.me.id) };
+    const { el } = modal({ title: '新建捐献者档案', submit: '建档', wide: true,
       body: `<div class="stack"><div class="grid g3"><label class="field"><span>类型</span><select class="input" name="kind">${opts({ egg: '捐卵', sperm: '捐精' })}</select></label>
-        <label class="field"><span>年龄</span><input class="input" name="age" type="number"></label>
+        <label class="field"><span>对接人</span><span id="owner-box">${owners.egg}</span></label>
         <div class="field"><span>编号</span><div class="small muted" style="padding-top:8px">保存后生成 D-国家-日期-序号</div></div></div>
+        <h3>档案（客户在目录里看到，不含真实身份）</h3><div id="prof-box">${profileFields({}, 'egg')}</div>
+        <h3>真实身份</h3>
         <div class="small muted">真实身份只有捐献者团队能看；客户只看到编号和去身份化资料。地址的国家决定编号里的国家代码。</div>
         ${identityFields({}, 'US', 'en')}
         <div class="muted small">goodbeginningsclub 上交的预审会自动进来，不用手抄；这里只建网站以外来的线索。</div></div>`,
       onSubmit: async (f) => {
         const idn = readIdentity(f);
         if (!idn.first_name.trim() || !idn.last_name.trim()) { toast('名和姓都要填', true); return false; }
-        const d = await api.post('/donors', { kind: f.kind.value, ...idn, region: idn.addr?.state || '', profile: f.age.value ? { age: Number(f.age.value) } : {} });
+        const d = await api.post('/donors', { kind: f.kind.value, ...idn, region: idn.addr?.state || '', profile: readProfile(f), owner_id: f.owner_id.value || null });
         toast(`已建档 ${d.code}`); ctx.nav(`/donor/donors/${d.id}`);
       } });
     bindAddresses(el);
+    el.querySelector('[name=kind]').onchange = (e) => {
+      const keep = readProfile(el.querySelector('form') || el);
+      el.querySelector('#owner-box').innerHTML = owners[e.target.value];
+      el.querySelector('#prof-box').innerHTML = profileFields(keep, e.target.value);
+    };
   };
 }
 
 // ───────── 捐献者库 ─────────
 export async function renderLibrary(view, _p, ctx) {
   ctx.crumbs('donor.meqilin', '捐献者库');
-  const state = { kind: '', status: '', q: '' };
+  const state = { kind: '', status: '', q: '', owner: '' };
   view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Donor Masterlist</div><h1>捐献者库</h1><div class="sub">所有捐献者；真实姓名只在 donor 门户显示</div></div></div>
     <div class="filters"><select class="input" id="f-kind"><option value="">卵 + 精</option>${opts({ egg: '捐卵', sperm: '捐精' })}</select>
       <select class="input" id="f-status"><option value="">全部状态</option>${opts(DONOR_STATUS)}</select>
+      <select class="input" id="f-owner"><option value="">全部对接人</option><option value="${ctx.me.id}">我对接的</option><option value="none">未分配</option></select>
       <input class="input" id="f-q" placeholder="搜编号、学历、族裔…" style="width:220px"></div>
-    <div class="card"><table class="tbl"><thead><tr><th>编号</th><th>类型</th><th>姓名</th><th>年龄</th><th>身高</th><th>血型</th><th>学历</th><th>AMH / 精液</th><th>状态</th><th>周期</th><th>上架</th></tr></thead><tbody id="rows"></tbody></table></div>`;
+    <div class="card"><table class="tbl"><thead><tr><th>编号</th><th>类型</th><th>姓名</th><th>年龄</th><th>身高</th><th>血型</th><th>学历</th><th>AMH / 精液</th><th>状态</th><th>对接人</th><th>周期</th><th>上架</th></tr></thead><tbody id="rows"></tbody></table></div>`;
   const draw = async () => {
     const rows = await api.get(`/donors?${new URLSearchParams(Object.fromEntries(Object.entries(state).filter(([, v]) => v)))}`);
     view.querySelector('#rows').innerHTML = rows.map((r) => `<tr class="click" data-href="/donor/donors/${r.id}"><td class="code">${esc(r.code)}</td><td>${kindPill(r.kind)}</td>
       <td>${esc(r.legal_name || '')}</td><td>${esc(r.profile.age || '')}</td><td>${esc(r.profile.height_cm || '')}</td><td>${esc(r.profile.blood || '')}</td><td class="small">${esc(r.profile.education || '')}</td>
-      <td>${esc(r.kind === 'egg' ? r.profile.amh || '' : r.profile.motility || '')}</td><td>${dStatus(r.status)}${r.proven ? ' <span class="pill gold">Proven</span>' : ''}</td>
-      <td class="small">${r.cycles_done} 次${r.active_cycle ? ` · 进行中 ${esc(r.active_cycle)}` : ''}</td><td>${r.listed ? '✓' : ''}</td></tr>`).join('') || '<tr><td colspan="11" class="empty">没有符合条件的</td></tr>';
+      <td>${esc(r.kind === 'egg' ? r.profile.amh || '' : r.profile.motility || '')}</td><td>${dStatus(r.status)}${r.proven ? ' <span class="pill gold">Proven</span>' : ''}</td><td class="small">${r.owner_name ? esc(r.owner_name) : '<span class="muted">未分配</span>'}</td>
+      <td class="small">${r.cycles_done} 次${r.active_cycle ? ` · 进行中 ${esc(r.active_cycle)}` : ''}</td><td>${r.listed ? '✓' : ''}</td></tr>`).join('') || '<tr><td colspan="12" class="empty">没有符合条件的</td></tr>';
   };
   view.querySelector('#f-kind').onchange = (e) => { state.kind = e.target.value; draw(); };
   view.querySelector('#f-status').onchange = (e) => { state.status = e.target.value; draw(); };
+  view.querySelector('#f-owner').onchange = (e) => { state.owner = e.target.value; draw(); };
   view.querySelector('#f-q').oninput = (e) => { state.q = e.target.value.trim(); clearTimeout(state.t); state.t = setTimeout(draw, 250); };
   view.addEventListener('click', (e) => { const h = e.target.closest('[data-href]'); if (h) ctx.nav(h.dataset.href); });
   await draw();
@@ -117,7 +140,9 @@ export async function renderDonor(view, [id], ctx) {
     <div class="who"><div class="eyebrow">${x.kind === 'egg' ? 'Egg Donor' : 'Sperm Donor'}</div><div class="code">${esc(x.code)}</div>
       <div class="name">${d.identity ? (d.identity.first_name ? `${esc(d.identity.first_name)} <b>${esc(d.identity.last_name || '')}</b>` : esc(d.identity.legal_name)) : '（身份不可见）'}</div><div class="small muted">${esc(x.region || '')} · 已完成 ${x.cycles_done} 个周期</div></div>
     <div><div class="k">状态</div><div class="v">${dStatus(x.status)} ${gbcPill(x.gbc_status)} ${x.proven ? '<span class="pill gold">Proven</span>' : ''}</div><div class="k" style="margin-top:10px">目录</div><div class="v small">${x.listed ? '已上架' : '未上架'}</div></div>
-    <div class="grow" style="grid-column: span 2"><div class="k">资料（客户看到的去身份化部分）</div><div class="attrs" style="margin-top:6px">${attrs(x.profile, x.kind)}</div></div>
+    <div class="grow" style="grid-column: span 2"><div class="k">档案（客户看到的去身份化部分）${can('donor.edit') ? ' <button class="btn link sm" id="edit-profile">编辑档案</button>' : ''}</div><div class="attrs" style="margin-top:6px">${attrs(x.profile, x.kind) || '<span class="muted">还没填</span>'}</div>
+      ${x.profile.bio ? `<div class="small" style="margin-top:6px">${esc(x.profile.bio)}</div>` : ''}
+      <div class="k" style="margin-top:10px">对接人</div><div class="v small">${d.owner ? esc(d.owner.display_name) : '<span style="color:var(--red)">未分配</span>'}${can('donor.edit') ? ' <button class="btn link sm" id="edit-owner">换人</button>' : ''}${x.fee_cents ? ` · 报价 ${money(x.fee_cents)}` : ''}</div></div>
     <div><div class="k">身份（敏感）${d.identity ? ' <button class="btn link sm" id="edit-identity">编辑</button>' : ''}</div><div class="v small">${d.identity ? [
       d.identity.phone && `<a href="tel:${esc(d.identity.phone.replace(/\s/g, ''))}">${esc(prettyPhone(d.identity.phone))}</a>`,
       d.identity.whatsapp && `<a href="${esc(whatsappLink(d.identity.whatsapp))}" target="_blank" rel="noopener">WhatsApp ${esc(prettyPhone(d.identity.whatsapp))}</a>`,
@@ -141,6 +166,15 @@ export async function renderDonor(view, [id], ctx) {
       onSubmit: async (f) => { await api.patch(`/donors/${x.id}/identity`, readIdentity(f)); toast('已保存'); reload(); } });
     bindAddresses(m);
   });
+  root.querySelector('#edit-profile')?.addEventListener('click', () => modal({ title: `${x.code} 档案`, submit: '保存', wide: true,
+    body: `<div class="stack"><div class="small muted">客户在捐献者目录里看到的就是这份（不含姓名、联系方式）。</div>${profileFields(x.profile, x.kind)}
+      <div class="grid g3"><label class="field"><span>地区（州）</span><input class="input" name="region" value="${esc(x.region || '')}"></label>
+      <label class="field"><span>报价（美元）</span><input class="input" name="fee" type="number" value="${x.fee_cents ? x.fee_cents / 100 : ''}"></label></div></div>`,
+    onSubmit: async (f) => { await api.patch(`/donors/${x.id}/profile`, { profile: readProfile(f), region: f.region.value, fee: f.fee.value }); toast('档案已保存'); reload(); } }));
+  root.querySelector('#edit-owner')?.addEventListener('click', async () => modal({ title: `${x.code} 对接人`, submit: '保存',
+    body: `<div class="stack"><div class="small muted">只列开了"${x.kind === 'sperm' ? '对接捐精者' : '对接捐卵者'}"权限的员工（管理员在"员工与权限"里开）。</div>
+      <label class="field"><span>对接人</span>${await ownerSelect(x.kind, d.owner?.id)}</label></div>`,
+    onSubmit: async (f) => { await api.patch(`/donors/${x.id}/profile`, { owner_id: f.owner_id.value || null }); toast('已更换对接人'); reload(); } }));
   root.querySelector('#donor-invite')?.addEventListener('click', () => inviteModal({ url: `/donors/${x.id}/invite`, donor: true }, d.identity.email, reload));
   root.querySelector('#donor-portal-active')?.addEventListener('click', async (e) => {
     const on = e.target.dataset.on === '1';

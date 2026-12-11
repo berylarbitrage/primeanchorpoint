@@ -7,7 +7,8 @@ import { one, many, tx, query } from '../db/index.js';
 import { createInvite, INVITE_DAYS } from './portal.js';
 import { inviteText } from '../domain/portal-text.js';
 import { sendNotice } from '../domain/mail.js';
-import { requirePerm, canSeeDonorIdentity } from '../auth.js';
+import { requirePerm, canSeeDonorIdentity, effectivePerms } from '../auth.js';
+import { PROFILE_FIELDS } from '../../public/js/categories.js';
 import { instantiate, latestTemplate } from '../domain/workflow.js';
 import { loadSteps, summarize } from '../domain/steps-view.js';
 import { audit } from '../domain/audit.js';
@@ -16,21 +17,25 @@ export const router = Router();
 
 // 捐献者库（原来的 Donor Masterlist）
 router.get('/donors', async (req, res) => {
-  const { kind, status, q, listed } = req.query;
+  const { kind, status, q, listed, owner } = req.query;
   res.json(await many(
     `SELECT d.id, d.code, d.kind, d.status, d.funnel_stage, d.listed, d.profile, d.proven, d.cycles_done, d.region, d.fee_cents,
-            ${canSeeDonorIdentity(req.user) ? 'i.legal_name' : 'NULL'} AS legal_name,
+            ${canSeeDonorIdentity(req.user) ? 'i.legal_name' : 'NULL'} AS legal_name, d.owner_id, (SELECT display_name FROM users WHERE id=d.owner_id) AS owner_name,
             (SELECT y.code FROM donor_cycles y WHERE y.donor_id=d.id AND y.status NOT IN ('Closed','Cancelled') ORDER BY y.id DESC LIMIT 1) AS active_cycle
      FROM donors d LEFT JOIN donor_identities i ON i.donor_id=d.id
      WHERE ($1::text IS NULL OR d.kind=$1) AND ($2::text IS NULL OR d.status=$2)
        AND ($3::text IS NULL OR d.code ILIKE '%'||$3||'%' OR d.profile::text ILIKE '%'||$3||'%')
        AND ($4::text IS NULL OR d.listed = ($4 = '1'))
-     ORDER BY d.code`, [kind || null, status || null, q || null, listed || null]));
+       AND ($5::text IS NULL OR ($5 = 'none' AND d.owner_id IS NULL) OR d.owner_id::text = $5)
+     ORDER BY d.code`, [kind || null, status || null, q || null, listed || null, owner || null]));
 });
 
 // 新线索（网站表单第二期自动进来）
 router.post('/donors', requirePerm('donor.create'), async (req, res) => {
-  const { kind = 'egg', region, profile = {} } = req.body || {};
+  const { kind = 'egg', region } = req.body || {};
+  const profile = cleanProfile(req.body?.profile, kind);
+  const ownerId = req.body?.owner_id === undefined ? (canCoordinate(req.user, kind) ? req.user.id : null) : await checkOwner(req.body.owner_id, kind);
+  if (ownerId instanceof Error) return res.status(400).json({ error: ownerId.message });
   const country = countryCode(req.body?.country) || 'US';
   const { language, languages } = langPair(req.body, 'en');
   // 老接口只传 legal_name：拆成名和姓
@@ -40,7 +45,7 @@ router.post('/donors', requirePerm('donor.create'), async (req, res) => {
   const d = await tx(async (q) => {
     const donor = await one(
       `INSERT INTO donors(code, kind, region, profile, owner_id, country, language, languages) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-      [await nextCode(q, 'donor', country), kind, region || identity.addr?.state || null, JSON.stringify(profile), req.user.id, country, language, languages], q);
+      [await nextCode(q, 'donor', country), kind, region || identity.addr?.state || null, JSON.stringify(profile), ownerId, country, language, languages], q);
     await one(`INSERT INTO donor_identities(donor_id, legal_name, first_name, last_name, phone, whatsapp, email, addr, address) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING donor_id`,
       [donor.id, identity.legal_name, identity.first_name, identity.last_name, identity.phone, identity.whatsapp, identity.email,
         identity.addr ? JSON.stringify(identity.addr) : null, identity.address], q);
@@ -49,6 +54,62 @@ router.post('/donors', requirePerm('donor.create'), async (req, res) => {
     return donor;
   });
   res.json(d);
+});
+
+// ───────── 捐献者档案（去身份化资料）和对接人 ─────────
+const perm = (kind) => (kind === 'sperm' ? 'donor.sperm' : 'donor.egg');
+const canCoordinate = (u, kind) => u?.role === 'admin' || (u?.perms || []).includes(perm(kind));
+
+/** 只收档案里定义过的字段；数字字段转数字，空的删掉 */
+export function cleanProfile(p = {}, kind = 'egg') {
+  const out = {};
+  for (const f of PROFILE_FIELDS) {
+    if (f.kind && f.kind !== kind) continue;
+    let v = p?.[f.k];
+    if (v === undefined || v === null || String(v).trim() === '') continue;
+    if (f.type === 'number') { v = Number(v); if (!Number.isFinite(v) || v < 0) continue; } else v = String(v).trim().slice(0, f.type === 'textarea' ? 2000 : 120);
+    out[f.k] = v;
+  }
+  return out;
+}
+
+/** 对接人：要开了这一类（捐卵 / 捐精）的"对接"权限、能进捐献者门户、账号在用 */
+async function checkOwner(ownerId, kind, q) {
+  if (ownerId === null || ownerId === '' || ownerId === undefined) return null;
+  const u = await one('SELECT id, role, permissions, portals, active FROM users WHERE id=$1', [Number(ownerId)], q);
+  if (!u || !u.active || !u.portals.includes('donor')) return new Error('这位员工不能进捐献者门户');
+  if (u.role !== 'admin' && !effectivePerms(u).includes(perm(kind))) return new Error(`这位员工没有开"${kind === 'sperm' ? '对接捐精者' : '对接捐卵者'}"权限`);
+  return u.id;
+}
+
+// 能当对接人的员工（按捐卵 / 捐精），带上各自正在对接几位
+router.get('/donor-coordinators', async (req, res) => {
+  const kind = req.query.kind === 'sperm' ? 'sperm' : 'egg';
+  const users = await many(`SELECT u.id, u.display_name, u.role, u.permissions,
+      (SELECT count(*)::int FROM donors d WHERE d.owner_id=u.id AND d.kind=$1 AND d.status NOT IN ('Disqualified','Retired')) AS active_donors
+    FROM users u WHERE u.active AND 'donor' = ANY(u.portals) ORDER BY u.id`, [kind]);
+  res.json(users.filter((u) => u.role === 'admin' || effectivePerms(u).includes(perm(kind))).map(({ permissions, ...u }) => u));
+});
+
+// 改档案（身高、血型、学历、AMH……自我介绍）、地区、报价、对接人
+router.patch('/donors/:id/profile', requirePerm('donor.edit'), async (req, res) => {
+  const id = Number(req.params.id);
+  const d = await one('SELECT * FROM donors WHERE id=$1', [id]);
+  if (!d) return res.status(404).json({ error: '捐献者不存在' });
+  const b = req.body || {};
+  const profile = { ...d.profile, ...Object.fromEntries(PROFILE_FIELDS.filter((f) => !f.kind || f.kind === d.kind).map((f) => [f.k, undefined])), ...cleanProfile(b.profile, d.kind) };
+  for (const k of Object.keys(profile)) if (profile[k] === undefined) delete profile[k];
+  const ownerId = b.owner_id === undefined ? d.owner_id : await checkOwner(b.owner_id, d.kind);
+  if (ownerId instanceof Error) return res.status(400).json({ error: ownerId.message });
+  const fee = b.fee === undefined ? d.fee_cents : (b.fee === '' || b.fee === null ? null : Math.round(Number(b.fee) * 100));
+  if (fee !== null && !Number.isFinite(fee)) return res.status(400).json({ error: '报价要填数字' });
+  const row = await tx(async (q) => {
+    const r = await one(`UPDATE donors SET profile=$2, region=$3, fee_cents=$4, owner_id=$5 WHERE id=$1 RETURNING *`,
+      [id, JSON.stringify(profile), b.region === undefined ? d.region : (String(b.region).trim() || null), fee, ownerId], q);
+    await audit(q, req.user.id, 'update', 'donors', id, { profile: Object.keys(b.profile || {}), owner: ownerId !== d.owner_id ? { from: d.owner_id, to: ownerId } : undefined });
+    return r;
+  });
+  res.json(row);
 });
 
 // 改真实身份（名、姓、电话、WhatsApp、邮箱、地址）和语言：要"看捐献者真实身份"权限
@@ -85,7 +146,8 @@ router.get('/donors/:id', async (req, res) => {
           WHERE m.donor_id=$1 OR m.donor_cycle_id IN (SELECT id FROM donor_cycles WHERE donor_id=$1) ORDER BY occurred_at DESC`, [id]),
   ]);
   const portal = identity ? await one(`SELECT invited_at, activated_at, last_login_at, invite_expires_at AS expires, active FROM client_accounts WHERE donor_id=$1`, [id]) : null;
-  res.json({ donor, identity, portal, steps, progress: summarize(steps), cycles, docs, comms });
+  const owner = donor.owner_id ? await one('SELECT id, display_name FROM users WHERE id=$1', [donor.owner_id]) : null;
+  res.json({ donor, identity, portal, owner, steps, progress: summarize(steps), cycles, docs, comms });
 });
 
 // ───────── 捐献者门户：协调员给捐献者发邀请 / 重设密码链接（要能看真实身份，因为要用邮箱） ─────────
@@ -135,7 +197,7 @@ router.get('/cycles/:id', async (req, res) => {
 // 招募漏斗
 router.get('/funnel', async (req, res) => {
   res.json(await many(
-    `SELECT d.id, d.code, d.kind, d.status, d.funnel_stage, d.region, d.profile, d.gbc_status,
+    `SELECT d.id, d.code, d.kind, d.status, d.funnel_stage, d.region, d.profile, d.gbc_status, d.owner_id, (SELECT display_name FROM users WHERE id=d.owner_id) AS owner_name,
             ${canSeeDonorIdentity(req.user) ? 'i.legal_name' : 'NULL'} AS legal_name, d.created_at,
             (SELECT s.name FROM steps s WHERE s.donor_id=d.id AND s.status='todo' ORDER BY s.seq LIMIT 1) AS next_step
      FROM donors d LEFT JOIN donor_identities i ON i.donor_id=d.id

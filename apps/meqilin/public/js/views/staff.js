@@ -23,16 +23,19 @@ const PORTAL_COLS = [['ivf', 'IVF 门户'], ['donor', '捐献者门户']];
 export async function render(view, _p, ctx) {
   ctx.crumbs(`${ctx.portal}.meqilin`, '员工与权限');
   if (getMe()?.role !== 'admin') { view.innerHTML = '<div class="notice red">只有管理员可以管理员工权限</div>'; return; }
-  const groups = [...new Set(PERMISSIONS.map((p) => p.group))];
+  // 捐献者门户：捐献者相关的权限排在前面，再加一列"对接中的捐献者"
+  const donorSide = ctx.portal === 'donor';
+  const PERMS = donorSide ? [...PERMISSIONS.filter((p) => p.group === '捐献者'), ...PERMISSIONS.filter((p) => p.group !== '捐献者')] : PERMISSIONS;
+  const groups = [...new Set(PERMS.map((p) => p.group))];
   view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Admin · Staff</div><h1>员工与权限</h1>
     <div class="sub">管理员决定每位客服能看什么、能做什么。勾选立即生效，每次改动都记录在下方。管理员本身拥有全部权限</div></div>
     <div class="actions"><button class="btn" id="new-user">＋ 新增员工</button></div></div>
     <div class="card" style="overflow-x:auto"><table class="tbl perm-matrix"><thead>
-      <tr><th rowspan="2">员工</th><th rowspan="2">角色</th><th colspan="2" class="grp">门户</th>${groups.map((g) => `<th colspan="${PERMISSIONS.filter((p) => p.group === g).length}" class="grp">${g}</th>`).join('')}<th rowspan="2"></th></tr>
-      <tr>${PORTAL_COLS.map(([, l]) => `<th class="pc">${l}</th>`).join('')}${PERMISSIONS.map((p) => `<th class="pc" title="${esc(p.hint)}">${esc(p.label)}</th>`).join('')}</tr>
+      <tr><th rowspan="2">员工</th><th rowspan="2">角色</th><th colspan="2" class="grp">门户</th>${donorSide ? '<th rowspan="2">对接中</th>' : ''}${groups.map((g) => `<th colspan="${PERMS.filter((p) => p.group === g).length}" class="grp">${g}</th>`).join('')}<th rowspan="2"></th></tr>
+      <tr>${PORTAL_COLS.map(([, l]) => `<th class="pc">${l}</th>`).join('')}${PERMS.map((p) => `<th class="pc" title="${esc(p.hint)}">${esc(p.label)}</th>`).join('')}</tr>
     </thead><tbody id="rows"></tbody></table></div>
     <div class="grid g2" style="margin-top:18px">
-      <div class="card"><div class="hd"><h2>每项权限是什么</h2></div><div class="list">${PERMISSIONS.map((p) => `<div class="item"><span class="pill outline" style="min-width:56px;text-align:center">${esc(p.group)}</span><div class="grow"><div>${esc(p.label)}</div><div class="small muted">${esc(p.hint)}</div></div></div>`).join('')}</div></div>
+      <div class="card"><div class="hd"><h2>每项权限是什么</h2></div><div class="list">${PERMS.map((p) => `<div class="item"><span class="pill outline" style="min-width:56px;text-align:center">${esc(p.group)}</span><div class="grow"><div>${esc(p.label)}</div><div class="small muted">${esc(p.hint)}</div></div></div>`).join('')}</div></div>
       <div class="card"><div class="hd"><h2>改动记录</h2><span class="muted small">最近 30 条</span></div><div class="list" id="log"></div></div>
     </div>`;
   let users = [];
@@ -47,7 +50,8 @@ export async function render(view, _p, ctx) {
           <div class="row" style="gap:4px;margin-top:2px">${accountState(u)}${u.active ? `<button class="btn link sm" data-link="${u.id}">${u.activated_at ? '发重设密码链接' : '重发邀请'}</button>` : ''}</div></td>
         <td><span class="pill ${admin ? 'gold' : 'outline'}">${esc(ROLES[u.role] || u.role)}</span></td>
         ${PORTAL_COLS.map(([k]) => box('portal', k, u.portals.includes(k))).join('')}
-        ${PERMISSIONS.map((p) => box('perm', p.key, admin || u.permissions.includes(p.key))).join('')}
+        ${donorSide ? `<td class="small">${u.egg_donors || u.sperm_donors ? [u.egg_donors && `捐卵 ${u.egg_donors}`, u.sperm_donors && `捐精 ${u.sperm_donors}`].filter(Boolean).join(' · ') : '<span class="muted">—</span>'}</td>` : ''}
+        ${PERMS.map((p) => box('perm', p.key, admin || u.permissions.includes(p.key))).join('')}
         <td><button class="btn sm ghost" data-edit="${u.id}">编辑</button></td></tr>`;
     }).join('');
     const name = (k) => PERMISSIONS.find((p) => p.key === k)?.label || k;

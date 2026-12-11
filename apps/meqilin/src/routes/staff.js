@@ -52,7 +52,9 @@ router.get('/users', async (_req, res) => {
   res.json(await many(
     `SELECT u.id, u.username, u.display_name, u.first_name, u.last_name, u.email, u.role, u.portals, u.permissions, u.active, u.created_at,
             u.invited_at, u.invite_expires_at, u.activated_at, (u.invite_token IS NOT NULL) AS link_pending,
-            (SELECT max(a.at) FROM audit_log a WHERE a.user_id=u.id AND a.action='login') AS last_login
+            (SELECT max(a.at) FROM audit_log a WHERE a.user_id=u.id AND a.action='login') AS last_login,
+            (SELECT count(*)::int FROM donors d WHERE d.owner_id=u.id AND d.kind='egg' AND d.status NOT IN ('Disqualified','Retired')) AS egg_donors,
+            (SELECT count(*)::int FROM donors d WHERE d.owner_id=u.id AND d.kind='sperm' AND d.status NOT IN ('Disqualified','Retired')) AS sperm_donors
      FROM users u ORDER BY u.role <> 'admin', u.active DESC, u.id`));
 });
 
