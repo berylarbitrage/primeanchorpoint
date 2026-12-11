@@ -1,4 +1,4 @@
-// GBC（Good Beginnings Club）：捐卵 / 捐精招募网站 + 申请人门户 + 招募后台，和美麒麟内部门户双向同步。
+// 美麒麟招募网站：捐卵 / 捐精招募网站 + 申请人门户 + 招募后台，和美麒麟内部门户双向同步。
 // 本地：http://localhost:4300（网站）· /admin（团队后台）· /portal（申请人）
 import express from 'express';
 import path from 'node:path';
@@ -41,7 +41,7 @@ export function createApp() {
 export async function start(port = config.port) {
   await migrate();
   if (!(await one('SELECT 1 FROM users LIMIT 1'))) await (await import('./src/db/seed.js')).seed();
-  const server = createApp().listen(port, () => console.log(`GBC on http://localhost:${server.address().port}  ·  /admin  ·  /portal  ·  邮件：${mailMode() === 'smtp' ? 'SMTP' : '本地发件箱 data/outbox'}  ·  美麒麟同步：${config.meqilin.enabled ? config.meqilin.url : '未配置'}`));
+  const server = createApp().listen(port, () => console.log(`美麒麟招募网站 on http://localhost:${server.address().port}  ·  /admin  ·  /portal  ·  邮件：${mailMode() === 'smtp' ? 'SMTP' : '本地发件箱 data/outbox'}  ·  美麒麟同步：${config.meqilin.enabled ? config.meqilin.url : '未配置'}`));
   const base = config.siteUrl || `http://localhost:${port}`;
   setInterval(() => flushSync().catch((e) => console.warn('[meqilin]', e.message)), 60_000).unref();
   setInterval(() => runReminders(base).catch((e) => console.warn('[reminders]', e.message)), 60 * 60_000).unref();

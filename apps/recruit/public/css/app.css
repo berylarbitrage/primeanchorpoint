@@ -1,5 +1,5 @@
-/* GBC · 和美麒麟内部门户同一套风格：深墨绿 + 香槟金 + 暖白，衬线标题。不引用外部字体或 CDN。
-   前半部分（变量、外框、组件、弹窗、窄屏）沿用美麒麟门户；后半部分是 GBC 自己的：公开网站、预审向导、申请人门户、后台。 */
+/* 美麒麟招募网站 · 和美麒麟内部门户同一套风格：深墨绿 + 香槟金 + 暖白，衬线标题。不引用外部字体或 CDN。
+   前半部分（变量、外框、组件、弹窗、窄屏）沿用美麒麟门户；后半部分是招募网站自己的：公开网站、预审向导、申请人门户、后台。 */
 :root {
   --green-900: #0e463b;
   --green-800: #154f44;
@@ -59,7 +59,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .side { background: var(--green-900); color: #d9e4e0; display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; }
 .brand { padding: 26px 24px 20px; border-bottom: 1px solid rgba(255,255,255,.08); }
 .brand .mark { display: flex; align-items: center; gap: 10px; }
-.brand .logo { width: 34px; height: 34px; }
+.brand .logo, .brand .mark svg { width: 34px; height: 34px; flex: none; }
 .brand .cn { font-family: var(--serif); font-size: 22px; color: #fff; letter-spacing: .12em; }
 .brand .en { font-size: 10.5px; letter-spacing: .38em; color: var(--gold); margin-top: 2px; }
 .portal-switch { display: grid; grid-template-columns: 1fr 1fr; margin: 16px 16px 6px; border: 1px solid rgba(196,158,100,.45); border-radius: var(--radius); overflow: hidden; }
@@ -264,7 +264,7 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .notice.green { background: var(--pay-100); border-color: #8fc4ad; }
 
 
-/* ═════════ GBC 自己的样式 ═════════ */
+/* ═════════ 招募网站自己的样式 ═════════ */
 :root { --latin-serif: "Cormorant Garamond", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, var(--serif); }
 .en-ui, .site, .portal-shell { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, var(--sans); }
 .site h1, .site h2, .site h3, .portal-shell h1, .portal-shell h2, .portal-shell h3, .brand .cn { font-family: var(--latin-serif); letter-spacing: .01em; }
@@ -439,7 +439,7 @@ table.tbl { width: 100%; border-collapse: collapse; }
 /* 登录 */
 .login { min-height: 100vh; display: grid; grid-template-columns: 1.1fr 1fr; }
 .login .art { background: var(--green-900); color: #fff; padding: 60px; display: flex; flex-direction: column; justify-content: space-between; position: relative; overflow: hidden; }
-.login .art::after { content: "gb"; font-style: italic; position: absolute; right: -30px; bottom: -70px; font-family: var(--serif); font-size: 300px; color: rgba(196,158,100,.08); line-height: 1; }
+.login .art::after { content: "麒"; position: absolute; right: -30px; bottom: -70px; font-family: var(--serif); font-size: 300px; color: rgba(196,158,100,.08); line-height: 1; }
 .login .art h1 { color: #fff; font-size: 40px; letter-spacing: .06em; margin-top: 18px; }
 .login .art p { color: rgba(255,255,255,.7); max-width: 420px; }
 .login .art .tag { color: var(--gold); letter-spacing: .4em; font-size: 12px; }

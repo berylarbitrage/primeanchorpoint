@@ -1,4 +1,4 @@
-// GBC 全流程：预审 → 决定 → 建账号 → 完整申请 → 提交 → 批准；推给（假的）美麒麟；美麒麟推回来；权限；删除
+// 招募网站 全流程：预审 → 决定 → 建账号 → 完整申请 → 提交 → 批准；推给（假的）美麒麟；美麒麟推回来；权限；删除
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -98,12 +98,12 @@ test('预审：要验证邮箱、3–5 张照片、18 岁以上；不符合标�
 
 test('只读角色不能做决定；第一条消息把"新预审"改成"已联系"', async () => {
   const v = client(base);
-  await v.post('/login', { email: 'viewer@gbc.example', password: 'gbc-demo-2026' });
+  await v.post('/login', { email: 'viewer@meqilin.example', password: 'meqilin-demo-2026' });
   assert.equal((await v.get(`/admin/applications/${publicId}`)).status, 200);
   assert.equal((await v.post(`/admin/applications/${publicId}/decision`, { kind: 'next_step' })).status, 403);
   assert.equal((await v.get('/admin/export.csv')).status, 403);
   const a = client(base);
-  await a.post('/login', { email: 'coord@gbc.example', password: 'gbc-demo-2026' });
+  await a.post('/login', { email: 'coord@meqilin.example', password: 'meqilin-demo-2026' });
   const fd = new FormData();
   fd.append('subject', 'Hello {firstName}');
   fd.append('body', 'Hi {firstName}, can we chat?');
@@ -115,7 +115,7 @@ test('只读角色不能做决定；第一条消息把"新预审"改成"已联�
 
 test('进入下一步 → 建账号 → 完整申请（自动保存、检查、条件题）→ 签名 → 提交 → 批准，每一步都推给美麒麟', async () => {
   const admin = client(base);
-  await admin.post('/login', { email: 'admin@gbc.example', password: 'gbc-demo-2026' });
+  await admin.post('/login', { email: 'admin@meqilin.example', password: 'meqilin-demo-2026' });
   let r = await admin.post(`/admin/applications/${publicId}/decision`, { kind: 'next_step' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.status, 'full_app_pending');
@@ -201,7 +201,7 @@ test('美麒麟推回来：签名不对 401；状态往前走、不再推回去�
 
 test('美麒麟连不上：留在发件箱，恢复后补发', async () => {
   const admin = client(base);
-  await admin.post('/login', { email: 'admin@gbc.example', password: 'gbc-demo-2026' });
+  await admin.post('/login', { email: 'admin@meqilin.example', password: 'meqilin-demo-2026' });
   fail = true;
   await admin.patch(`/admin/applications/${publicId}/status`, { status: 'matched' });
   await settle();
@@ -229,7 +229,7 @@ test('推荐码、联系表单、导出 CSV、团队邀请、删除申请人数�
   assert.equal((await c.post('/contact', { name: 'Q', email: 'q@example.com', topic: 'Other', message: 'Hello there' })).status, 200);
 
   const owner = client(base);
-  await owner.post('/login', { email: 'owner@gbc.example', password: 'gbc-demo-2026' });
+  await owner.post('/login', { email: 'owner@meqilin.example', password: 'meqilin-demo-2026' });
   r = await owner.get('/admin/referrals');
   assert.equal(r.body.rows.find((x) => x.code === code).referred, 1);
   r = await owner.get('/admin/export.csv');
@@ -237,11 +237,11 @@ test('推荐码、联系表单、导出 CSV、团队邀请、删除申请人数�
   assert.ok(r.body.includes('new.person@example.com'));
   assert.ok(!r.body.includes('medications'), 'CSV 不含病史');
 
-  r = await owner.post('/admin/team', { email: 'new.coord@gbc.example', role: 'coordinator', first_name: 'Cara' });
+  r = await owner.post('/admin/team', { email: 'new.coord@meqilin.example', role: 'coordinator', first_name: 'Cara' });
   assert.ok(r.body.link);
   const coordAdmin = client(base);
-  await coordAdmin.post('/login', { email: 'admin@gbc.example', password: 'gbc-demo-2026' });
-  assert.equal((await coordAdmin.post('/admin/team', { email: 'x@gbc.example', role: 'admin' })).status, 403, '管理员不能加管理员');
+  await coordAdmin.post('/login', { email: 'admin@meqilin.example', password: 'meqilin-demo-2026' });
+  assert.equal((await coordAdmin.post('/admin/team', { email: 'x@meqilin.example', role: 'admin' })).status, 403, '管理员不能加管理员');
 
   assert.equal((await owner.del(`/admin/applications/${nia}`, { confirm: 'nope' })).status, 400);
   assert.equal((await owner.del(`/admin/applications/${nia}`, { confirm: 'DELETE' })).status, 200);

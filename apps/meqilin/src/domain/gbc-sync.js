@@ -1,10 +1,10 @@
-// 美麒麟 → GBC：捐献者状态变了就推回 GBC（GBC 的申请人状态跟着走，申请人在 GBC 门户里看到进展）。
-// 只推从 GBC 进来的捐献者（有 gbc_application_id）。先写发件箱，提交后发；发不出去按 1、5、30 分钟……重试。
+// 美麒麟 → 招募网站：捐献者状态变了就推回 招募网站（招募网站 的申请人状态跟着走，申请人在 招募网站 门户里看到进展）。
+// 只推从 招募网站 进来的捐献者（有 gbc_application_id）。先写发件箱，提交后发；发不出去按 1、5、30 分钟……重试。
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { one, many, query } from '../db/index.js';
 
-// 美麒麟的捐献者状态 → GBC 的申请状态
+// 美麒麟的捐献者状态 → 招募网站 的申请状态
 export const TO_GBC = { Aspirant: 'screening', Candidate: 'active', 'Active Donor': 'matched', Retired: 'completed', Disqualified: 'rejected' };
 
 export function signBody(body, ts = Math.floor(Date.now() / 1000), secret = config.gbc.secret) {
@@ -36,7 +36,7 @@ export async function flushGbcOutbox() {
         const r = await fetch(`${config.gbc.url.replace(/\/$/, '')}/api/integrations/meqilin/donors`, {
           method: 'POST', headers: { 'content-type': 'application/json', ...signBody(body) }, body, signal: AbortSignal.timeout(15000),
         });
-        if (!r.ok) throw new Error(`GBC 返回 ${r.status}`);
+        if (!r.ok) throw new Error(`招募网站返回 ${r.status}`);
         await query('UPDATE gbc_outbox SET sent_at=now(), attempts=attempts+1, last_error=NULL WHERE id=$1', [row.id]);
         sent++;
       } catch (e) {

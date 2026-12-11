@@ -26,4 +26,4 @@ export const api = {
   upload: (u, form) => request('POST', u, form),
 };
 /** 文件地址（演示版换成 data: / blob 地址） */
-export const fileUrl = (id) => (window.GBC_DEMO ? window.GBC_DEMO.fileUrl(id) : `/api/files/${id}`);
+export const fileUrl = (id) => (window.RECRUIT_DEMO ? window.RECRUIT_DEMO.fileUrl(id) : `/api/files/${id}`);

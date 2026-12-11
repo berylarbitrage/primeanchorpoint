@@ -7,18 +7,18 @@ import { REQUIREMENTS, evaluate, bmiOf } from '../eligibility.js';
 import { COUNTRIES, US_STATES } from '../geo.js';
 
 const NAV = [['/egg-donor', 'Egg donors'], ['/sperm-donor', 'Sperm donors'], ['/faq', 'FAQ'], ['/refer', 'Refer a friend'], ['/about', 'About'], ['/contact', 'Contact']];
-const mark = `<svg width="34" height="34" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18.5" fill="none" stroke="#c49e64" stroke-width="1.2"/><circle cx="20" cy="20" r="15" fill="none" stroke="#c49e64" stroke-width=".5" opacity=".6"/><text x="20" y="26" text-anchor="middle" font-size="15" fill="#c49e64" font-family="Georgia, serif" font-style="italic">gb</text></svg>`;
+const mark = `<svg width="34" height="34" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18.5" fill="none" stroke="#c49e64" stroke-width="1.2"/><circle cx="20" cy="20" r="15" fill="none" stroke="#c49e64" stroke-width=".5" opacity=".6"/><text x="20" y="26" text-anchor="middle" font-size="17" fill="#c49e64" font-family="Songti SC, Noto Serif SC, serif">麒</text></svg>`;
 export const LOGO = mark;
 
 function frame(path, inner) {
   return `<div class="site">
     <header class="site-top"><div class="in">
-      <a href="/" class="logo-txt">${mark}<span><b>Good Beginnings</b><small>Club</small></span></a>
+      <a href="/" class="logo-txt">${mark}<span><b>MeQilin</b><small>美麒麟 · Donor Program</small></span></a>
       <nav>${NAV.map(([h, l]) => `<a href="${h}" class="${path === h ? 'on' : ''}">${l}</a>`).join('')}<a href="/login">Sign in</a><a href="/apply" class="btn gold sm">Apply</a></nav>
     </div></header>
     <main>${inner}</main>
     <footer class="site-foot"><div class="wrap">
-      <div><div class="logo-txt" style="display:flex;gap:10px;align-items:center;color:#fff">${mark}<b style="font-family:var(--latin-serif);font-size:20px">Good Beginnings Club</b></div>
+      <div><div class="logo-txt" style="display:flex;gap:10px;align-items:center;color:#fff">${mark}<b style="font-family:var(--latin-serif);font-size:20px">MeQilin 美麒麟</b></div>
         <p style="margin-top:12px;max-width:320px">Connecting generous egg and sperm donors with families who are waiting for their good beginning.</p></div>
       <div><h4>Donate</h4><a href="/egg-donor">Egg donation</a><a href="/sperm-donor">Sperm donation</a><a href="/apply">Apply now</a></div>
       <div><h4>Learn</h4><a href="/faq">FAQ</a><a href="/about">About us</a><a href="/refer">Referral program</a></div>
@@ -202,11 +202,11 @@ const saveState = (s) => { const { photos, video, ...rest } = s; sessionStorage.
 function refCode() {
   const q = currentQuery().get('ref');
   if (q && /^[A-Za-z0-9]{8}$/.test(q)) {
-    localStorage.setItem('gbc_ref', JSON.stringify({ code: q.toUpperCase(), at: Date.now() }));
-    document.cookie = `gbc_ref=${q.toUpperCase()}; Path=/; Max-Age=${30 * 86400}; SameSite=Lax`;
+    localStorage.setItem('mq_ref', JSON.stringify({ code: q.toUpperCase(), at: Date.now() }));
+    document.cookie = `mq_ref=${q.toUpperCase()}; Path=/; Max-Age=${30 * 86400}; SameSite=Lax`;
   }
   try {
-    const r = JSON.parse(localStorage.getItem('gbc_ref'));
+    const r = JSON.parse(localStorage.getItem('mq_ref'));
     if (r && Date.now() - r.at < 30 * 864e5) return r.code;
   } catch { /* 没有 */ }
   return null;

@@ -58,13 +58,13 @@ export async function renderCatalog(view, _p, ctx) {
 }
 
 // ───────── 招募漏斗 ─────────
-// 和 goodbeginningsclub 后台的状态一一对应（括号里是 GBC 的状态）
+// 和招募网站后台的状态一一对应（括号里是招募网站的状态）
 const FUNNEL_COLS = [['lead', '预审（New / Contacted）'], ['application', '完整申请（Full app pending / submitted）'], ['interview', '视频面试（Screening）'], ['aspirant', 'Aspirant · 建档中'], ['candidate', 'Candidate（Active / Matched）']];
-export const gbcPill = (st) => (st ? `<span class="pill outline tiny" title="goodbeginningsclub 上的状态">GBC · ${esc(GBC_LABELS[st] || st)}</span>` : '');
+export const gbcPill = (st) => (st ? `<span class="pill outline tiny" title="美麒麟招募网站上的状态">招募网站 · ${esc(GBC_LABELS[st] || st)}</span>` : '');
 export async function renderFunnel(view, _p, ctx) {
   ctx.crumbs('donor.meqilin', '招募漏斗');
   const rows = await api.get('/funnel');
-  view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Recruiting</div><h1>招募漏斗</h1><div class="sub">线索 → 预审 → 完整申请 → 视频面试 → Aspirant → Candidate。和 goodbeginningsclub 同步：那边交预审、改状态，这边自动建档、往前推。</div></div>
+  view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Recruiting</div><h1>招募漏斗</h1><div class="sub">线索 → 预审 → 完整申请 → 视频面试 → Aspirant → Candidate。和美麒麟招募网站同步：那边交预审、改状态，这边自动建档、往前推。</div></div>
     <div class="actions">${can('donor.create') ? '<button class="btn" id="new-donor">＋ 新建捐献者档案</button>' : ''}</div></div>
     <div class="board">${FUNNEL_COLS.map(([k, name]) => {
       const list = rows.filter((r) => r.funnel_stage === k || (k === 'lead' && r.funnel_stage === 'prescreen'));
@@ -85,7 +85,7 @@ export async function renderFunnel(view, _p, ctx) {
         <h3>真实身份</h3>
         <div class="small muted">真实身份只有捐献者团队能看；客户只看到编号和去身份化资料。地址的国家决定编号里的国家代码。</div>
         ${identityFields({}, 'US', 'en')}
-        <div class="muted small">goodbeginningsclub 上交的预审会自动进来，不用手抄；这里只建网站以外来的线索。</div></div>`,
+        <div class="muted small">招募网站上交的预审会自动进来，不用手抄；这里只建网站以外来的线索。</div></div>`,
       onSubmit: async (f) => {
         const idn = readIdentity(f);
         if (!idn.first_name.trim() || !idn.last_name.trim()) { toast('名和姓都要填', true); return false; }
@@ -139,7 +139,7 @@ export async function renderDonor(view, [id], ctx) {
   <div class="card" style="margin-bottom:18px"><div class="summary">
     <div class="who"><div class="eyebrow">${x.kind === 'egg' ? 'Egg Donor' : 'Sperm Donor'}</div><div class="code">${esc(x.code)}</div>
       <div class="name">${d.identity ? (d.identity.first_name ? `${esc(d.identity.first_name)} <b>${esc(d.identity.last_name || '')}</b>` : esc(d.identity.legal_name)) : '（身份不可见）'}</div><div class="small muted">${esc(x.region || '')} · 已完成 ${x.cycles_done} 个周期</div></div>
-    <div><div class="k">状态</div><div class="v">${dStatus(x.status)} ${d.gbc?.url ? `<a href="${esc(d.gbc.url)}" target="_blank" rel="noopener" title="在 GBC 后台打开这个申请">${gbcPill(x.gbc_status)} ↗</a>` : gbcPill(x.gbc_status)} ${x.proven ? '<span class="pill gold">Proven</span>' : ''}</div><div class="k" style="margin-top:10px">目录</div><div class="v small">${x.listed ? '已上架' : '未上架'}</div></div>
+    <div><div class="k">状态</div><div class="v">${dStatus(x.status)} ${d.gbc?.url ? `<a href="${esc(d.gbc.url)}" target="_blank" rel="noopener" title="在招募后台打开这个申请">${gbcPill(x.gbc_status)} ↗</a>` : gbcPill(x.gbc_status)} ${x.proven ? '<span class="pill gold">Proven</span>' : ''}</div><div class="k" style="margin-top:10px">目录</div><div class="v small">${x.listed ? '已上架' : '未上架'}</div></div>
     <div class="grow" style="grid-column: span 2"><div class="k">档案（客户看到的去身份化部分）${can('donor.edit') ? ' <button class="btn link sm" id="edit-profile">编辑档案</button>' : ''}</div><div class="attrs" style="margin-top:6px">${attrs(x.profile, x.kind) || '<span class="muted">还没填</span>'}</div>
       ${x.profile.bio ? `<div class="small" style="margin-top:6px">${esc(x.profile.bio)}</div>` : ''}
       <div class="k" style="margin-top:10px">对接人</div><div class="v small">${d.owner ? esc(d.owner.display_name) : '<span style="color:var(--red)">未分配</span>'}${can('donor.edit') ? ' <button class="btn link sm" id="edit-owner">换人</button>' : ''}${x.fee_cents ? ` · 报价 ${money(x.fee_cents)}` : ''}</div></div>

@@ -1,5 +1,5 @@
-// 路由：正式环境用路径（/admin/applications/ABC）；在线演示（window.GBC_DEMO）用 #admin.applications.ABC（点号代替斜杠）。
-const HASH = Boolean(window.GBC_DEMO);
+// 路由：正式环境用路径（/admin/applications/ABC）；在线演示（window.RECRUIT_DEMO）用 #admin.applications.ABC（点号代替斜杠）。
+const HASH = Boolean(window.RECRUIT_DEMO);
 
 export function currentPath() {
   if (!HASH) return location.pathname.replace(/\/$/, '') || '/';

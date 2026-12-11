@@ -1,8 +1,8 @@
 {
-  "name": "gbc-club",
+  "name": "meqilin-recruit",
   "version": "0.1.0",
   "private": true,
-  "description": "GBC 捐献者招募网站 + 申请人门户 + 招募后台，和美麒麟内部门户双向同步",
+  "description": "美麒麟捐献者招募网站 + 申请人门户 + 招募后台，和美麒麟内部门户双向同步",
   "type": "module",
   "main": "server.js",
   "scripts": {

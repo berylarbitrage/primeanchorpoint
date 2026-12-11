@@ -1,5 +1,5 @@
-// 真的和美麒麟对接：同一个进程里起 GBC 和美麒麟的对接接口（美麒麟真实的代码和数据库），共享密钥。
-// GBC 交预审 → 美麒麟建捐献者档案；GBC 批准 → 美麒麟漏斗推进；美麒麟改状态 → GBC 跟着走。
+// 真的和美麒麟对接：同一个进程里起 招募网站 和美麒麟的对接接口（美麒麟真实的代码和数据库），共享密钥。
+// 招募网站 交预审 → 美麒麟建捐献者档案；招募网站 批准 → 美麒麟漏斗推进；美麒麟改状态 → 招募网站 跟着走。
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -52,7 +52,7 @@ after(async () => {
 
 const settle = async () => { await new Promise((r) => setTimeout(r, 80)); await gbc.sync.flushSync(); await mq.sync.flushGbcOutbox(); };
 
-test('GBC ⇄ 美麒麟：建档、推进、回推', { skip }, async () => {
+test('招募网站 ⇄ 美麒麟：建档、推进、回推', { skip }, async () => {
   const { client, prescreen, applyForm, verifyEmail } = await import('./helpers.js');
   const c = client(gbcBase);
   await verifyEmail(c, 'e2e.donor@example.com');
@@ -61,7 +61,7 @@ test('GBC ⇄ 美麒麟：建档、推进、回推', { skip }, async () => {
   const pid = r.body.public_id;
   await settle();
 
-  // 美麒麟那边建好了档案，编号回填到 GBC
+  // 美麒麟那边建好了档案，编号回填到 招募网站
   const donor = await mq.db.one('SELECT d.*, i.email FROM donors d JOIN donor_identities i ON i.donor_id=d.id WHERE d.gbc_application_id=$1', [pid]);
   assert.ok(donor, '美麒麟建档');
   assert.equal(donor.kind, 'egg');
@@ -70,9 +70,9 @@ test('GBC ⇄ 美麒麟：建档、推进、回推', { skip }, async () => {
   let app = await gbc.db.one('SELECT * FROM applications WHERE public_id=$1', [pid]);
   assert.equal(app.meqilin_code, donor.code);
 
-  // GBC 后台：进入下一步 → 美麒麟漏斗到 application
+  // 招募网站 后台：进入下一步 → 美麒麟漏斗到 application
   const admin = client(gbcBase);
-  await admin.post('/login', { email: 'admin@gbc.example', password: 'gbc-demo-2026' });
+  await admin.post('/login', { email: 'admin@meqilin.example', password: 'meqilin-demo-2026' });
   await admin.post(`/admin/applications/${pid}/decision`, { kind: 'next_step' });
   await admin.patch(`/admin/applications/${pid}/status`, { status: 'full_app_submitted' });
   await admin.post(`/admin/applications/${pid}/decision`, { kind: 'screening' });
@@ -80,7 +80,7 @@ test('GBC ⇄ 美麒麟：建档、推进、回推', { skip }, async () => {
   let d = await mq.db.one('SELECT funnel_stage, status, gbc_status FROM donors WHERE id=$1', [donor.id]);
   assert.deepEqual(d, { funnel_stage: 'interview', status: 'Aspirant', gbc_status: 'screening' });
 
-  // 美麒麟面试通过 → Candidate → 推回 GBC → GBC 变"可匹配"，并且不再推回美麒麟
+  // 美麒麟面试通过 → Candidate → 推回 招募网站 → 招募网站 变"可匹配"，并且不再推回美麒麟
   const before = (await mq.db.one('SELECT count(*)::int AS n FROM donors WHERE gbc_application_id=$1', [pid])).n;
   await mq.db.tx(async (q) => {
     await mq.db.query(`UPDATE donors SET status='Candidate', funnel_stage='candidate' WHERE id=$1`, [donor.id], q);
@@ -92,7 +92,7 @@ test('GBC ⇄ 美麒麟：建档、推进、回推', { skip }, async () => {
   assert.equal((await gbc.db.one(`SELECT count(*)::int AS n FROM sync_outbox o JOIN applications a ON a.id=o.application_id WHERE a.public_id=$1 AND o.sent_at IS NULL`, [pid])).n, 0);
   assert.equal((await mq.db.one('SELECT count(*)::int AS n FROM donors WHERE gbc_application_id=$1', [pid])).n, before, '没有重复建档');
 
-  // 美麒麟淘汰 → GBC 拒绝
+  // 美麒麟淘汰 → 招募网站 拒绝
   await mq.db.tx(async (q) => {
     await mq.db.query(`UPDATE donors SET status='Disqualified' WHERE id=$1`, [donor.id], q);
     await mq.sync.queueGbcPush(q, donor.id);

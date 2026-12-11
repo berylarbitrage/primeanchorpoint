@@ -1,5 +1,5 @@
 // 状态、阶段、角色、决定：前端、后端、在线演示共用。
-export const BRAND = 'Good Beginnings Club';
+export const BRAND = 'MeQilin';
 
 export const STATUSES = ['new', 'contacted', 'full_app_pending', 'full_app_submitted', 'screening', 'active', 'matched', 'completed', 'rejected', 'withdrawn'];
 export const STATUS_ZH = {

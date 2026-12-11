@@ -14,9 +14,9 @@ const shift = Date.now() - new Date(DATA.exported_at).getTime();
 const ISO = /^\d{4}-\d{2}-\d{2}T/;
 for (const rows of Object.values(T)) for (const r of rows) for (const [k, v] of Object.entries(r)) if (typeof v === 'string' && ISO.test(v)) r[k] = new Date(new Date(v).getTime() + shift).toISOString();
 
-const PASSWORDS = new Map(T.users.filter((u) => u.has_password).map((u) => [u.id, 'gbc-demo-2026']));
+const PASSWORDS = new Map(T.users.filter((u) => u.has_password).map((u) => [u.id, 'meqilin-demo-2026']));
 const URLS = new Map(Object.entries(DATA.blobs).map(([id, b64]) => [Number(id), URL.createObjectURL(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'image/png' }))]));
-window.GBC_DEMO.fileUrl = (id) => URLS.get(Number(id)) || '';
+window.RECRUIT_DEMO.fileUrl = (id) => URLS.get(Number(id)) || '';
 let ME = null;
 let nextId = 900000;
 const id = () => ++nextId;
@@ -466,7 +466,7 @@ on('POST', /^\/admin\/reminders\/run$/, () => {
     if (!u?.activated_at) { register++; mail(a.email, `Reminder: create your ${BRAND} account`, `Hi ${a.first_name}, …`, a.id, 'reminder'); } else { finish++; mail(a.email, 'Reminder: finish your full application', `Hi ${a.first_name}, …`, a.id, 'reminder'); }
   }
   const team = T.users.filter((u) => ['owner', 'admin', 'coordinator'].includes(u.role) && u.active);
-  team.forEach((u) => mail(u.email, 'GBC 招募早报', '今天要处理的……', null, 'digest'));
+  team.forEach((u) => mail(u.email, '美麒麟招募早报', '今天要处理的……', null, 'digest'));
   return { register, finish, digest: team.length };
 });
 
@@ -497,5 +497,5 @@ export const api = {
   del: (u, b) => request('DELETE', u, b),
   upload: (u, form) => request('POST', u, form),
 };
-export const fileUrl = (fid) => window.GBC_DEMO.fileUrl(fid);
+export const fileUrl = (fid) => window.RECRUIT_DEMO.fileUrl(fid);
 export { COUNTRY_NAME, US_STATES };

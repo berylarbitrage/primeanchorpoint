@@ -1,4 +1,4 @@
-// goodbeginningsclub → 美麒麟：签名、建档、状态只往前走、拒绝改 Disqualified
+// 招募网站 → 美麒麟：签名、建档、状态只往前走、拒绝改 Disqualified
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,7 +9,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'meqilin-gbc-'));
 process.env.DATA_DIR = dir;
 process.env.MQ_AI = 'off';
 process.env.GBC_SYNC_SECRET = 'gbc-test-secret';
-process.env.GBC_SITE_URL = 'http://127.0.0.1:1'; // 测试里改成本地假的 GBC
+process.env.GBC_SITE_URL = 'http://127.0.0.1:1'; // 测试里改成本地假的 招募网站
 delete process.env.DATABASE_URL;
 
 const express = (await import('express')).default;
@@ -20,7 +20,7 @@ const { gbcTarget } = await import('../public/js/gbc.js');
 const { config } = await import('../src/config.js');
 const { queueGbcPush, flushGbcOutbox } = await import('../src/domain/gbc-sync.js');
 const crypto = await import('node:crypto');
-const got = []; // 假 GBC 收到的推送
+const got = []; // 假 招募网站 收到的推送
 
 let server, base;
 before(async () => {
@@ -57,7 +57,7 @@ test('状态对应：只往前走，拒绝 / 退出改 Disqualified', () => {
   assert.equal(gbcTarget('rejected', { funnel_stage: 'interview', status: 'Aspirant' }).status, 'Disqualified');
 });
 
-test('GBC 推申请：签名不对拒绝；新预审建档；状态推进；同一个 id 不重复建', async () => {
+test('招募网站 推申请：签名不对拒绝；新预审建档；状态推进；同一个 id 不重复建', async () => {
   assert.equal((await push(app(), { 'x-gbc-timestamp': String(Math.floor(Date.now() / 1000)), 'x-gbc-signature': 'sha256=00' })).status, 401);
   const old = Math.floor(Date.now() / 1000) - 3600;
   assert.equal((await push(app(), signGbc(JSON.stringify(app()), old))).status, 401, '过期的签名拒绝');
@@ -70,7 +70,7 @@ test('GBC 推申请：签名不对拒绝；新预审建档；状态推进；同�
   assert.deepEqual([a.funnel_stage, a.status, a.gbc_status], ['prescreen', 'Lead', 'new']);
   const d = await one('SELECT * FROM donors WHERE id=$1', [a.id]);
   assert.equal(d.profile.height_in, 66);
-  assert.equal(d.profile.source, 'goodbeginningsclub');
+  assert.equal(d.profile.source, '招募网站');
   const idn = await one('SELECT * FROM donor_identities WHERE donor_id=$1', [a.id]);
   assert.equal(idn.first_name, 'Test');
   assert.equal(idn.email, 'applicant@example.test');
@@ -88,7 +88,7 @@ test('GBC 推申请：签名不对拒绝；新预审建档；状态推进；同�
   assert.match(bad.body.results[0].error, /不认识的状态/);
 });
 
-test('美麒麟 → GBC：状态变了推回去（签名），只推从 GBC 来的；推不出去会重试', async () => {
+test('美麒麟 → 招募网站：状态变了推回去（签名），只推从 招募网站 来的；推不出去会重试', async () => {
   const d = await one(`SELECT id, code FROM donors WHERE gbc_application_id IS NOT NULL ORDER BY id LIMIT 1`);
   await one(`UPDATE donors SET status='Candidate' WHERE id=$1 RETURNING id`, [d.id]);
   await queueGbcPush(null, d.id);
@@ -99,7 +99,7 @@ test('美麒麟 → GBC：状态变了推回去（签名），只推从 GBC 来�
   const plain = await one(`SELECT id FROM donors WHERE gbc_application_id IS NULL LIMIT 1`);
   const before = got.length;
   await queueGbcPush(null, plain.id); await flushGbcOutbox();
-  assert.equal(got.length, before, '不是 GBC 来的不推');
+  assert.equal(got.length, before, '不是招募网站来的不推');
   config.gbc.url = 'http://127.0.0.1:1/x';
   await queueGbcPush(null, d.id); await flushGbcOutbox();
   const row = await one('SELECT * FROM gbc_outbox ORDER BY id DESC LIMIT 1');

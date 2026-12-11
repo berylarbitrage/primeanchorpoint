@@ -1,5 +1,5 @@
-// goodbeginningsclub（捐献者招募网站）的申请状态 ↔ 美麒麟的招募漏斗 / 捐献者状态。前后端、演示版共用。
-// GBC 后台流程：预审（new）→ 联系过（contacted）→ "Move to next step" 发注册链接（full_app_pending）
+// 美麒麟招募网站（捐献者招募网站）的申请状态 ↔ 美麒麟的招募漏斗 / 捐献者状态。前后端、演示版共用。
+// 招募网站 后台流程：预审（new）→ 联系过（contacted）→ "Move to next step" 发注册链接（full_app_pending）
 // → 交了完整申请（full_app_submitted）→ "Approve for screening"（screening）→ active → matched → completed；拒绝 / 退出。
 export const GBC_STATUSES = ['new', 'contacted', 'full_app_pending', 'full_app_submitted', 'screening', 'active', 'matched', 'completed', 'rejected', 'withdrawn'];
 
@@ -8,7 +8,7 @@ export const GBC_LABELS = {
   screening: '筛查中', active: '可匹配', matched: '已匹配', completed: '已完成', rejected: '已拒绝', withdrawn: '已退出',
 };
 
-// 和 GBC 后台列表的分组一样
+// 和 招募网站 后台列表的分组一样
 export const GBC_STAGES = {
   decide: ['new', 'contacted'], waiting: ['full_app_pending'], review: ['full_app_submitted'],
   progress: ['screening', 'active', 'matched'], done: ['completed'], declined: ['rejected', 'withdrawn'],
@@ -30,7 +30,7 @@ const FUNNEL_ORDER = ['lead', 'prescreen', 'application', 'interview', 'aspirant
 const STATUS_ORDER = ['Lead', 'Qualified', 'Aspirant', 'Candidate', 'Active Donor', 'Retired'];
 
 /**
- * GBC 状态 → 要改成的 { funnel_stage, status }。只往前走，不把我们这边已经推进的退回去；
+ * 招募网站 状态 → 要改成的 { funnel_stage, status }。只往前走，不把我们这边已经推进的退回去；
  * 拒绝 / 退出一律改成 Disqualified。不用改就返回 null。
  */
 export function gbcTarget(gbcStatus, current = {}) {

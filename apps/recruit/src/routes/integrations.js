@@ -1,4 +1,4 @@
-// 美麒麟 → GBC：捐献者状态变了（面试通过、可匹配、匹配上、淘汰……），GBC 的申请状态跟着走。
+// 美麒麟 → 招募网站：捐献者状态变了（面试通过、可匹配、匹配上、淘汰……），招募网站的申请状态跟着走。
 //   POST /api/integrations/meqilin/donors
 //   body：{ gbc_application_id, meqilin_code, meqilin_status, funnel_stage, listed, gbc_status, at }
 // 不再推回美麒麟（fromMeqilin），避免来回推。

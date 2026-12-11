@@ -1,4 +1,4 @@
-// 演示数据：团队 4 人（密码都是 gbc-demo-2026）、几十个申请（各个阶段都有）、推荐人、消息。
+// 演示数据：团队 4 人（密码都是 meqilin-demo-2026）、几十个申请（各个阶段都有）、推荐人、消息。
 // node src/db/seed.js --reset 清空重来。名字和联系方式都是编的（example.com 邮箱、555 电话）。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,12 +11,12 @@ import { evaluate } from '../../public/js/eligibility.js';
 import { SECTIONS, fieldsFor, RELATIVES, DISCLOSURE_VERSION, DISCLOSURE_TEXT } from '../../public/js/full-app.js';
 import { EDUCATION, HOW_HEARD } from '../../public/js/constants.js';
 
-export const DEMO_PASSWORD = 'gbc-demo-2026';
+export const DEMO_PASSWORD = 'meqilin-demo-2026';
 export const DEMO_USERS = [
-  ['owner@gbc.example', 'Grace', 'Bennett', 'owner'],
-  ['admin@gbc.example', 'Hannah', 'Liu', 'admin'],
-  ['coord@gbc.example', 'Olivia', 'Park', 'coordinator'],
-  ['viewer@gbc.example', 'Noah', 'Reed', 'viewer'],
+  ['owner@meqilin.example', 'Grace', 'Bennett', 'owner'],
+  ['admin@meqilin.example', 'Hannah', 'Liu', 'admin'],
+  ['coord@meqilin.example', 'Olivia', 'Park', 'coordinator'],
+  ['viewer@meqilin.example', 'Noah', 'Reed', 'viewer'],
 ];
 export const DEMO_APPLICANT = 'maya.demo@example.com';
 
@@ -133,7 +133,7 @@ export async function seed() {
       await query(`INSERT INTO audit_log(action, application_id, meta, at) VALUES ('prescreen',$1,$2, ${created})`, [app.id, JSON.stringify({ eligible: ev.eligible })], q);
       if (status === 'new') continue;
       await query(`INSERT INTO messages(application_id, direction, subject, body, author_id, email_status, read_at, created_at) VALUES ($1,'outbound',$2,$3,$4,'sent', now(), ${created} + interval '1 day')`,
-        [app.id, "Let's set up a quick intro call", `Hi ${first},\n\nThanks for applying to Good Beginnings Club! I'd love to set up a short call. What times work for you this week?`, coord.id], q);
+        [app.id, "Let's set up a quick intro call", `Hi ${first},\n\nThanks for applying to MeQilin! I'd love to set up a short call. What times work for you this week?`, coord.id], q);
       if (['contacted', 'full_app_submitted'].includes(status) || i === 11) {
         await query(`INSERT INTO messages(application_id, direction, body, created_at) VALUES ($1,'inbound',$2, ${created} + interval '1 day 3 hours')`, [app.id, 'Hi! Thursday afternoon works great for me. Looking forward to it.'], q);
       }

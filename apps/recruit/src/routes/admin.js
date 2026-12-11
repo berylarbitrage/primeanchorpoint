@@ -256,7 +256,7 @@ router.get('/admin/export.csv', requireStaff('export'), async (req, res) => {
   };
   await audit(null, req.user.id, 'export', null, { rows: rows.length });
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="gbc-applications-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.setHeader('Content-Disposition', `attachment; filename="meqilin-applications-${new Date().toISOString().slice(0, 10)}.csv"`);
   res.send(`﻿${cols.join(',')}\n${rows.map((r) => cols.map((c) => cell(r[c])).join(',')).join('\n')}\n`);
 });
 

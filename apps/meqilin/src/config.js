@@ -49,7 +49,7 @@ export const config = {
     get enabled() { return Boolean(this.accountId && this.clientId && this.clientSecret); },
   },
   // 客户门户邀请链接的域名（发给客户的链接）。不设就用请求的域名
-  // goodbeginningsclub（捐献者招募网站）把申请推过来时带的共享密钥（HMAC 签名用）
+  // 招募网站（捐献者招募网站）把申请推过来时带的共享密钥（HMAC 签名用）
   gbc: { secret: process.env.GBC_SYNC_SECRET || '', url: process.env.GBC_SITE_URL || '' },
   portalBase: process.env.PORTAL_BASE_URL || '',
   staffBase: process.env.STAFF_BASE_URL || '', // 发给员工的邀请 / 重设密码链接用这个域名

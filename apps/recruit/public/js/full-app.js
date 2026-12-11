@@ -205,7 +205,7 @@ export function progressOf(full, photoCount) {
 
 export const DISCLOSURE_VERSION = '2026-11-20';
 export const DISCLOSURE_TEXT = `I understand that egg and sperm donation involve medical screening, medications and procedures that carry risks, which partner clinics will explain to me before I consent to anything. I confirm that I have answered the health questions honestly and completely to the best of my knowledge, and that I will tell my coordinator if anything changes. I understand that untrue or incomplete health information could put a future child's health at risk.`;
-export const CERTIFY_TEXT = 'I certify that the information in this application is true and complete. I agree that Good Beginnings Club may share it with partner clinics and agencies for screening and matching, and that an anonymous version of my profile (without my name, contact details or photos) may be shown to intended parents.';
+export const CERTIFY_TEXT = 'I certify that the information in this application is true and complete. I agree that MeQilin may share it with partner clinics and agencies for screening and matching, and that an anonymous version of my profile (without my name, contact details or photos) may be shown to intended parents.';
 
 /** 给美麒麟的去身份化档案（档案字段名和美麒麟一致） */
 export function meqilinProfile(app, full) {

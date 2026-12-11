@@ -1,9 +1,9 @@
-// goodbeginningsclub → 美麒麟：GBC 网站上有人交预审、状态变了（Move to next step、Approve for screening……），
-// GBC 把申请推过来，这边建 / 更新捐献者档案。不走员工登录，用共享密钥签名：
+// 招募网站 → 美麒麟：招募网站上有人交预审、状态变了（Move to next step、Approve for screening……），
+// 招募网站 把申请推过来，这边建 / 更新捐献者档案。不走员工登录，用共享密钥签名：
 //   POST /api/integrations/gbc/applications
 //   x-gbc-timestamp: 秒级时间戳
 //   x-gbc-signature: sha256=hex(HMAC_SHA256(GBC_SYNC_SECRET, `${timestamp}.${原始 body}`))
-//   body：一条申请（GBC applications 表的一行），或 { applications: [ … ] }
+//   body：一条申请（招募网站 applications 表的一行），或 { applications: [ … ] }
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { config } from '../config.js';
@@ -33,7 +33,7 @@ function verify(req) {
 
 const num = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? undefined : Number(v));
 
-/** 一条 GBC 申请 → 捐献者。按 gbc_application_id 找；没有就按邮箱 + 类型认领老档案；再没有就新建 */
+/** 一条 招募网站 申请 → 捐献者。按 gbc_application_id 找；没有就按邮箱 + 类型认领老档案；再没有就新建 */
 export async function upsertFromGbc(q, a) {
   const appId = String(a.id || '').trim();
   if (!appId) throw Object.assign(new Error('缺申请 id'), { status: 400 });
@@ -46,9 +46,9 @@ export async function upsertFromGbc(q, a) {
     height_cm: num(a.height_in) && Math.round(num(a.height_in) * 2.54), weight_kg: num(a.weight_lb) && Math.round(num(a.weight_lb) * 0.4536),
     height_in: num(a.height_in), weight_lb: num(a.weight_lb), bmi: num(a.bmi), education: a.education || undefined,
     age: /^\d{4}-\d{2}-\d{2}/.test(a.date_of_birth || '') ? Math.floor((Date.now() - new Date(a.date_of_birth)) / 31557600000) : undefined,
-    location: [a.city, a.state || a.region, a.zip || a.postal_code].filter(Boolean).join(', ') || undefined, source: 'goodbeginningsclub',
+    location: [a.city, a.state || a.region, a.zip || a.postal_code].filter(Boolean).join(', ') || undefined, source: '招募网站',
   }).filter(([, v]) => v !== undefined));
-  // GBC 完整申请里的去身份化资料（眼睛、头发、血型、族裔、学校、职业、自我介绍……）直接进档案
+  // 招募网站 完整申请里的去身份化资料（眼睛、头发、血型、族裔、学校、职业、自我介绍……）直接进档案
   Object.assign(profile, cleanProfile(a.profile || {}, kind));
   const region = a.state || a.region || null;
 
@@ -68,7 +68,7 @@ export async function upsertFromGbc(q, a) {
     donor = await one(`UPDATE donors SET gbc_application_id=$2, profile = profile || $3::jsonb, region=COALESCE(region, $4) WHERE id=$1 RETURNING *`,
       [donor.id, appId, JSON.stringify(profile), region], q);
   }
-  // 真实身份：名、姓、邮箱、电话、生日（地址这边不动：GBC 只有州 / 邮编）
+  // 真实身份：名、姓、邮箱、电话、生日（地址这边不动：招募网站 只有州 / 邮编）
   await one(`INSERT INTO donor_identities(donor_id, legal_name, first_name, last_name, phone, email, dob) VALUES ($1,$2,$3,$4,$5,$6,$7)
     ON CONFLICT (donor_id) DO UPDATE SET legal_name=EXCLUDED.legal_name, first_name=EXCLUDED.first_name, last_name=EXCLUDED.last_name,
       phone=COALESCE(EXCLUDED.phone, donor_identities.phone), email=COALESCE(EXCLUDED.email, donor_identities.email), dob=COALESCE(EXCLUDED.dob, donor_identities.dob)
@@ -78,9 +78,9 @@ export async function upsertFromGbc(q, a) {
   const target = a.status ? gbcTarget(a.status, donor) : null;
   donor = await one(`UPDATE donors SET gbc_status=COALESCE($2, gbc_status), gbc_synced_at=now(),
       funnel_stage=COALESCE($3, funnel_stage), status=COALESCE($4, status),
-      disqualify_reason=CASE WHEN $4='Disqualified' THEN COALESCE(disqualify_reason, 'GBC：' || $2) ELSE disqualify_reason END
+      disqualify_reason=CASE WHEN $4='Disqualified' THEN COALESCE(disqualify_reason, '招募网站：' || $2) ELSE disqualify_reason END
     WHERE id=$1 RETURNING *`, [donor.id, a.status || null, target?.funnel_stage || null, target?.status || null], q);
-  await audit(q, null, created ? 'create' : 'sync', 'donors', donor.id, { source: 'gbc', gbc_status: a.status, moved: target });
+  await audit(q, null, created ? 'create' : 'sync', 'donors', donor.id, { source: '招募网站', gbc_status: a.status, moved: target });
   return { gbc_id: appId, id: donor.id, code: donor.code, created, funnel_stage: donor.funnel_stage, status: donor.status, gbc_status: donor.gbc_status };
 }
 

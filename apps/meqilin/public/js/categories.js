@@ -74,7 +74,7 @@ export const PERMISSIONS = [
   { key: 'step.work', group: '流程', label: '推进步骤', hint: '勾完成、上传文件、记沟通' },
   { key: 'match', group: '流程', label: '选 / 换捐献者', hint: '给客户选定捐献者，自动开周期' },
   { key: 'payment', group: '流程', label: '标记付款', hint: '把应付款标为已付' },
-  { key: 'donor.create', group: '捐献者', label: '新建捐献者', hint: '招募漏斗里加人（GBC 来的会自动建）' },
+  { key: 'donor.create', group: '捐献者', label: '新建捐献者', hint: '招募漏斗里加人（招募网站来的会自动建）' },
   { key: 'donor.edit', group: '捐献者', label: '建 / 改捐献者档案', hint: '身高、血型、学历、AMH、自我介绍……客户在目录里看到的那份；还有指定对接人、报价' },
   { key: 'donor.egg', group: '捐献者', label: '对接捐卵者', hint: '可以被指定为捐卵者的对接人，工作台"我对接的"里看到她们' },
   { key: 'donor.sperm', group: '捐献者', label: '对接捐精者', hint: '可以被指定为捐精者的对接人' },

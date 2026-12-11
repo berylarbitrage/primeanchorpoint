@@ -1,4 +1,4 @@
-# GBC · Good Beginnings Club
+# 美麒麟捐献者招募网站（MeQilin Donor Program）
 
 捐卵 / 捐精招募：**公开网站**（英文）+ **申请人门户**（英文）+ **招募后台**（中文）。风格和美麒麟内部门户一样（深墨绿 + 香槟金 + 暖白，衬线标题），和美麒麟**双向同步**。
 
@@ -13,8 +13,8 @@ npm test                # 全流程 + 和美麒麟真实对接（需要 ../meqil
 |---|---|---|
 | `/` | 网站：首页、Egg donors、Sperm donors、FAQ、Refer、About、Contact、Privacy、Terms | |
 | `/apply` | 预审向导（3 步，约 5 分钟） | |
-| `/login` → `/portal` | 申请人门户 | `maya.demo@example.com` / `gbc-demo-2026` |
-| `/admin` | 招募后台 | `owner@` `admin@` `coord@` `viewer@gbc.example` / `gbc-demo-2026` |
+| `/login` → `/portal` | 申请人门户 | `maya.demo@example.com` / `meqilin-demo-2026` |
+| `/admin` | 招募后台 | `owner@` `admin@` `coord@` `viewer@meqilin.example` / `meqilin-demo-2026` |
 
 ## 流程
 
@@ -33,8 +33,8 @@ npm test                # 全流程 + 和美麒麟真实对接（需要 ../meqil
 
 | 方向 | 什么时候 | 接口 |
 |---|---|---|
-| GBC → 美麒麟 | 交预审、每次改状态、交完整申请 | `POST {MEQILIN_URL}/api/integrations/gbc/applications`：申请人资料 + 状态 + 完整申请里的去身份化档案（眼睛、头发、血型、族裔、专业、职业、自我介绍）。美麒麟建 / 更新捐献者档案，回传编号（如 `E-US-0312`）显示在 GBC 后台 |
-| 美麒麟 → GBC | 美麒麟那边捐献者状态变了 | `POST {GBC}/api/integrations/meqilin/donors`：Aspirant→筛查中，Candidate→可匹配，Active Donor→已匹配，Retired→已完成，Disqualified→已拒绝。只往前走；GBC 已经拒绝 / 退出的不会被重新打开；这边改了不再推回去 |
+| 招募网站 → 美麒麟 | 交预审、每次改状态、交完整申请 | `POST {MEQILIN_URL}/api/integrations/gbc/applications`：申请人资料 + 状态 + 完整申请里的去身份化档案（眼睛、头发、血型、族裔、专业、职业、自我介绍）。美麒麟建 / 更新捐献者档案，回传编号（如 `E-US-0312`）显示在招募后台 |
+| 美麒麟 → 招募网站 | 美麒麟那边捐献者状态变了 | `POST {SITE_URL}/api/integrations/meqilin/donors`：Aspirant→筛查中，Candidate→可匹配，Active Donor→已匹配，Retired→已完成，Disqualified→已拒绝。只往前走；招募网站这边已经拒绝 / 退出的不会被重新打开；这边改了不再推回去 |
 
 推送先写发件箱（和业务同一个事务），提交后马上发；失败按 1、5、30、120、720 分钟重试，后台详情页能看到同步状态、手动"现在同步"。
 
@@ -45,9 +45,9 @@ npm test                # 全流程 + 和美麒麟真实对接（需要 ../meqil
 | `PORT` | 默认 4300 |
 | `DATABASE_URL` | Postgres；不设就用本地 PGlite（`data/pgdata`） |
 | `DATA_DIR` | 本地数据（数据库、上传的文件、本地发件箱），默认 `data/` |
-| `SITE_URL` | 邮件里链接用的域名，比如 `https://goodbeginningsclub.com` |
+| `SITE_URL` | 邮件里链接用的域名，比如 `https://donor.meqilin.com` |
 | `SMTP_URL` / `MAIL_FROM` | 发邮件；不设就写进 `data/outbox/*.eml`，后台"发件记录"能看，验证码会直接显示在页面上（只在这种模式下） |
-| `MEQILIN_URL` / `MEQILIN_SYNC_SECRET` | 美麒麟地址和共享密钥（美麒麟那边是 `GBC_SITE_URL` / `GBC_SYNC_SECRET`） |
+| `MEQILIN_URL` / `MEQILIN_SYNC_SECRET` | 美麒麟地址和共享密钥（美麒麟那边对应的环境变量是 `GBC_SITE_URL` / `GBC_SYNC_SECRET`） |
 
 ## 代码
 
@@ -66,3 +66,5 @@ public/js/full-app.js     完整申请的题目、条件题、检查、给美麒
 public/js/views/*         网站 / 门户 / 后台
 demo/                     在线演示版（浏览器里模拟后端）
 ```
+
+> 对接用的内部名字（接口路径 `/api/integrations/gbc/...`、签名头 `x-gbc-*`、美麒麟的 `GBC_*` 环境变量、数据库里的 `gbc_*` 列）沿用早期代号，不出现在页面上；改名要两边一起改，所以保留。

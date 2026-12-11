@@ -1,7 +1,7 @@
-// GBC ⇄ 美麒麟 双向同步。同一个共享密钥，HMAC 签名：
+// 招募网站 ⇄ 美麒麟内部门户 双向同步。同一个共享密钥，HMAC 签名：
 //   x-gbc-timestamp: 秒；x-gbc-signature: sha256=hex(HMAC_SHA256(secret, `${ts}.${原始 body}`))；5 分钟内有效
-// GBC → 美麒麟：POST {MEQILIN_URL}/api/integrations/gbc/applications（交预审、每次改状态、交完整申请时）
-// 美麒麟 → GBC：POST /api/integrations/meqilin/donors（美麒麟那边推进 / 淘汰时，GBC 状态跟着走，不再推回去）
+// 招募网站 → 美麒麟：POST {MEQILIN_URL}/api/integrations/gbc/applications（交预审、每次改状态、交完整申请时）
+// 美麒麟 → 招募网站：POST /api/integrations/meqilin/donors（美麒麟那边推进 / 淘汰时，这边状态跟着走，不再推回去）
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { one, many, query } from '../db/index.js';
@@ -88,6 +88,6 @@ const ORDER = ['new', 'contacted', 'full_app_pending', 'full_app_submitted', 'sc
 export function fromMeqilinTarget(current, incoming) {
   if (!incoming || !STATUSES.includes(incoming) || incoming === current) return null;
   if (incoming === 'rejected' || incoming === 'withdrawn') return ['rejected', 'withdrawn'].includes(current) ? null : incoming;
-  if (['rejected', 'withdrawn'].includes(current)) return null; // GBC 这边已经关了的不被重新打开
+  if (['rejected', 'withdrawn'].includes(current)) return null; // 招募网站这边已经关了的不被重新打开
   return ORDER.indexOf(incoming) > ORDER.indexOf(current) ? incoming : null;
 }

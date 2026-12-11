@@ -115,7 +115,7 @@ router.post('/apply', rateLimit('apply', 6, 60 * 60_000), upload.fields([{ name:
   if (await one(`SELECT 1 FROM applications WHERE lower(email)=$1 AND created_at > now() - interval '24 hours'`, [a.email])) {
     throw Object.assign(new Error("We've already received an application from this email in the last 24 hours. We'll be in touch soon!"), { status: 409 });
   }
-  const refCode = str(d.ref || req.headers.cookie?.match(/gbc_ref=([A-Z0-9]{8})/)?.[1], 12).toUpperCase();
+  const refCode = str(d.ref || req.headers.cookie?.match(/mq_ref=([A-Z0-9]{8})/)?.[1], 12).toUpperCase();
   const ref = refCode ? await one('SELECT code, email FROM referrers WHERE code=$1', [refCode]) : null;
   const saved = [];
   try {

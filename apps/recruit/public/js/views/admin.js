@@ -20,12 +20,12 @@ function shell(root, path, ctx) {
   const cur = path.split('/')[2] || 'applications';
   root.innerHTML = `<div class="app">
     <aside class="side">
-      <div class="brand"><div class="mark">${LOGO}<div><div class="cn">Good Beginnings</div><div class="en">RECRUITING</div></div></div></div>
+      <div class="brand"><div class="mark">${LOGO}<div><div class="cn">美麒麟招募</div><div class="en">RECRUITING</div></div></div></div>
       <nav class="nav">${NAV.map(([k, ico, l]) => `<a href="/admin/${k}" class="${cur === k ? 'on' : ''}"><span class="ico">${ico}</span>${l}</a>`).join('')}
         <div class="sep">网站</div><a href="/" target="_blank"><span class="ico">↗</span>打开网站</a></nav>
       <div class="me"><div class="avatar">${esc((ctx.me.first_name || ctx.me.email).slice(0, 1))}</div><div><div>${esc(ctx.me.first_name || ctx.me.email)}</div><div class="small" style="opacity:.55">${ctx.roleName}</div></div><button id="logout">退出</button></div>
     </aside>
-    <div class="main"><header class="topbar"><div class="crumbs" id="crumbs"></div><span class="grow"></span><span class="small muted">GBC 招募后台 · 进入筛查后自动同步到美麒麟捐献者门户</span></header>
+    <div class="main"><header class="topbar"><div class="crumbs" id="crumbs"></div><span class="grow"></span><span class="small muted">美麒麟招募后台 · 进入筛查后自动同步到美麒麟内部门户</span></header>
       <main class="content" id="view"><div class="empty">加载中…</div></main></div></div>`;
   root.querySelector('#logout').onclick = ctx.logout;
   return root.querySelector('#view');
@@ -42,7 +42,7 @@ async function list(view, ctx) {
   const b = d.banners;
   view.innerHTML = `
     <div class="page-head"><div><div class="eyebrow">Applications</div><h1>申请</h1><div class="sub">${stats.total} 个申请 · 本周新增 ${stats.new_week}（上周 ${stats.new_prev_week}）· 预审符合率 ${stats.prequal_rate}% · 已批准 ${stats.approved}</div></div>
-      <div class="actions">${can(ctx.me.role, 'export') ? `<a class="btn ghost" href="${window.GBC_DEMO ? '#' : `/api/admin/export.csv?${new URLSearchParams(Object.entries(f).filter(([k, v]) => v && k !== 'page'))}`}" id="exp" download>导出 CSV（不含病史）</a>` : ''}
+      <div class="actions">${can(ctx.me.role, 'export') ? `<a class="btn ghost" href="${window.RECRUIT_DEMO ? '#' : `/api/admin/export.csv?${new URLSearchParams(Object.entries(f).filter(([k, v]) => v && k !== 'page'))}`}" id="exp" download>导出 CSV（不含病史）</a>` : ''}
         ${can(ctx.me.role, 'team') ? '<button class="btn ghost" id="rem">发今天的提醒</button>' : ''}</div></div>
     ${b.unread_threads ? `<div class="banner blue">✉ ${b.unread_threads} 个申请人发来的消息还没回 <a href="${query({ stage: '' })}" class="small">（列表里标着"未读"）</a></div>` : ''}
     ${b.to_review ? `<div class="banner">◎ ${b.to_review} 份完整申请等你审核 <a href="${query({ stage: 'review', page: '' })}">去看</a></div>` : ''}
@@ -79,7 +79,7 @@ async function list(view, ctx) {
   view.querySelector('#rem')?.addEventListener('click', async () => {
     try { const r = await api.post('/admin/reminders/run'); toast(`发了：建账号提醒 ${r.register} · 填完申请提醒 ${r.finish} · 团队早报 ${r.digest}`); } catch (err) { toast(err.message, true); }
   });
-  if (window.GBC_DEMO) view.querySelector('#exp')?.addEventListener('click', (e) => { e.preventDefault(); toast('演示版不导出文件'); });
+  if (window.RECRUIT_DEMO) view.querySelector('#exp')?.addEventListener('click', (e) => { e.preventDefault(); toast('演示版不导出文件'); });
 }
 
 // ───────── 申请详情 ─────────

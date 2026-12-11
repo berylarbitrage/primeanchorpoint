@@ -12,7 +12,7 @@ export function nav(path) { if (go(path)) route(); }
 onChange(() => route());
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href^="/"]');
-  if (!a || e.metaKey || e.ctrlKey || a.target === '_blank' && !window.GBC_DEMO) return;
+  if (!a || e.metaKey || e.ctrlKey || a.target === '_blank' && !window.RECRUIT_DEMO) return;
   const href = a.getAttribute('href');
   if (href.startsWith('/api/')) return;
   e.preventDefault();
@@ -33,15 +33,15 @@ function authCard(inner) {
 
 function loginPage(staff = false) {
   root().innerHTML = staff
-    ? `<div class="login"><div class="art"><div class="row">${site.LOGO}<div><div style="font-family:var(--latin-serif);font-size:24px">Good Beginnings Club</div><div class="tag">RECRUITING</div></div></div>
-        <div><div class="tag">GBC · 招募后台</div><h1>捐献者招募</h1><p>预审、完整申请、和申请人的消息、决定和推荐人都在这里；进入筛查后自动同步到美麒麟捐献者门户。</p></div>
+    ? `<div class="login"><div class="art"><div class="row">${site.LOGO}<div><div style="font-family:var(--latin-serif);font-size:24px">MeQilin 美麒麟</div><div class="tag">DONOR RECRUITING</div></div></div>
+        <div><div class="tag">美麒麟 · 招募后台</div><h1>捐献者招募</h1><p>预审、完整申请、和申请人的消息、决定和推荐人都在这里；进入筛查后自动同步到美麒麟捐献者门户。</p></div>
         <div class="small" style="opacity:.5">内部系统 · 仅限团队成员</div></div>
-      <form id="lf" class="stack"><div><div class="eyebrow">Team sign-in</div><h2>团队登录</h2><div class="muted small">演示账号（密码都是 gbc-demo-2026）：owner@ / admin@ / coord@ / viewer@gbc.example</div></div>
-        <label class="field"><span>邮箱</span><input class="input" name="email" value="admin@gbc.example" autocomplete="username"></label>
-        <label class="field"><span>密码</span><input class="input" name="password" type="password" value="gbc-demo-2026" autocomplete="current-password"></label>
+      <form id="lf" class="stack"><div><div class="eyebrow">Team sign-in</div><h2>团队登录</h2><div class="muted small">演示账号（密码都是 meqilin-demo-2026）：owner@ / admin@ / coord@ / viewer@meqilin.example</div></div>
+        <label class="field"><span>邮箱</span><input class="input" name="email" value="admin@meqilin.example" autocomplete="username"></label>
+        <label class="field"><span>密码</span><input class="input" name="password" type="password" value="meqilin-demo-2026" autocomplete="current-password"></label>
         <button class="btn" style="width:100%;justify-content:center;padding:10px">登录</button>
         <a href="/forgot" class="small">忘记密码</a></form></div>`
-    : authCard(`<div><div class="eyebrow">Applicant portal</div><h2 style="font-size:26px">Welcome back</h2><div class="small muted">Sign in to continue your application. Demo: maya.demo@example.com / gbc-demo-2026</div></div>
+    : authCard(`<div><div class="eyebrow">Applicant portal</div><h2 style="font-size:26px">Welcome back</h2><div class="small muted">Sign in to continue your application. Demo: maya.demo@example.com / meqilin-demo-2026</div></div>
       <form id="lf" class="stack"><label class="field"><span>Email</span><input class="input" name="email" type="email" autocomplete="username" required></label>
         <label class="field"><span>Password</span><input class="input" name="password" type="password" autocomplete="current-password" required></label>
         <button class="btn" style="justify-content:center;padding:10px">Sign in</button>
@@ -119,7 +119,7 @@ export async function route() {
     if (path.startsWith('/admin')) {
       const u = await loadMe();
       if (!u || u.role === 'applicant') return loginPage(true);
-      document.title = `GBC 招募后台`;
+      document.title = `美麒麟招募后台`;
       return (await import('./views/admin.js')).render(root(), path, { me: u, nav, route, logout, roleName: ROLES[u.role] });
     }
     site.render(root(), path);

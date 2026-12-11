@@ -54,7 +54,7 @@ async function teamDigest(base, force) {
   const lines = STAGES.filter((s) => s.urgent).map((s) => `· ${s.zh}：${s.statuses.reduce((t, x) => t + (by[x] || 0), 0)}`);
   const team = await many(`SELECT email FROM users WHERE role IN ('owner','admin','coordinator') AND active AND activated_at IS NOT NULL`);
   for (const t of team) {
-    await sendMail({ to: t.email, kind: 'digest', subject: `GBC 招募早报：${lines.join(' ')}`.slice(0, 180),
+    await sendMail({ to: t.email, kind: 'digest', subject: `美麒麟招募早报：${lines.join(' ')}`.slice(0, 180),
       text: `今天要处理的：\n${lines.join('\n')}\n· 没回的消息：${unread}\n\n打开后台：${base}/admin` });
   }
   return team.length;

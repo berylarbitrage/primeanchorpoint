@@ -29,11 +29,11 @@ fs.copyFileSync(path.join(root, 'demo/api.js'), path.join(out, 'js/api.js'));
 fs.writeFileSync(path.join(out, 'data.json'), JSON.stringify(data));
 let html = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
 html = html
-  .replace('<title>Good Beginnings Club</title>', `<title>Good Beginnings Club · 在线演示</title>
-<meta name="claude:search" content="Good Beginnings Club (GBC) egg and sperm donor recruiting prototype: public website with a 3-step pre-screen wizard, applicant portal with a full application that autosaves, and a Chinese recruiting admin with stages, decisions, messages, notes, team roles and referrals; two-way sync with the MeQilin donor portal. Deep green and champagne gold.">
-<script>window.GBC_DEMO = { fileUrl: () => '' };</script>`)
+  .replace('<title>MeQilin · Egg &amp; Sperm Donor Program</title>', `<title>美麒麟捐献者招募 · 在线演示</title>
+<meta name="claude:search" content="MeQilin (美麒麟) egg and sperm donor recruiting site prototype: public website with a 3-step pre-screen wizard, applicant portal with a full application that autosaves, and a Chinese recruiting admin with stages, decisions, messages, notes, team roles and referrals; two-way sync with the MeQilin internal portal. Deep green and champagne gold.">
+<script>window.RECRUIT_DEMO = { fileUrl: () => '' };</script>`)
   .replace('href="/css/app.css"', 'href="css/app.css"')
   .replace('src="/js/app.js"', 'src="js/app.js"')
-  .replace('<div id="root"></div>', '<div id="root"><div style="padding:60px;text-align:center;color:#999;font-family:sans-serif">Good Beginnings Club · loading demo…</div></div>');
+  .replace('<div id="root"></div>', '<div id="root"><div style="padding:60px;text-align:center;color:#999;font-family:sans-serif">MeQilin · loading demo…</div></div>');
 fs.writeFileSync(path.join(out, 'index.html'), html);
 console.log(`demo-dist ready · data.json ${(fs.statSync(path.join(out, 'data.json')).size / 1024).toFixed(0)} KB`);
