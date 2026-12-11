@@ -709,7 +709,7 @@ function sendMail(form) {
     return doc;
   });
   const msg = { id: nextId++, ...o, to_kind: toKind, org_id: org.id, org_name: org.name, thread_id: b.thread_id || null, direction: 'out', kind: b.kind || 'other',
-    ref_token: Math.random().toString(36).slice(2, 12), from_addr: 'care@meqilin.com', to_addrs: to, cc_addrs: [], subject: b.subject.trim(), body: b.body,
+    ref_token: Math.random().toString(36).slice(2, 12), from_addr: 'care@meiqilin.com', to_addrs: to, cc_addrs: [], subject: b.subject.trim(), body: b.body,
     requested: b.requested || [], status: 'outbox', by_name: ME.display_name, created_at: nowIso(), files: [...attached, ...fresh], person_id: personId, person_name: personName };
   MAIL.push(msg);
   const d = detailOf(o);
@@ -748,7 +748,7 @@ function simulateReply(id) {
     return doc;
   });
   const msg = { id: nextId++, ...o, to_kind: orig.to_kind || 'org', org_id: org.id, org_name: org.name, thread_id: orig.thread_id || orig.id, direction: 'in', kind: 'reply', ref_token: null,
-    from_addr: `${contact.name || 'Clinic'} <${contact.email || ''}>`, to_addrs: ['care@meqilin.com'], cc_addrs: [], subject: `Re: ${orig.subject}`, body: reply.body,
+    from_addr: `${contact.name || 'Clinic'} <${contact.email || ''}>`, to_addrs: ['care@meiqilin.com'], cc_addrs: [], subject: `Re: ${orig.subject}`, body: reply.body,
     requested: [], status: 'received', by_name: null, created_at: nowIso(), files: docs, person_id: orig.person_id || null, person_name: orig.person_name || null };
   MAIL.push(msg);
   const d = detailOf(o);
@@ -1200,7 +1200,7 @@ function donorPortalApi(method, path, body) {
   if (path === '/portal/home') {
     const pick = (s, cycleId) => {
       const mine = s.status === 'todo' && (s.role || 'donor') === 'donor';
-      return { id: s.id, name: s.name, stage: s.stage, status: s.status, due_at: s.due_at, donor_cycle_id: cycleId, mine: mine && (s.missing || []).length > 0,
+      return { id: s.id, key: s.key, name: s.name, stage: s.stage, status: s.status, due_at: s.due_at, donor_cycle_id: cycleId, mine: mine && (s.missing || []).length > 0,
         missing: mine ? (s.missing || []).filter((y) => DONOR_UPLOADS.some((k) => y.label.includes(k)) || y.cat === 'compensation').map((y) => y.label) : [] };
     };
     return { account, donor: { ...d.donor, ...x, languages: d.donor.languages || [d.donor.language || 'en'] },

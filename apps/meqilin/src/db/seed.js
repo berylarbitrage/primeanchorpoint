@@ -70,7 +70,7 @@ async function seedClinicMail() {
     const out = await sendClinicMail(undefined, cs, { owner, person_id: personId, to: [c.email], kind, requested, ...draft });
     await backdate(out.id, hoursAgo);
     const rep = simulatedReply({ ...out, requested }, c, today);
-    const got = await receiveClinicMail(undefined, { from: `${c.name} <${c.email}>`, to: [`care+${out.ref_token}@meqilin.com`], subject: `Re: ${out.subject}`, text: rep.body,
+    const got = await receiveClinicMail(undefined, { from: `${c.name} <${c.email}>`, to: [`care+${out.ref_token}@meiqilin.com`], subject: `Re: ${out.subject}`, text: rep.body,
       attachments: rep.files.map((f) => ({ filename: f.name, contentType: f.mime, content: Buffer.from(f.content) })) });
     await backdate(got.msg.id, hoursAgo - 20);
     return { out, got, parse: await autoParseIfInstruction(got) };

@@ -1,6 +1,6 @@
 # 美麒麟内部门户（原型）
 
-`ivf.meqilin.com`（客户档案）+ `donor.meqilin.com`（捐献者）：一个后台、一个数据库、两个入口。
+`ivf.meiqilin.com/ivf`（客户档案）+ `ivf.meiqilin.com/donor`（捐献者）：一个后台、一个数据库、两个入口，侧栏切换。`donor.meiqilin.com` 是招募网站（`apps/recruit`）。
 设计依据：《MeQilin 内部门户设计：ivf.meqilin 与 donor.meqilin》。框架、数据库和代码规划见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ## 本地运行
@@ -22,8 +22,8 @@ npm test         # 流程引擎、诊所邮件和用药解析的测试
 | 环境变量 | 作用 | 不设时 |
 |---|---|---|
 | `SMTP_URL` | 发信，比如 `smtps://user:pass@smtp.example.com` | 邮件生成后存进 `data/outbox/*.eml`，界面上可以"模拟诊所回信" |
-| `MAIL_FROM` | 发件人，默认 `MeQilin Care Team <care@meqilin.com>` | |
-| `MAIL_REPLY_DOMAIN` | 回信地址的域名：回信发到 `care+编号@这个域名`，系统据此对上是哪封信 | `meqilin.com` |
+| `MAIL_FROM` | 发件人，默认 `MeQilin Care Team <care@meiqilin.com>` | |
+| `MAIL_REPLY_DOMAIN` | 回信地址的域名：回信发到 `care+编号@这个域名`，系统据此对上是哪封信 | `meiqilin.com` |
 | `INBOUND_KEY` | 收信：在邮件服务商（Postmark / SendGrid / Mailgun 的 inbound）把收到的信 POST 到 `/api/inbound/email?key=INBOUND_KEY` | 收信接口关闭 |
 | `ANTHROPIC_API_KEY` | 用 Claude 解析用药说明（PDF、图片、邮件正文都能读） | 用规则解析（只认常见英文写法） |
 | `MQ_AI=off` | 有 key 也不调 AI | |
@@ -43,7 +43,7 @@ npm test         # 流程引擎、诊所邮件和用药解析的测试
 | 环境变量 | 作用 | 不设时 |
 |---|---|---|
 | `GOOGLE_MAPS_API_KEY` | 地址"验证地址"按钮调 Google 地址验证，确认地址存在并给出标准写法 | 只检查格式（必填项、邮编格式、州 / 省）；中国大陆 Google 不支持，始终只查格式 |
-| `PORTAL_BASE_URL` | 发给客户的门户链接用这个域名，比如 `https://portal.meqilin.com` | 用员工当前打开系统的地址 |
+| `PORTAL_BASE_URL` | 发给客户的门户链接用这个域名，比如 `https://portal.meiqilin.com` | 用员工当前打开系统的地址 |
 | `STAFF_BASE_URL` | 发给员工的邀请 / 重设密码链接用这个域名 | 用管理员当前打开系统的地址 |
 
 门户邮件（邀请、重设密码）走上面同一套 SMTP；没配 SMTP 时写进发件箱，链接可以复制用微信发。
@@ -89,7 +89,7 @@ Zoom 账号设置里要打开"云录制"和"音频文字记录（Audio transcrip
 - **捐献者门户只有捐献者的事**：donor 门户的工作台、日历、缺件看板不出现任何代孕 / 试管案例（案例编号、代孕付款、案例的上传）
 - **和美麒麟招募网站对接**：招募网站上交了预审就在这边建档（按招募网站的申请 id 认领，同一个人不会建两份；邮箱相同的老档案直接认领），招募网站改状态这边的漏斗跟着往前走（New / Contacted → 预审，Full app → 完整申请，Screening → 视频面试，Active → Candidate，Matched → Active Donor，Completed → Retired，Rejected / Withdrawn → Disqualified；只往前走，不退回这边已经推进的）。漏斗和档案上显示招募网站的状态。反过来，美麒麟这边捐献者状态变了（面试过了、上架、匹配、结案、取消资格）会推回招募网站（发件箱 + 重试）。招募网站和招募后台本身在同一个仓库的 `apps/recruit`（见那边的 README）；配了 `RECRUIT_SITE_URL` 后，捐献者档案上的招募网站状态可以点开，直接到招募后台的那个申请
 - **一次登录、两边通用**（`src/domain/sso.js`，和招募网站同一份代码）：员工点"招募后台 ↗"或捐献者档案上的招募状态，直接登录招募后台（第一次自动建招募后台的账号，按邮箱认人，员工账号要登记邮箱）；招募团队从那边点"在美麒麟打开档案"，按邮箱登录这边的员工账号（不自动建）。捐卵 / 捐精的人批准进入筛查后，在招募网站门户点"Open my donor portal"直接进这边的捐献者门户，第一次自动开通，不用员工发邀请；门户登录页也提示在 donor.meiqilin.com 申请的人去那边登录
-- **域名**：`donor.meiqilin.com` 是招募网站（网站、申请人门户 `/portal/login`、招募后台 `/admin/login`）。内部门户的捐献者入口不要再用这个域名：`DONOR_HOSTS` 设成别的（或者不设，从内部门户域名的 `/donor` 进）
+- **域名**：`donor.meiqilin.com` 是招募网站（网站、申请人门户 `/portal/login`、招募后台 `/admin/login`）。内部门户只用 `ivf.meiqilin.com`，捐献者那边是 `/donor`。`DONOR_HOSTS` 默认不设；只有另给捐献者门户单独一个域名时才设，千万不要填 `donor.meiqilin.com`
 - **捐献者档案和对接人**：新建捐献者时直接填档案（身高、体重、血型、族裔、眼睛 / 头发、学历、学校、职业；捐卵加 AMH / AFC，捐精加活力 / 密度；自我介绍），客户在目录里看到的就是这份。每位捐献者指定一位对接人；"员工与权限"里分别开"对接捐卵者""对接捐精者"，开了的人才出现在对接人名单里。捐献者门户的员工页把捐献者权限排在前面，并显示每人正在对接几位；捐献者库可以筛"我对接的""未分配"
 - **全站一行显示**：文字不折行，放不下的地方（表格、日历、列表、卡片）在下面出横向滑动条
 - **规则**：必传文件没传齐不能完成；关卡没过不能完成（管理员可强制放行，写理由进日志）；两边共享步骤只读镜像、自动同步；验孕阴性自动新建下一次移植；周期结清后捐献者回到可匹配并记 Proven；文件按 `编号_类别_说明_日期` 自动命名；敏感文件下载留痕

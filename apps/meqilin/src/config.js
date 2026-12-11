@@ -8,19 +8,19 @@ export const config = {
   databaseUrl: process.env.DATABASE_URL || '',            // 空 = 用本地 PGlite
   databaseSsl: process.env.DATABASE_SSL === '1',
   dataDir: process.env.DATA_DIR || path.join(root, 'data'),
-  // 域名 → 门户。本地开发用 /ivf、/donor 路径代替。
+  // 域名 → 门户。员工都从内部门户域名（ivf.meiqilin.com）进，/ivf 是客户、/donor 是捐献者（侧栏切换）。
+  // donor.meiqilin.com 是招募网站（apps/recruit），不要填进 DONOR_HOSTS；只有另给捐献者门户单独一个域名时才设。
   hosts: {
-    ivf: (process.env.IVF_HOSTS || 'ivf.meqilin.com').split(','),
-    donor: (process.env.DONOR_HOSTS || 'donor.meqilin.com').split(','),
+    donor: (process.env.DONOR_HOSTS || '').split(',').map((h) => h.trim()).filter(Boolean),
   },
   sessionDays: 7,
   // 给诊所发邮件：SMTP_URL 形如 smtps://user:pass@smtp.example.com:465。不配就进本地发件箱（data/outbox/*.eml），不真发。
   mail: {
     smtpUrl: process.env.SMTP_URL || '',
-    from: process.env.MAIL_FROM || 'MeQilin Care Team <care@meqilin.com>',
-    // 回信地址：care+<token>@meqilin.com。对方回信由邮件服务商（Mailgun / SendGrid / Postmark 的 inbound）转发到 /api/inbound/email
+    from: process.env.MAIL_FROM || 'MeQilin Care Team <care@meiqilin.com>',
+    // 回信地址：care+<token>@meiqilin.com。对方回信由邮件服务商（Mailgun / SendGrid / Postmark 的 inbound）转发到 /api/inbound/email
     replyLocal: process.env.MAIL_REPLY_LOCAL || 'care',
-    replyDomain: process.env.MAIL_REPLY_DOMAIN || 'meqilin.com',
+    replyDomain: process.env.MAIL_REPLY_DOMAIN || 'meiqilin.com',
     inboundKey: process.env.INBOUND_KEY || '',
   },
   // AI 解析用药说明：有 ANTHROPIC_API_KEY 就用 Claude，没有就用内置规则（只认常见英文格式）

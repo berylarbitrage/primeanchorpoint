@@ -7,13 +7,13 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { config } from '../config.js';
-import { one, tx } from '../db/index.js';
+import { one, query, tx } from '../db/index.js';
 import { nextCode } from '../domain/codes.js';
 import { instantiate, latestTemplate } from '../domain/workflow.js';
 import { audit } from '../domain/audit.js';
 import { normalizeIdentity } from '../../public/js/validate.js';
 import { countryCode } from '../../public/js/intl.js';
-import { recruitTarget, RECRUIT_STATUSES } from '../../public/js/recruit.js';
+import { recruitTarget, recruitDoneSteps, RECRUIT_STATUSES } from '../../public/js/recruit.js';
 import { cleanProfile } from './donors.js';
 import { startSession } from './portal.js';
 import { createSession } from '../auth.js';
@@ -83,6 +83,12 @@ export async function upsertFromRecruit(q, a) {
       funnel_stage=COALESCE($3, funnel_stage), status=COALESCE($4, status),
       disqualify_reason=CASE WHEN $4='Disqualified' THEN COALESCE(disqualify_reason, '招募网站：' || $2) ELSE disqualify_reason END
     WHERE id=$1 RETURNING *`, [donor.id, a.status || null, target?.funnel_stage || null, target?.status || null], q);
+  // 在招募网站已经做完的步骤（预审、完整申请……）这边跟着勾上，不然捐献者门户显示 0/3
+  const doneKeys = recruitDoneSteps(donor.funnel_stage);
+  if (doneKeys.length) {
+    await query(`UPDATE steps SET status='done', done_at=now(), note=COALESCE(note, '在招募网站完成')
+      WHERE donor_id=$1 AND status='todo' AND step_key = ANY($2::text[])`, [donor.id, doneKeys], q);
+  }
   await audit(q, null, created ? 'create' : 'sync', 'donors', donor.id, { source: '招募网站', recruit_status: a.status, moved: target });
   return { recruit_id: appId, id: donor.id, code: donor.code, created, funnel_stage: donor.funnel_stage, status: donor.status, recruit_status: donor.recruit_status };
 }

@@ -78,7 +78,7 @@ function shell() {
     <aside class="side">
       <div class="brand"><div class="mark">${logo}<div><div class="cn">美麒麟</div><div class="en">MEQILIN</div></div></div></div>
       <div class="portal-switch"><a href="/ivf" class="${p === 'ivf' ? 'on' : ''}">IVF 客户</a><a href="/donor" class="${p === 'donor' ? 'on' : ''}">DONOR 捐献</a></div>
-      <div class="portal-host">${p}.meqilin.com</div>
+      <div class="portal-host">ivf.meiqilin.com${p === 'donor' ? '/donor' : ''}</div>
       <nav class="nav">${items}${p === 'donor' && links.recruit ? '<div class="sep">招募网站</div><a href="/api/integrations/recruit/sso-out?to=/admin" target="_blank" rel="noopener" data-sso><span class="ico">↗</span>招募后台</a>' : ''}</nav>
       <div class="me"><div class="avatar">${esc(me.display_name.slice(0, 1))}</div><div><div>${esc(me.display_name)}</div><div class="small" style="opacity:.55">${ROLES[me.role] || me.role}</div></div><button id="logout">退出</button></div>
     </aside>
@@ -102,6 +102,9 @@ setInterval(tick, 30_000);
 
 export function crumbs(...parts) {
   const el = document.getElementById('crumbs');
+  // 第一段是门户名（views 里写 'ivf.meqilin' / 'donor.meqilin'）：显示成侧栏同样的叫法
+  const ROOT = { 'ivf.meqilin': 'IVF 客户', 'donor.meqilin': 'DONOR 捐献' };
+  if (ROOT[parts[0]]) parts[0] = ROOT[parts[0]];
   if (el) el.innerHTML = parts.map((p, i) => (i === parts.length - 1 ? `<b>${p}</b>` : p)).join(' &nbsp;/&nbsp; ');
 }
 

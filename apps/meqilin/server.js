@@ -1,4 +1,4 @@
-// 美麒麟内部门户入口。ivf.meqilin.com 和 donor.meqilin.com 都指向这个服务，按域名分门户。
+// 美麒麟内部门户入口。员工从 ivf.meiqilin.com 进，/ivf 是客户、/donor 是捐献者；donor.meiqilin.com 是招募网站（apps/recruit）。
 // 本地：http://localhost:4100/ivf  和  http://localhost:4100/donor
 import express from 'express';
 import path from 'node:path';

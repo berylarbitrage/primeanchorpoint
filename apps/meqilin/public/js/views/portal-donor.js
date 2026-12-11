@@ -6,6 +6,7 @@ import { esc, toast, pickFile } from '../ui.js';
 import { langsOf } from '../intl.js';
 import { phoneField, readPhone, addressFields, readAddress, bindAddresses, langPick } from './fields.js';
 import { copy } from './people-form.js';
+import { DONOR_LANGS, stepName, docName, cycleStatus } from '../donor-i18n.js';
 
 const T = {
   en: {
@@ -42,8 +43,10 @@ const T = {
     today: '今天', steps: { todo: '○', done: '✓', na: '–' },
   },
 };
-const CYCLE = { en: {}, es: {}, zh: { Proposed: '待确认', Matched: '已匹配', Cleared: '筛查通过', 'In Cycle': '周期中', Retrieved: '已取卵', Closed: '已结束', Collecting: '取精中', Quarantine: '检疫期', Released: '已放行' } };
 export const donorLang = (x) => { const l = langsOf(x)[0]; return l === 'zh' || l === 'yue' ? 'zh' : l === 'es' ? 'es' : 'en'; };
+// 捐献者自己在门户右上角选的语言（存在这台设备上），没选就按档案里的主要语言
+const LANG_KEY = 'mq_donor_lang';
+const chosenLang = () => { try { const l = localStorage.getItem(LANG_KEY); return DONOR_LANGS.some(([k]) => k === l) ? l : null; } catch { return null; } };
 const local = (iso, tz, lang) => new Date(iso).toLocaleString({ zh: 'zh-CN', es: 'es-MX', en: 'en-US' }[lang], { timeZone: tz || 'America/Los_Angeles', month: 'short', day: 'numeric', weekday: 'short', hour: 'numeric', minute: '2-digit' });
 const day = (s, lang) => new Date(`${s}T12:00:00Z`).toLocaleDateString({ zh: 'zh-CN', es: 'es-MX', en: 'en-US' }[lang], { month: 'short', day: 'numeric', weekday: 'short', timeZone: 'UTC' });
 const doseLine = (x) => `${x.at_time || ''} ${x.drug}${x.dose ? ` ${x.dose}` : ''}${x.route ? ` (${x.route})` : ''}`.trim();
@@ -51,7 +54,7 @@ const doseLine = (x) => `${x.at_time || ''} ${x.drug}${x.dose ? ` ${x.dose}` : '
 let tab = 'progress';
 export async function donorHome(me, { root, frame, again }) {
   const [h, d] = await Promise.all([api.get('/portal/home'), api.get('/portal/doses')]);
-  const lang = donorLang(h.donor);
+  const lang = chosenLang() || donorLang(h.donor);
   const t = T[lang];
   const todo = h.steps.filter((s) => s.mine);
   const upcoming = d.doses.filter((x) => x.on_date >= d.today && x.status === 'planned');
@@ -59,41 +62,43 @@ export async function donorHome(me, { root, frame, again }) {
   root().innerHTML = frame(`<div class="portal-main">
     <div><h1 style="font-size:24px">${esc(t.hello)}, ${esc(h.donor.first_name || h.donor.legal_name || '')}</h1>
       <div class="small muted">${esc(t.portal)} · <span class="code">${esc(h.donor.code)}</span>${me.from_recruit && me.recruit_url ? ` · <a href="${esc(me.recruit_url)}/portal" data-ext>${esc(t.application || 'My application')} ↗</a>` : ''}</div></div>
-    <div class="seg portal-tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
+    <div class="row wrap" style="gap:8px"><div class="seg portal-tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${esc(l)}</button>`).join('')}</div><span class="grow"></span>
+      <div class="seg" id="p-lang" aria-label="Language">${DONOR_LANGS.map(([k, l]) => `<button data-lang="${k}" class="${lang === k ? 'on' : ''}" lang="${k}">${esc(l)}</button>`).join('')}</div></div>
     <div id="pv"></div></div>`, { ...me, portalName: t.portal, logout: t.logout });
   root().querySelector('#p-logout').onclick = async () => { await api.post('/portal/logout'); again(); };
   root().querySelector('.portal-tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) { tab = b.dataset.t; donorHome(me, { root, frame, again }); } };
+  root().querySelector('#p-lang').onclick = (e) => { const b = e.target.closest('[data-lang]'); if (!b) return; try { localStorage.setItem(LANG_KEY, b.dataset.lang); } catch { /* 无痕模式存不了，就只这一次 */ } donorHome(me, { root, frame, again }); };
   const pv = root().querySelector('#pv');
   const reload = () => donorHome(me, { root, frame, again });
   if (tab === 'progress') pv.innerHTML = progress(h, t, lang);
   if (tab === 'todo') schedule(pv, h, t, lang, reload);
   if (tab === 'meds') meds(pv, d, t, lang, reload);
-  if (tab === 'files') files(pv, h, t, reload);
+  if (tab === 'files') files(pv, h, t, lang, reload);
   if (tab === 'me') profile(pv, h.donor, t, reload);
 }
 
-function stepsBlock(steps, t) {
+function stepsBlock(steps, t, lang) {
   const stages = [...new Set(steps.map((s) => s.stage))];
   const done = steps.filter((s) => s.status !== 'todo').length;
   return `<div class="progress"><i style="width:${steps.length ? (done / steps.length) * 100 : 0}%"></i></div>
     <div class="stack small">${stages.map((st) => { const ss = steps.filter((s) => s.stage === st);
-      return `<div class="row"><span class="grow">${ss.map((s) => `${t.steps[s.status] || '○'} ${esc(s.name)}`).join('　')}</span><span class="pill ${ss.every((s) => s.status !== 'todo') ? '' : 'grey'}">${ss.filter((s) => s.status !== 'todo').length}/${ss.length}</span></div>`; }).join('')}</div>`;
+      return `<div class="row"><span class="grow">${ss.map((s) => `${t.steps[s.status] || '○'} ${esc(stepName(s, lang))}`).join('　')}</span><span class="pill ${ss.every((s) => s.status !== 'todo') ? '' : 'grey'}">${ss.filter((s) => s.status !== 'todo').length}/${ss.length}</span></div>`; }).join('')}</div>`;
 }
 
 function progress(h, t, lang) {
   const base = h.steps.filter((s) => !s.donor_cycle_id);
-  return `<div class="card"><div class="hd"><h2>${esc(t.onboarding)}</h2></div><div class="bd stack">${stepsBlock(base, t)}</div></div>
+  return `<div class="card"><div class="hd"><h2>${esc(t.onboarding)}</h2></div><div class="bd stack">${stepsBlock(base, t, lang)}</div></div>
     ${h.cycles.map((y) => `<div class="card"><div class="hd"><div><div class="eyebrow">${esc(t.cycle)}</div><h2><span class="code">${esc(y.code)}</span></h2></div>
-      <span class="pill gold">${esc(CYCLE[lang][y.status] || y.status)}</span></div><div class="bd stack">
+      <span class="pill gold">${esc(cycleStatus(y.status, lang))}</span></div><div class="bd stack">
       <div class="small muted">${y.clinic ? `${esc(t.clinic)}: ${esc(y.clinic)}` : ''}${Object.entries(y.key_dates || {}).map(([k, v]) => ` · ${esc(k)} ${esc(day(String(v).slice(0, 10), lang))}`).join('')}</div>
-      ${stepsBlock(h.steps.filter((s) => s.donor_cycle_id === y.id), t)}</div></div>`).join('')}`;
+      ${stepsBlock(h.steps.filter((s) => s.donor_cycle_id === y.id), t, lang)}</div></div>`).join('')}`;
 }
 
 function schedule(pv, h, t, lang, reload) {
   const todo = h.steps.filter((s) => s.mine);
   pv.innerHTML = `<div class="card"><div class="hd"><h2>${esc(t.needed)}</h2></div><div class="list">
-    ${todo.map((s) => `<div class="item"><div class="grow"><b>${esc(s.name)}</b>${s.due_at ? ` <span class="pill amber">${esc(t.due)} ${esc(local(s.due_at, 'America/Los_Angeles', lang))}</span>` : ''}
-      ${s.missing.length ? `<div class="row wrap small" style="gap:6px;margin-top:4px">${s.missing.map((m) => `<button class="btn sm ghost" data-label="${esc(m)}">⬆ ${esc(m)}</button>`).join('')}</div>` : ''}</div></div>`).join('')
+    ${todo.map((s) => `<div class="item"><div class="grow"><b>${esc(stepName(s, lang))}</b>${s.due_at ? ` <span class="pill amber">${esc(t.due)} ${esc(local(s.due_at, 'America/Los_Angeles', lang))}</span>` : ''}
+      ${s.missing.length ? `<div class="row wrap small" style="gap:6px;margin-top:4px">${s.missing.map((m) => `<button class="btn sm ghost" data-label="${esc(m)}">⬆ ${esc(docName(m, lang))}</button>`).join('')}</div>` : ''}</div></div>`).join('')
       || `<div class="empty">${esc(t.nothingNeeded)}</div>`}</div></div>
     <div class="card"><div class="hd"><h2>${esc(t.calls)}</h2><span class="muted small">${esc(t.recorded)}</span></div><div class="list">
       ${h.meetings.map((m) => `<div class="item"><div class="grow"><b>${esc(m.topic)}</b><div class="small muted">${esc(local(m.starts_at, m.timezone, lang))} (${m.duration_min} min)${m.passcode ? ` · ${esc(t.passcode)} ${esc(m.passcode)}` : ''}</div></div>
@@ -135,9 +140,9 @@ function meds(pv, d, t, lang, reload) {
   };
 }
 
-function files(pv, h, t, reload) {
+function files(pv, h, t, lang, reload) {
   pv.innerHTML = `<div class="card"><div class="hd"><h2>${esc(t.files)}</h2><span class="muted small">${esc(t.filesHint)}</span><span class="grow"></span><button class="btn sm ghost" data-any>⬆ ${esc(t.uploadAny)}</button></div><div class="list">
-    ${h.uploads.map((u) => `<div class="item small"><span class="grow">${esc(u.label)} <span class="muted">${esc(u.original_name)}</span></span><span class="pill ${u.status === 'unfiled' ? 'amber' : ''}">${esc(u.status === 'unfiled' ? t.review : t.filed)}</span></div>`).join('')
+    ${h.uploads.map((u) => `<div class="item small"><span class="grow">${esc(docName(u.label, lang))} <span class="muted">${esc(u.original_name)}</span></span><span class="pill ${u.status === 'unfiled' ? 'amber' : ''}">${esc(u.status === 'unfiled' ? t.review : t.filed)}</span></div>`).join('')
       || `<div class="empty">${esc(t.noFiles)}</div>`}</div></div>`;
   pv.onclick = (e) => { const b = e.target.closest('[data-any]'); if (b) uploadFile(b, '', t, reload); };
 }

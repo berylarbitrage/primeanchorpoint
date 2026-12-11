@@ -87,7 +87,7 @@ const routes = [];
 const on = (method, re, fn) => routes.push([method, re, fn]);
 
 // 演示：当作接了美麒麟（登录页、后台、门户都显示连过去的按钮，点了提示"正式环境会直接登录"）
-const LINKS = { meqilin: 'https://ivf.meqilin.com' };
+const LINKS = { meqilin: 'https://ivf.meiqilin.com' };
 on('GET', /^\/me$/, () => {
   if (!ME) return { user: null, links: LINKS, dev: true };
   const a = ME.role === 'applicant' ? T.applications.find((x) => x.user_id === ME.id) : null;
@@ -379,7 +379,7 @@ on('GET', /^\/admin\/applications\/(\w+)$/, (_b, [pid]) => {
     timeline, account: u ? { email: u.email, activated_at: u.activated_at, setup_expires_at: u.setup_expires_at } : null,
     referrer: a.referral_code ? T.referrers.find((r) => r.code === a.referral_code) : null,
     progress: full ? progressOf(full, files.filter((f) => f.kind === 'photo').length) : null,
-    sync: { enabled: true, url: 'donor.meqilin.com（演示：模拟）', pending: 0, last_error: null, last_sent: a.meqilin_synced_at },
+    sync: { enabled: true, url: 'donor.meiqilin.com（演示：模拟）', pending: 0, last_error: null, last_sent: a.meqilin_synced_at },
     can: { edit: can(ME.role, 'edit'), delete: can(ME.role, 'delete') },
   });
 });

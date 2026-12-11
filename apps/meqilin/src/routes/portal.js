@@ -284,7 +284,7 @@ async function donorHome(a) {
     `SELECT y.id, y.code, y.kind, y.status, y.key_dates, o.name AS clinic, o.timezone AS clinic_tz
      FROM donor_cycles y LEFT JOIN organizations o ON o.id=y.clinic_id WHERE y.donor_id=$1 AND y.status <> 'Cancelled' ORDER BY y.opened_at DESC`, [id]);
   const steps = await many(
-    `SELECT s.id, s.name, s.stage, s.status, s.due_at, s.donor_cycle_id, s.def->>'role' AS role, s.def->'docs' AS docs,
+    `SELECT s.id, s.step_key AS key, s.name, s.stage, s.status, s.due_at, s.donor_cycle_id, s.def->>'role' AS role, s.def->'docs' AS docs,
             (SELECT json_agg(x.label) FROM documents x WHERE x.step_id=s.id) AS have
      FROM steps s WHERE ${DONOR_OWNS('s')} AND s.mirror_of IS NULL ORDER BY s.donor_cycle_id NULLS FIRST, COALESCE(s.attempt_no,1), s.seq`, [id]);
   for (const s of steps) {

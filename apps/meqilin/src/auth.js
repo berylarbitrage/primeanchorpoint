@@ -42,11 +42,14 @@ export async function loadUser(req, _res, next) {
   } catch (e) { next(e); }
 }
 
-/** 按域名决定门户；本地开发用请求头 X-Portal（前端从 /ivf、/donor 路径带上来）。 */
+/**
+ * 决定门户：单独给捐献者门户配了域名（DONOR_HOSTS）就按域名；
+ * 其他情况（ivf.meiqilin.com、本地开发）看请求头 X-Portal，前端从 /ivf、/donor 路径带上来。
+ * 门户不是权限边界，权限看 requireUser 里的 user.portals。
+ */
 export function detectPortal(req, _res, next) {
   const host = (req.headers.host || '').split(':')[0];
-  if (config.hosts.ivf.includes(host)) req.portal = 'ivf';
-  else if (config.hosts.donor.includes(host)) req.portal = 'donor';
+  if (config.hosts.donor.includes(host)) req.portal = 'donor';
   else req.portal = req.headers['x-portal'] === 'donor' ? 'donor' : 'ivf';
   next();
 }

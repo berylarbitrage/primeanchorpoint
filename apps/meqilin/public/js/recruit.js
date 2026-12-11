@@ -27,6 +27,11 @@ const MAP = {
   withdrawn: [null, 'Disqualified'],
 };
 const FUNNEL_ORDER = ['lead', 'prescreen', 'application', 'interview', 'aspirant', 'candidate'];
+
+// 招募阶段的建档步骤在招募网站上做完了：漏斗走到哪一格，之前的这几步就算完成（预审 → 完整申请 → 视频面试）
+const RECRUIT_STEPS = { prescreen: 'application', application: 'interview', interview: 'aspirant' };
+export const recruitDoneSteps = (funnel) => Object.keys(RECRUIT_STEPS)
+  .filter((k) => FUNNEL_ORDER.indexOf(funnel) >= FUNNEL_ORDER.indexOf(RECRUIT_STEPS[k]));
 const STATUS_ORDER = ['Lead', 'Qualified', 'Aspirant', 'Candidate', 'Active Donor', 'Retired'];
 
 /**

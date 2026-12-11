@@ -64,7 +64,7 @@ test('发信 → 诊所回信带附件 → 归档到步骤的必传文件', asyn
 });
 
 test('不认识的发件人、没有编号的信不归到任何人', async () => {
-  const r = await receiveClinicMail(undefined, { from: 'x@unknown.test', to: ['care@meqilin.com'], subject: 'hello', text: 'hi' });
+  const r = await receiveClinicMail(undefined, { from: 'x@unknown.test', to: ['care@meiqilin.com'], subject: 'hello', text: 'hi' });
   assert.equal(r, null);
 });
 

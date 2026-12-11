@@ -6,7 +6,7 @@
 
 | 原则 | 为什么 |
 |---|---|
-| **一个后台、一个数据库，两个入口** | 同一个捐卵周期两边都要看，分开做迟早对不上。`ivf.meqilin.com` 和 `donor.meqilin.com` 指向同一个服务，按域名决定显示哪个门户 |
+| **一个后台、一个数据库，两个入口** | 同一个捐卵周期两边都要看，分开做迟早对不上。都在 `ivf.meiqilin.com`，`/ivf` 是客户、`/donor` 是捐献者，侧栏切换（`donor.meiqilin.com` 是招募网站，另一个服务） |
 | **流程是数据，不是代码** | 4 份 SOP 以后会改。流程写成模板（JSON），存进数据库并带版本号；改 SOP = 改模板 |
 | **人和周期分开** | 一个捐献者可以捐多次，所以有「捐献者」和「捐献周期」两张表；一个客户可以有多个案例，所以有「客户」和「案例」两张表 |
 | **每件事只录一次** | 两边共享的 6 个步骤只有一边能改，另一边是镜像，自动同步 |
@@ -88,7 +88,7 @@
 ### 3.4 诊所邮件与打针日历（migration 003）
 
 - `clinic_messages`：一封邮件一行，`direction` 区分发出 / 收到，`thread_id` 指向会话第一封。挂在案例、捐献者或周期上（三选一），`org_id` 是诊所。
-- 发信的 Reply-To 是 `care+<ref_token>@meqilin.com`；诊所回信经邮件服务商的 inbound webhook 进 `/api/inbound/email`，先按 token 对，对不上再按主题里的编号 + 发件人是不是这家诊所的联系人对。
+- 发信的 Reply-To 是 `care+<ref_token>@meiqilin.com`；诊所回信经邮件服务商的 inbound webhook 进 `/api/inbound/email`，先按 token 对，对不上再按主题里的编号 + 发件人是不是这家诊所的联系人对。
 - 收到的附件存成 `documents`（`status='unfiled'`，`source_message_id` 记来源），由人归到某一步的必传文件或某个类别，归档时按统一规则改名。
 - `instruction_parses`：用药说明的解析草稿（`engine` = claude / rules，`result` 是 JSON）。AI 用 Claude 的结构化输出（zod schema），失败或没配 key 时退回规则解析。草稿必须人工导入。
 - `med_doses`：导入后的每一针 / 每次就诊，存诊所当地日期、时间和时区，`starts_at` 换算成绝对时间；`calendar_events` 视图加了 `med` 一类。
@@ -163,7 +163,7 @@ src/domain/workflow.js     instantiate · completeStep · markNA · 关卡 · �
 
 ## 5. 权限
 
-- 每个请求先按域名（或开发时的 `/ivf`、`/donor` 路径）确定 `portal`，再按用户角色检查。
+- 每个请求先按页面路径 `/ivf`、`/donor`（前端带 `X-Portal` 头；配了 `DONOR_HOSTS` 的域名固定是捐献者）确定 `portal`，再按用户角色检查。
 - 第一期两个角色：`admin`、`cs`（国内客服，两边都能编辑）。表结构已经按设计文档预留 `ip_coord`、`donor_coord`、`finance`、`readonly`。
 - 隐私规则在 SQL 查询层执行（不同角色走不同的查询函数），不是只靠前端隐藏。
 
@@ -171,7 +171,7 @@ src/domain/workflow.js     instantiate · completeStep · markNA · 关卡 · �
 
 ```
 apps/meqilin/
-  server.js                  入口：Express、按域名分门户、挂路由、静态文件
+  server.js                  入口：Express、分门户、挂路由、静态文件
   src/
     config.js                环境变量
     db/

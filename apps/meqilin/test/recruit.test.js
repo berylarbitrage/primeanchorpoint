@@ -81,6 +81,8 @@ test('招募网站推申请：签名不对拒绝；新预审建档；状态推�
   const [b] = r2.body.results;
   assert.equal(b.id, a.id, '同一条申请不重复建档');
   assert.deepEqual([b.created, b.funnel_stage, b.status, b.recruit_status], [false, 'interview', 'Aspirant', 'screening']);
+  const st = await one(`SELECT json_object_agg(step_key, status) AS m FROM steps WHERE donor_id=$1 AND step_key IN ('prescreen','application','interview')`, [a.id]);
+  assert.deepEqual(st.m, { prescreen: 'done', application: 'done', interview: 'todo' }, '招募网站上做完的预审、完整申请这边也勾上');
 
   const r3 = await push(app({ status: 'withdrawn' }));
   assert.equal(r3.body.results[0].status, 'Disqualified');
