@@ -352,3 +352,32 @@ table.tbl { width: 100%; border-collapse: collapse; }
 /* ───────── 全部客户 ───────── */
 .tbl.clients td { vertical-align: middle; }
 .tbl.clients a.pill { text-decoration: none; }
+
+/* ───────── 诊所邮件 ───────── */
+.ev.med { border-color: #b59ad6; background: #f3edfa; }
+.thread { padding: 0; overflow: hidden; }
+.mail { padding: 14px 18px; border-top: 1px solid var(--line); }
+.mail:first-child { border-top: 0; }
+.mail.in { background: #fffbf2; }
+.mail .mh { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.mbody { white-space: pre-wrap; font-family: var(--sans); font-size: 13px; line-height: 1.55; margin: 8px 0 0; color: var(--ink); max-height: 260px; overflow: auto; }
+.mfiles { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.mfile { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border: 1px dashed var(--line); border-radius: 6px; background: #fff; }
+.mfile.unfiled { border-color: #e0a690; background: var(--coral-100); }
+.mfile a { flex: 1; min-width: 200px; }
+.req-list, .attach-list { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.notice.green { background: var(--pay-100); border-color: #8fc4ad; }
+
+/* ───────── 打针日历 ───────── */
+.med-day { display: flex; gap: 14px; padding: 12px 18px; border-top: 1px solid var(--line); }
+.med-day.today { background: var(--amber-100); }
+.med-day.past { opacity: .72; }
+.med-day .md { min-width: 64px; font-family: var(--serif, inherit); font-size: 18px; font-weight: 600; }
+.med-day .md span { display: block; font-size: 11.5px; font-weight: 400; color: var(--ink-2); font-family: var(--sans); }
+.dose { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+.dose.done b { text-decoration: line-through; color: var(--ink-2); }
+.dose .acts { display: flex; gap: 4px; }
+.tbl-wrap { overflow-x: auto; }
+.parse-tbl td { padding: 4px 4px; }
+.parse-tbl .input { padding: 5px 7px; font-size: 13px; min-width: 70px; }
+.parse-tbl td:nth-child(4) .input { min-width: 150px; }

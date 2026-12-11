@@ -75,15 +75,16 @@ export const PERMISSIONS = [
   { key: 'donor.create', group: '捐献者', label: '新建捐献者线索', hint: '招募漏斗里加人' },
   { key: 'donor.identity', group: '捐献者', label: '看捐献者真实身份', hint: '姓名、电话；没有这项只看到编号' },
   { key: 'doc.sensitive', group: '文件', label: '打开敏感文件', hint: '身份证件、体检、心理评估；每次打开留痕' },
+  { key: 'mail.send', group: '机构', label: '给诊所发邮件', hint: '问进展、要文件、发附件；诊所回信的附件归档要"推进步骤"' },
   { key: 'clinic.edit', group: '机构', label: '维护对接诊所', hint: '新增诊所、改联系人' },
 ];
 export const PERMISSION_KEYS = PERMISSIONS.map((p) => p.key);
 
 /** 新建员工时按角色预勾的权限，管理员之后可以逐项改 */
 export const ROLE_DEFAULTS = {
-  cs: ['client.contact', 'client.edit', 'step.work', 'match', 'donor.create', 'donor.identity', 'doc.sensitive'],
-  ip_coord: ['step.work', 'doc.sensitive'],
-  donor_coord: ['step.work', 'donor.create', 'donor.identity', 'doc.sensitive'],
+  cs: ['client.contact', 'client.edit', 'step.work', 'match', 'donor.create', 'donor.identity', 'doc.sensitive', 'mail.send'],
+  ip_coord: ['step.work', 'doc.sensitive', 'mail.send'],
+  donor_coord: ['step.work', 'donor.create', 'donor.identity', 'doc.sensitive', 'mail.send'],
   finance: ['payment', 'client.contact'],
   readonly: [],
 };

@@ -6,6 +6,9 @@ import { portal } from './router.js';
 import { toast } from './ui.js';
 import { ALL_CATEGORIES, PERMISSION_KEYS } from './categories.js';
 import { normalizeOrg } from './validate.js';
+import { looksLikeInstruction } from './mail-templates.js';
+import { parseInstructionRules } from './med-rules.js';
+import { simulatedReply } from './demo-replies.js';
 
 const DATA = await (await fetch('./data.json')).json();
 // 演示账号：admin / cs / cs2，密码都是 meqilin2026。权限在"员工与权限"页由管理员勾选，和正式系统一样生效。
@@ -367,7 +370,10 @@ function orgDetail(id) {
   if (!org) throw new DemoError('机构不存在', null, 404);
   const cases = allDetails().filter((d) => d.case?.clinic_id === id).map((d) => ({ id: d.case.id, code: d.case.code, case_type: d.case.case_type, status: d.case.status, client_name: d.case.name_zh }));
   const cycles = allDetails().filter((d) => d.cycle && (d.cycle.clinic_id === id || d.cycle.bank_org_id === id)).map((d) => ({ id: d.cycle.id, code: d.cycle.code, status: d.cycle.status, donor_code: d.cycle.donor_code }));
-  return { org, cases: cases.sort((a, b) => b.code.localeCompare(a.code)), cycles };
+  const donors = allDetails().filter((d) => d.donor && !d.cycle && d.donor.clinic_id === id).map((d) => ({ id: d.donor.id, code: d.donor.code, kind: d.donor.kind, status: d.donor.status }));
+  const mail = (DATA.mail || []).filter((m) => m.org_id === id).sort((a, b) => b.id - a.id).slice(0, 30)
+    .map((m) => ({ ...m, ref: codeFor(ownerOf(m)), unfiled: m.files.filter((f) => f.status === 'unfiled').length }));
+  return { org, cases: cases.sort((a, b) => b.code.localeCompare(a.code)), cycles, donors: donors.sort((a, b) => a.code.localeCompare(b.code)), mail };
 }
 function saveOrg(id, b) {
   const cur = id ? DATA['/orgs'].find((o) => o.id === id) : null;
@@ -383,6 +389,242 @@ function saveOrg(id, b) {
     if (d.cycle?.clinic_id === row.id) d.cycle.clinic = row.name;
   }
   return row;
+}
+
+// ───────── 诊所邮件、来件归档、打针日历 ─────────
+// 和后端 src/routes/mail.js 一样的接口。演示版不发真邮件（相当于"发件箱"模式），回信用"模拟诊所回信"生成；解析用规则版。
+const MAIL = DATA.mail || [];
+const DOSES = DATA.doses || [];
+const PARSES = DATA.parses || [];
+const MAILCTX = DATA.mailctx || {};
+const DOCS = new Map();
+for (const c of Object.values(MAILCTX)) for (const x of c.docs) DOCS.set(x.id, x);
+for (const m of MAIL) m.files = m.files.map((f) => { if (DOCS.has(f.id)) Object.assign(DOCS.get(f.id), f); else DOCS.set(f.id, f); return DOCS.get(f.id); });
+const OWNER_KEYS = ['case_id', 'donor_id', 'donor_cycle_id'];
+const ownerOf = (o) => Object.fromEntries(OWNER_KEYS.map((k) => [k, Number(o[k]) || null]));
+const ownerStr = (o) => OWNER_KEYS.filter((k) => o[k]).map((k) => `${k}=${o[k]}`).join('&');
+const detailOf = (o) => (o.case_id ? DATA[`/cases/${o.case_id}`] : o.donor_cycle_id ? DATA[`/cycles/${o.donor_cycle_id}`] : DATA[`/donors/${o.donor_id}`]);
+const cyclesOfDonor = (id) => (DATA[`/donors/${id}`]?.cycles || []).map((y) => y.id);
+const belongs = (row, o) => (o.case_id ? row.case_id === o.case_id : o.donor_cycle_id ? row.donor_cycle_id === o.donor_cycle_id
+  : row.donor_id === o.donor_id || cyclesOfDonor(o.donor_id).includes(row.donor_cycle_id));
+const clinicIdOf = (d) => d.case?.clinic_id ?? d.cycle?.clinic_id ?? d.donor?.clinic_id ?? null;
+const localToday = (tz) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
+function zonedIso(date, time, tz) {
+  const guess = Date.parse(`${date}T${time || '09:00'}:00Z`);
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    .formatToParts(new Date(guess)).map((x) => [x.type, x.value]));
+  const asLocal = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+  return new Date(guess - (asLocal - guess)).toISOString();
+}
+function mailContext(o) {
+  const d = detailOf(o);
+  const base = MAILCTX[ownerStr(o)];
+  if (!d || !base) throw new DemoError('演示数据里没有这一页', null, 404);
+  const clinic = DATA['/orgs'].find((x) => x.id === clinicIdOf(d)) || null;
+  const steps = d.steps.filter((s) => !s.mirror);
+  return {
+    ...base, clinic_id: clinic?.id ?? null, clinic: clinic && { id: clinic.id, name: clinic.name, city: clinic.city, timezone: clinic.timezone, contacts: clinic.contacts },
+    missing: steps.filter((s) => s.status === 'todo').flatMap((s) => s.missing.map((m) => ({ step_id: s.id, step_name: s.name, label: m.label, cat: m.cat, due_at: s.due_at }))),
+    steps: steps.map((s) => ({ id: s.id, name: s.name, status: s.status, required: s.required, missing: s.missing.map((m) => m.label) })),
+    sender: ME.display_name, mode: 'outbox', ai: false,
+  };
+}
+const messagesOf = (o) => MAIL.filter((m) => belongs(m, o)).sort((a, b) => (b.thread_id || b.id) - (a.thread_id || a.id) || a.id - b.id)
+  .map((m) => ({ ...m, parse: PARSES.filter((p) => p.message_id === m.id).map((p) => ({ id: p.id, message_id: p.message_id, status: p.status, engine: p.engine, summary: p.result.summary_zh, n: p.result.items.length }))[0] || null }));
+const codeFor = (o) => codeOf(detailOf(o));
+const ext = (n) => (String(n).match(/\.[a-z0-9]+$/i) || ['.pdf'])[0].toLowerCase();
+const clean = (x) => String(x).replace(/\s+/g, '').replace(/\.[^.]+$/, '');
+
+function setClinic(kind, id, clinicId) {
+  const org = DATA['/orgs'].find((x) => x.id === Number(clinicId) && x.kind === 'clinic');
+  if (!org) throw new DemoError('请选一家诊所', null, 400);
+  const d = DATA[`/${kind}/${id}`];
+  if (!d) throw new DemoError('不存在', null, 404);
+  const row = d.case || d.cycle || d.donor;
+  Object.assign(row, { clinic_id: org.id, clinic: org.name });
+  if (d.case) Object.assign(d.case, { clinic_tz: org.timezone, clinic_contacts: org.contacts });
+  return { ok: true };
+}
+
+function sendMail(form) {
+  const b = JSON.parse(form.get('data') || '{}');
+  const o = ownerOf(b);
+  const ctx = mailContext(o);
+  if (!ctx.clinic) throw new DemoError('还没设置对接诊所，请先选诊所', null, 400);
+  const allowed = ctx.clinic.contacts.map((c) => String(c.email || '').toLowerCase()).filter(Boolean);
+  const to = [...new Set((b.to || []).map((e) => String(e).trim().toLowerCase()))];
+  if (!to.length) throw new DemoError('请选收件人（诊所联系人里有邮箱的）', null, 400);
+  const outside = to.filter((e) => !allowed.includes(e));
+  if (outside.length) throw new DemoError(`只能发给这家诊所登记的联系人：${outside.join('、')} 不在联系人里`, null, 400);
+  if (!String(b.subject || '').trim() || !String(b.body || '').trim()) throw new DemoError('主题和正文都要写', null, 400);
+  const files = form.getAll('files');
+  if (files.length) need('step.work');
+  const attached = (b.attach_doc_ids || []).map((id) => DOCS.get(Number(id))).filter(Boolean);
+  for (const x of attached) if (x.sensitive && !can('doc.sensitive')) throw new DemoError(`${x.file_name} 是敏感文件，需要"打开敏感文件"权限才能外发`, null, 403);
+  const code = codeFor(o);
+  const fresh = files.map((f) => {
+    const doc = { id: nextId++, ...o, category: 'comms', label: `发给诊所：${f.name}`, original_name: f.name, status: 'filed', sensitive: false, mime: f.type,
+      file_name: `${code}_沟通记录_发给诊所_${clean(f.name)}_${today}${ext(f.name)}`, uploaded_at: nowIso() };
+    DOCS.set(doc.id, doc); MAILCTX[ownerStr(o)].docs.unshift(doc); detailOf(o).docs?.unshift(doc);
+    return doc;
+  });
+  const msg = { id: nextId++, ...o, org_id: ctx.clinic.id, thread_id: b.thread_id || null, direction: 'out', kind: b.kind || 'other',
+    ref_token: Math.random().toString(36).slice(2, 12), from_addr: 'care@meqilin.com', to_addrs: to, cc_addrs: [], subject: b.subject.trim(), body: b.body,
+    requested: b.requested || [], status: 'outbox', by_name: ME.display_name, created_at: nowIso(), files: [...attached, ...fresh] };
+  MAIL.push(msg);
+  const d = detailOf(o);
+  d.comms?.unshift({ id: nextId++, channel: 'email', counterparty: 'clinic', summary_zh: `给诊所发邮件：${msg.subject}`, occurred_at: nowIso(), by_name: ME.display_name });
+  if (d.case) d.mail_count = (d.mail_count || 0) + 1;
+  return msg;
+}
+
+function makeParse(o, { text, document_id, message_id }, auto = false) {
+  const d = detailOf(o);
+  const tz = DATA['/orgs'].find((x) => x.id === clinicIdOf(d))?.timezone || 'America/Los_Angeles';
+  let src = String(text || '');
+  if (!src.trim() && message_id) src = MAIL.find((m) => m.id === Number(message_id))?.body || '';
+  if (!src.trim()) throw new DemoError(document_id ? '这个文件需要 AI 才能读（PDF / 图片）。演示版没有 AI，请把说明文字粘贴进来' : '没有可解析的文字', null, 400);
+  const r = parseInstructionRules(src, localToday(tz));
+  if (auto && !r.items.length) return null;
+  const p = { id: nextId++, ...o, document_id: Number(document_id) || null, message_id: Number(message_id) || null, engine: 'rules', model: null, timezone: tz, status: 'draft', created_at: nowIso(),
+    result: { ...r, warnings: ['在线演示版用的是规则解析（正式系统配置 AI 后由 Claude 解析，PDF 和图片也能读），请仔细核对', ...r.warnings] } };
+  PARSES.unshift(p);
+  return p;
+}
+
+function simulateReply(id) {
+  const orig = MAIL.find((m) => m.id === id);
+  if (!orig || orig.direction !== 'out') throw new DemoError('只能模拟对已发邮件的回信', null, 404);
+  const org = DATA['/orgs'].find((x) => x.id === orig.org_id);
+  const contact = org.contacts.find((c) => c.email && orig.to_addrs.includes(c.email.toLowerCase())) || org.contacts[0] || {};
+  const reply = simulatedReply(orig, contact, localToday(org.timezone));
+  const o = ownerOf(orig);
+  const code = codeFor(o);
+  const docs = reply.files.map((f) => {
+    const doc = { id: nextId++, ...o, category: 'unfiled', label: f.name, original_name: f.name, status: 'unfiled', sensitive: false, mime: f.mime, step_id: null,
+      file_name: `${code}_待归档_诊所来件_${f.name}`, uploaded_at: nowIso(), case_code: code, source_org: org.name };
+    DOCS.set(doc.id, doc); MAILCTX[ownerStr(o)].docs.unshift(doc); detailOf(o).docs?.unshift(doc); DATA['/documents/unfiled'].unshift(doc);
+    return doc;
+  });
+  const msg = { id: nextId++, ...o, org_id: org.id, thread_id: orig.thread_id || orig.id, direction: 'in', kind: 'reply', ref_token: null,
+    from_addr: `${contact.name || 'Clinic'} <${contact.email || ''}>`, to_addrs: ['care@meqilin.com'], cc_addrs: [], subject: `Re: ${orig.subject}`, body: reply.body,
+    requested: [], status: 'received', by_name: null, created_at: nowIso(), files: docs };
+  MAIL.push(msg);
+  const d = detailOf(o);
+  if (d.case) d.mail_count = (d.mail_count || 0) + 1;
+  pushUpdate(d.case ? 'ivf' : 'donor', code, { step: `诊所回信：${msg.subject}${docs.length ? ` · ${docs.length} 个附件待归档` : ''}` });
+  const looks = looksLikeInstruction(`${msg.subject}\n${msg.body}`) || docs.some((x) => looksLikeInstruction(x.original_name));
+  const parse = looks ? makeParse(o, { message_id: msg.id }, true) : null;
+  return { message_id: msg.id, attachments: docs.length, parse_id: parse?.id || null };
+}
+
+function fileDoc(id, b) {
+  const doc = DOCS.get(id) || DATA['/documents/unfiled'].find((x) => x.id === id);
+  if (!doc) throw new DemoError('文件不存在', null, 404);
+  const o = ownerOf(doc);
+  let cat = b.category;
+  let label = String(b.label || '').trim();
+  let step = null;
+  let d = detailOf(o);
+  if (b.step_id) {
+    const hit = findStep(b.step_id);
+    if (!hit) throw new DemoError('步骤不存在', null, 404);
+    if (hit.s.mirror_of) throw new DemoError('共享步骤的文件请在另一边归档', null, 400);
+    step = hit.s; d = hit.d;
+    cat = step.required.find((r) => r.label === label)?.cat || cat;
+  }
+  if (!cat) throw new DemoError('请选要归到哪一步，或选一个类别', null, 400);
+  if (!label) label = clean(doc.original_name || doc.label);
+  Object.assign(doc, { status: 'filed', category: cat, label, step_id: step?.id || null, step_name: step?.name || null,
+    file_name: `${codeOf(d)}_${ALL_CATEGORIES[cat] || cat}_${clean(label)}_${today}${ext(doc.original_name || doc.file_name)}` });
+  DATA['/documents/unfiled'] = DATA['/documents/unfiled'].filter((x) => x.id !== id);
+  for (const x of allDetails()) if (x.docs) { const i = x.docs.findIndex((y) => y.id === id); if (i >= 0) x.docs[i] = doc; }
+  if (step) {
+    step.docs.push(doc);
+    step.missing = step.missing.filter((m) => m.label !== label);
+    for (const db of dashboards()) for (const t of [...db.todo.overdue, ...db.todo.today, ...db.uploads]) if (t.id === step.id) t.missing = step.missing.map((m) => m.label);
+  }
+  uploadedToday.push(doc.file_name);
+  return doc;
+}
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+function importDoses(id, items) {
+  const p = PARSES.find((x) => x.id === id);
+  if (!p) throw new DemoError('解析记录不存在', null, 404);
+  if (p.status !== 'draft') throw new DemoError('这份说明已经处理过了', null, 409);
+  const rows = (items || []).filter((x) => x && /^\d{4}-\d{2}-\d{2}$/.test(x.date) && String(x.drug || '').trim());
+  if (!rows.length) throw new DemoError('没有可导入的条目（每条至少要有日期和药名）', null, 400);
+  for (const x of rows) if (x.time && !TIME_RE.test(x.time)) throw new DemoError(`时间格式不对：${x.time}（用 24 小时制 HH:MM）`, null, 400);
+  const o = ownerOf(p);
+  const ref = codeFor(o);
+  for (const x of rows) {
+    const dose = { id: nextId++, ...o, parse_id: p.id, kind: ['injection', 'oral', 'patch', 'appointment', 'other'].includes(x.kind) ? x.kind : 'other', drug: String(x.drug).trim(),
+      dose: x.dose || null, route: x.route || null, on_date: x.date, at_time: x.time || null, timezone: p.timezone, starts_at: zonedIso(x.date, x.time, p.timezone),
+      notes: x.notes_zh || null, status: 'planned', done_by_name: null };
+    DOSES.push(dose);
+    DATA['/calendar'].events.push({ id: `med-${dose.id}`, at: dose.starts_at, timezone: dose.timezone, color: 'med', ref, title: `${dose.drug}${dose.dose ? ` ${dose.dose}` : ''}`,
+      key_day: dose.kind === 'appointment', case_id: o.case_id, donor_cycle_id: o.donor_cycle_id, step_id: null });
+  }
+  DOSES.sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+  p.status = 'imported';
+  const d = detailOf(o);
+  if (d?.case) d.dose_count = (d.dose_count || 0) + rows.length;
+  return { imported: rows.length };
+}
+
+function doseStatus(id, status) {
+  const i = DOSES.findIndex((x) => x.id === id);
+  if (i < 0) throw new DemoError('不存在', null, 404);
+  if (status === 'delete') {
+    DOSES.splice(i, 1);
+    DATA['/calendar'].events = DATA['/calendar'].events.filter((e) => e.id !== `med-${id}`);
+    return { ok: true };
+  }
+  if (!['planned', 'done', 'missed'].includes(status)) throw new DemoError('状态不对', null, 400);
+  Object.assign(DOSES[i], { status, done_by_name: status === 'planned' ? null : ME.display_name });
+  return { ok: true };
+}
+
+function handleMail(method, path, q, body) {
+  let m;
+  if (method === 'GET') {
+    if (path === '/clinic-mail/context') return mailContext(ownerOf(q));
+    if (path === '/clinic-messages') return messagesOf(ownerOf(q));
+    if (path === '/med-doses') {
+      const o = ownerOf(q);
+      return { doses: DOSES.filter((x) => belongs(x, o)), parses: PARSES.filter((x) => belongs(x, o)).slice(0, 20), today, ai: false };
+    }
+    if ((m = path.match(/^\/instructions\/(\d+)$/))) {
+      const p = PARSES.find((x) => x.id === Number(m[1]));
+      if (!p) throw new DemoError('不存在', null, 404);
+      return p;
+    }
+    return undefined;
+  }
+  if (method === 'PATCH') {
+    if ((m = path.match(/^\/cases\/(\d+)\/clinic$/))) { need('client.edit'); return setClinic('cases', m[1], body.clinic_id); }
+    if ((m = path.match(/^\/donors\/(\d+)\/clinic$/))) { need('donor.create'); return setClinic('donors', m[1], body.clinic_id); }
+    if ((m = path.match(/^\/cycles\/(\d+)\/clinic$/))) { need('step.work'); return setClinic('cycles', m[1], body.clinic_id); }
+    return undefined;
+  }
+  if (path === '/clinic-messages') { need('mail.send'); return sendMail(body); }
+  if ((m = path.match(/^\/clinic-messages\/(\d+)\/simulate-reply$/))) { need('mail.send'); return simulateReply(Number(m[1])); }
+  if ((m = path.match(/^\/documents\/(\d+)\/file$/))) { need('step.work'); return fileDoc(Number(m[1]), body); }
+  if (path === '/instructions/parse') {
+    need('step.work');
+    if (!body.text?.trim() && !body.document_id && !body.message_id) throw new DemoError('请粘贴说明文字，或选一个文件', null, 400);
+    return makeParse(ownerOf(body), body);
+  }
+  if ((m = path.match(/^\/instructions\/(\d+)\/import$/))) { need('step.work'); return importDoses(Number(m[1]), body.items); }
+  if ((m = path.match(/^\/instructions\/(\d+)\/discard$/))) {
+    need('step.work');
+    const p = PARSES.find((x) => x.id === Number(m[1]));
+    if (p?.status === 'draft') p.status = 'discarded';
+    return { ok: true };
+  }
+  if ((m = path.match(/^\/med-doses\/(\d+)$/))) { need('step.work'); return doseStatus(Number(m[1]), body.status); }
+  return undefined;
 }
 
 // ───────── 路由 ─────────
@@ -403,6 +645,8 @@ async function handle(method, url, body) {
   if (path === '/login') return login(body);
   if (path === '/me') return { user: ME, portal: portal() };
   if (!ME) throw new DemoError('请先登录', null, 401);
+  const mailHit = handleMail(method, path, q, body);
+  if (mailHit !== undefined) return mailHit;
   if (method === 'GET') {
     if (path === '/clients') return masked(filterList(DATA['/clients'], { q: q.q }, [(r) => r.code, (r) => r.name_zh, (r) => r.name_en, (r) => r.cases.map((c) => c.code)]));
     if (path === '/orgs') {

@@ -12,16 +12,19 @@ import { router as dashRoutes } from './src/routes/dashboard.js';
 import { router as clientRoutes } from './src/routes/clients.js';
 import { router as orgRoutes } from './src/routes/orgs.js';
 import { router as staffRoutes } from './src/routes/staff.js';
+import { router as mailRoutes, inboundRouter } from './src/routes/mail.js';
 import { seed } from './src/db/seed.js';
 
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+// 诊所回信的 webhook 带 base64 附件，单独放宽；其余接口 1mb
+app.use('/api/inbound', express.json({ limit: '40mb' }));
 app.use(express.json({ limit: '1mb' }));
 app.use(detectPortal, loadUser);
 
-app.use('/api', authRoutes);
-app.use('/api', requireUser, caseRoutes, donorRoutes, dashRoutes, clientRoutes, orgRoutes, staffRoutes);
+app.use('/api', authRoutes, inboundRouter);
+app.use('/api', requireUser, caseRoutes, donorRoutes, dashRoutes, clientRoutes, orgRoutes, staffRoutes, mailRoutes);
 app.use('/api', (_req, res) => res.status(404).json({ error: '接口不存在' }));
 
 // 前端：同一个单页，按门户显示不同菜单

@@ -5,6 +5,8 @@ import { esc, dual, fmt, fmtDate, money, toast, modal, opts, pickFile } from '..
 import { CLIENT_SOURCES, CASE_TYPES, CASE_STATUS, CLIENT_CATEGORIES, CHANNELS, COUNTERPARTIES, CYCLE_STATUS } from '../categories.js';
 import { renderSteps, bindSteps } from './steps.js';
 import { can } from '../session.js';
+import { renderMailPanel } from './mail.js';
+import { renderMedsPanel } from './meds.js';
 
 const STAGE_COLS = [
   ['consult', '咨询签约'], ['testing', '检查'], ['retrieval', '取卵周期'], ['donor_egg', '捐卵'], ['freezing', '冻卵'], ['embryo', '胚胎'],
@@ -82,7 +84,7 @@ export async function renderDetail(view, [id], ctx, keep = {}) {
   const d = await api.get(`/cases/${id}`);
   const c = d.case;
   ctx.crumbs('ivf.meqilin', '<a href="/ivf/cases">案例看板</a>', esc(c.code));
-  const tab = keep.tab || 'flow';
+  let tab = keep.tab || 'flow';
   const flow = c.case_type === 'freeze' ? ['Lead', 'Client', 'Closed'] : FLOW;
   const curIdx = flow.indexOf(c.status);
   const next = d.steps.find((s) => s.status === 'todo');
@@ -114,7 +116,8 @@ export async function renderDetail(view, [id], ctx, keep = {}) {
   </div>
   ${missingAll.length ? `<div class="notice red" style="margin-bottom:14px"><b>缺件清单</b>（已到期）：${missingAll.map((s) => `<a href="#step-${s.id}" data-goto="${s.id}">${esc(s.name)}（${s.missing.map((m) => esc(m.label)).join('、')}）</a>`).join('；')}</div>` : ''}
   <div class="tabs" id="tabs">${[['flow', '流程', d.steps.length], ['files', '文件', d.docs.length], ['comms', '沟通记录', d.comms.length], ['money', '财务', d.payments.length],
-    ['match', '匹配', d.cycles.length + d.surrogates.length], ['embryo', '胚胎', d.batches.length]].map(([k, l, n]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${l}<span class="c">${n}</span></button>`).join('')}</div>
+    ['mail', '诊所邮件', d.mail_count ?? ''], ['meds', '打针日历', d.dose_count ?? ''],
+    ['match', '匹配', d.cycles.length + d.surrogates.length], ['embryo', '胚胎', d.batches.length]].map(([k, l, n]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${l}${n === '' ? '' : `<span class="c">${n}</span>`}</button>`).join('')}</div>
   <div id="tab-body"></div>`;
   view.replaceChildren(root);
 
@@ -122,6 +125,9 @@ export async function renderDetail(view, [id], ctx, keep = {}) {
   const show = (t) => {
     root.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
     body.innerHTML = TABS[t](d, ctx);
+    tab = t;
+    if (t === 'mail') renderMailPanel(body.querySelector('#panel'), { case_id: Number(id) }, { onChange: () => reload('mail') }).catch((e) => toast(e.message, true));
+    if (t === 'meds') renderMedsPanel(body.querySelector('#panel'), { case_id: Number(id) }).catch((e) => toast(e.message, true));
   };
   root.querySelector('#tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) show(b.dataset.tab); };
   root.addEventListener('click', (e) => {
@@ -140,6 +146,8 @@ export async function renderDetail(view, [id], ctx, keep = {}) {
 }
 
 const TABS = {
+  mail: () => '<div id="panel"><div class="empty">加载中…</div></div>',
+  meds: () => '<div id="panel"><div class="empty">加载中…</div></div>',
   flow: (d, ctx) => `<div class="row" style="margin-bottom:10px"><span class="muted small">模板：${esc(d.case.template_name)} v${d.case.template_version} · 必传文件没传齐不能勾完成 · 虚线圆点 = 另一边的共享步骤（只读）</span></div>
     ${renderSteps({ steps: d.steps, stages: d.stages, tz: d.case.clinic_tz, me: ctx.me })}`,
 

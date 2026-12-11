@@ -85,6 +85,15 @@
 - 不确定的先进"待归档"（`documents.status = 'unfiled'`）。
 - 每个步骤的 `def.docs` 列出必传文件；`steps-view.js` 一次查完算出缺件清单；必传文件没齐，`completeStep()` 直接拒绝。
 
+### 3.4 诊所邮件与打针日历（migration 003）
+
+- `clinic_messages`：一封邮件一行，`direction` 区分发出 / 收到，`thread_id` 指向会话第一封。挂在案例、捐献者或周期上（三选一），`org_id` 是诊所。
+- 发信的 Reply-To 是 `care+<ref_token>@meqilin.com`；诊所回信经邮件服务商的 inbound webhook 进 `/api/inbound/email`，先按 token 对，对不上再按主题里的编号 + 发件人是不是这家诊所的联系人对。
+- 收到的附件存成 `documents`（`status='unfiled'`，`source_message_id` 记来源），由人归到某一步的必传文件或某个类别，归档时按统一规则改名。
+- `instruction_parses`：用药说明的解析草稿（`engine` = claude / rules，`result` 是 JSON）。AI 用 Claude 的结构化输出（zod schema），失败或没配 key 时退回规则解析。草稿必须人工导入。
+- `med_doses`：导入后的每一针 / 每次就诊，存诊所当地日期、时间和时区，`starts_at` 换算成绝对时间；`calendar_events` 视图加了 `med` 一类。
+- 权限：`mail.send`（给诊所发邮件），上传新附件、归档、解析、导入用 `step.work`，外发敏感文件要 `doc.sensitive`。
+
 ## 4. 流程引擎
 
 ```

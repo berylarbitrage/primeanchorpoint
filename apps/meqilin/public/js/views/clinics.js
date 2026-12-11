@@ -46,7 +46,7 @@ export async function renderList(view, _p, ctx) {
 }
 
 export async function renderDetail(view, [id], ctx) {
-  const { org: o, cases, cycles } = await api.get(`/orgs/${id}`);
+  const { org: o, cases, cycles, donors = [], mail = [] } = await api.get(`/orgs/${id}`);
   ctx.crumbs(`${ctx.portal}.meqilin`, `<a href="/${ctx.portal}/clinics">对接诊所</a>`, esc(o.name));
   view.innerHTML = `<div class="page-head"><div><div class="eyebrow">${esc(ORG_KINDS[o.kind])}</div><h1>${esc(o.name)}</h1>
     <div class="sub">${esc([o.city, COUNTRIES[o.country]].filter(Boolean).join(' · '))} · ${esc(TZ_NAME[o.timezone] || o.timezone)}时间${o.active === false ? ' · <b>已停用</b>' : ''}</div></div>
@@ -63,6 +63,12 @@ export async function renderDetail(view, [id], ctx) {
         ${cases.map((c) => `<a class="item click" href="/ivf/cases/${c.id}"><span class="code" style="min-width:64px">${esc(c.code)}</span><span class="grow">${esc(c.client_name)}<span class="small muted"> · ${esc(CASE_TYPES[c.case_type])}</span></span><span class="pill">${esc(CASE_STATUS[c.status] || c.status)}</span></a>`).join('') || '<div class="empty">暂无</div>'}</div></div>
       <div class="card"><div class="hd"><h2>捐卵 / 捐精周期</h2><span class="muted small">${cycles.length}</span></div><div class="list">
         ${cycles.map((y) => `<a class="item click" href="/donor/cycles/${y.id}"><span class="code" style="min-width:64px">${esc(y.code)}</span><span class="grow">捐献者 ${esc(y.donor_code)}</span><span class="pill">${esc(CYCLE_STATUS[y.status] || y.status)}</span></a>`).join('') || '<div class="empty">暂无</div>'}</div></div>
+      <div class="card"><div class="hd"><h2>对应的捐献者</h2><span class="muted small">${donors.length}</span></div><div class="list">
+        ${donors.map((x) => `<a class="item click" href="/donor/donors/${x.id}"><span class="code" style="min-width:64px">${esc(x.code)}</span><span class="grow small muted">${x.kind === 'egg' ? '捐卵' : '捐精'}</span><span class="pill outline">${esc(x.status)}</span></a>`).join('') || '<div class="empty">暂无</div>'}</div></div>
+      <div class="card"><div class="hd"><h2>最近邮件往来</h2><span class="muted small">${mail.length}</span></div><div class="list">
+        ${mail.map((m) => `<a class="item click" href="${m.case_id ? `/ivf/cases/${m.case_id}` : m.donor_cycle_id ? `/donor/cycles/${m.donor_cycle_id}` : `/donor/donors/${m.donor_id}`}">
+          <span class="pill ${m.direction === 'out' ? 'outline' : 'gold'}">${m.direction === 'out' ? '发出' : '来信'}</span><span class="code" style="min-width:56px">${esc(m.ref || '')}</span>
+          <span class="grow small">${esc(m.subject)}</span>${m.unfiled ? `<span class="pill red">${m.unfiled} 个待归档</span>` : ''}<span class="small muted nowrap">${esc(String(m.created_at).slice(5, 10))}</span></a>`).join('') || '<div class="empty">还没有邮件</div>'}</div></div>
     </div>`;
   view.querySelector('#edit')?.addEventListener('click', () => orgForm(o, () => ctx.refresh()));
 }

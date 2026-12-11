@@ -11,6 +11,11 @@ import { hashPassword } from '../auth.js';
 import { instantiate, latestTemplate, completeStep, createCycleForCase } from '../domain/workflow.js';
 import { storage, standardName } from '../domain/documents.js';
 import { beijingDayRange } from '../domain/time.js';
+import { effectivePerms } from '../auth.js';
+import { sendClinicMail, receiveClinicMail, autoParseIfInstruction, subjectInfo } from '../domain/mail.js';
+import { parseInstruction, importParse } from '../domain/instructions.js';
+import { draftMail } from '../../public/js/mail-templates.js';
+import { simulatedReply } from '../../public/js/demo-replies.js';
 
 const PLACEHOLDER = Buffer.from('%PDF-1.4\n% MeQilin demo placeholder\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
 const day = (n, hh = 18) => new Date(beijingDayRange()[0].getTime() + n * 864e5 + hh * 36e5);
@@ -24,6 +29,59 @@ const CLIENT_INFO = {
   '孙女士': { en: 'Ms. Sun', country: 'CN', phone: '+86 135-0555-0101', source: '网站', notes: '在墨西哥做，用精子库' },
   '吴先生 & 郑女士': { en: 'Wu & Zheng', phone: '+86 186-0555-0190', source: '转介' },
 };
+
+/**
+ * 诊所邮件演示数据（事务外跑：用的是真实的发信 / 收信逻辑，走本地发件箱）
+ *  - C0077：向诊所要 beta 结果 → 诊所回信带附件，等人归档到"验孕"那一步
+ *  - 周期（D045）：问进展 → 诊所回信里有用药说明 → 已解析成打针日历草稿，等人核对导入
+ *  - C0123：用药说明已经导入，打针日历有内容
+ */
+async function seedClinicMail() {
+  const aiWas = config.ai.enabled;
+  config.ai.enabled = false; // 演示数据用规则解析，不调 AI
+  const cs = await one(`SELECT * FROM users WHERE username='cs'`);
+  cs.perms = effectivePerms(cs);
+  const primary = (org) => org.contacts.find((c) => c.primary && c.email) || org.contacts.find((c) => c.email);
+  const orgOf = (id) => one('SELECT * FROM organizations WHERE id=$1', [id]);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date());
+  const backdate = (id, hours) => query(`UPDATE clinic_messages SET created_at = now() - ($2 || ' hours')::interval WHERE id=$1`, [id, String(hours)]);
+
+  const send = async (owner, kind, requested, hoursAgo) => {
+    const info = await subjectInfo(owner);
+    const org = await orgOf(info.clinic_id);
+    const c = primary(org);
+    const draft = draftMail(kind, { ref: info.ref, patient: info.patient, contact: c.name.split(' ')[0], sender: cs.display_name, docs: requested.map((x) => x.label) });
+    const out = await sendClinicMail(undefined, cs, { owner, to: [c.email], kind, requested, ...draft });
+    await backdate(out.id, hoursAgo);
+    const rep = simulatedReply({ ...out, requested }, c, today);
+    const got = await receiveClinicMail(undefined, { from: `${c.name} <${c.email}>`, to: [`care+${out.ref_token}@meqilin.com`], subject: `Re: ${out.subject}`, text: rep.body,
+      attachments: rep.files.map((f) => ({ filename: f.name, contentType: f.mime, content: Buffer.from(f.content) })) });
+    await backdate(got.msg.id, hoursAgo - 20);
+    return { out, got, parse: await autoParseIfInstruction(got) };
+  };
+
+  const c077 = await one(`SELECT id FROM cases WHERE code='C0077'`);
+  const beta = await one(`SELECT id FROM steps WHERE case_id=$1 AND step_key='beta' AND status='todo' ORDER BY attempt_no DESC NULLS LAST LIMIT 1`, [c077.id]);
+  await send({ case_id: c077.id }, 'request_docs', beta ? [{ step_id: beta.id, label: 'beta 结果', cat: 'pregnancy' }] : [], 30);
+
+  const y = await one(`SELECT y.id FROM donor_cycles y JOIN donors d ON d.id=y.donor_id WHERE d.code='D045' ORDER BY y.id DESC LIMIT 1`);
+  await send({ donor_cycle_id: y.id }, 'progress', [], 26);
+
+  // C0123（冻卵）：促排已经开始，用药说明导入过
+  const c123 = await one(`SELECT id FROM cases WHERE code='C0123'`);
+  const md = (add) => { const d = new Date(`${today}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + add); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`; };
+  const p = await parseInstruction(cs, { case_id: c123.id }, { text: [
+    `${md(-6)} - ${md(1)}: Follistim 200 IU subcutaneous at 8:00 PM`,
+    `${md(-6)} - ${md(1)}: Menopur 75 IU subcutaneous at 8:00 PM`,
+    `${md(-2)} - ${md(1)}: Ganirelix 250 mcg subcutaneous at 7:00 AM`,
+    `${md(-1)} 7:30 AM: Monitoring ultrasound + bloodwork`,
+    `${md(2)} 9:00 PM: Trigger – Ovidrel 250 mcg (exactly 9:00 PM, 36 hours before retrieval)`,
+    `${md(4)} 9:00 AM: Egg retrieval (nothing to eat or drink after midnight)`,
+  ].join('\n') });
+  await tx((q) => importParse(q, cs, p.id, p.result.items));
+  await query(`UPDATE med_doses SET status='done', done_at=starts_at, done_by=$2 WHERE case_id=$1 AND starts_at < now()`, [c123.id, cs.id]);
+  config.ai.enabled = aiWas;
+}
 
 export async function seed() {
   await tx(async (q) => {
@@ -270,8 +328,12 @@ export async function seed() {
     await query(`UPDATE cases SET key_dates = jsonb_build_object('retrieval', $2::text) WHERE id=$1`, [c123.id, dateOnly(4)], q);
     await query(`UPDATE cases SET key_dates = jsonb_build_object('beta', $2::text) WHERE id=$1`, [c077.id, dateOnly(5)], q);
     await query(`UPDATE cases SET status='Lead' WHERE id=$1`, [c126.id], q);
+    // 捐献者 ↔ 对接诊所（体检、取卵在哪家做）
+    await query(`UPDATE donors SET clinic_id=$1 WHERE code IN ('D031','D045','D052','D053')`, [sd.id], q);
+    await query(`UPDATE donors SET clinic_id=$1 WHERE clinic_id IS NULL`, [la.id], q);
     void admin;
   });
+  await seedClinicMail();
   console.log('[seed] demo data ready · 登录：cs / meqilin2026（国内客服）  admin / meqilin2026（管理员）');
 }
 

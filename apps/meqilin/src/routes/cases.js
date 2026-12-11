@@ -82,9 +82,11 @@ router.get('/cases/:id', async (req, res) => {
     many(`SELECT * FROM appointments WHERE case_id=$1 ORDER BY starts_at`, [id]),
     many(`SELECT kind, result, decided_on, valid_until FROM clearances WHERE case_id=$1`, [id]),
   ]);
+  const counts = await one(`SELECT (SELECT count(*)::int FROM clinic_messages WHERE case_id=$1) AS mail_count,
+    (SELECT count(*)::int FROM med_doses WHERE case_id=$1) AS dose_count`, [id]);
   const balance = trust.reduce((n, t) => n + (t.kind === 'deposit' ? t.amount_cents : -t.amount_cents), 0);
   res.json({ case: c, stages: template.definition.stages, settingsDef: template.definition.settings,
-    steps, progress: summarize(steps), docs, comms, payments, trust, balance, cycles, surrogates, batches, attempts, appts, clearances });
+    steps, progress: summarize(steps), docs, comms, payments, trust, balance, cycles, surrogates, batches, attempts, appts, clearances, ...counts });
 });
 
 // ───────── 选定捐献者 → 新建捐卵周期，两边联动 ─────────
@@ -131,7 +133,10 @@ router.post('/documents', requirePerm('step.work'), upload.single('file'), async
 });
 
 router.get('/documents/unfiled', async (_req, res) => {
-  res.json(await many(`SELECT d.*, c.code AS case_code FROM documents d LEFT JOIN cases c ON c.id=d.case_id WHERE d.status='unfiled' ORDER BY uploaded_at DESC`));
+  res.json(await many(`SELECT d.*, COALESCE(c.code, y.code, x.code) AS case_code, m.from_addr AS source_from, o.name AS source_org
+    FROM documents d LEFT JOIN cases c ON c.id=d.case_id LEFT JOIN donor_cycles y ON y.id=d.donor_cycle_id LEFT JOIN donors x ON x.id=d.donor_id
+    LEFT JOIN clinic_messages m ON m.id=d.source_message_id LEFT JOIN organizations o ON o.id=m.org_id
+    WHERE d.status='unfiled' ORDER BY uploaded_at DESC`));
 });
 
 router.get('/documents/:id/download', async (req, res) => {

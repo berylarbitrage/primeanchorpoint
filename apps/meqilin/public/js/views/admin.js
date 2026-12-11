@@ -1,6 +1,8 @@
 // 管理员：缺件看板（谁的档案没跟上）、待归档。
 import { api } from '../api.js';
-import { esc, fmt } from '../ui.js';
+import { esc, fmt, toast } from '../ui.js';
+import { can } from '../session.js';
+import { fileDoc } from './mail.js';
 import { CASE_TYPES } from '../categories.js';
 
 export async function renderBoard(view, _p, ctx) {
@@ -19,8 +21,19 @@ export async function renderBoard(view, _p, ctx) {
 export async function renderUnfiled(view, _p, ctx) {
   ctx.crumbs('ivf.meqilin', '待归档');
   const rows = await api.get('/documents/unfiled');
-  view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Inbox</div><h1>待归档</h1><div class="sub">不确定放哪的文件先放这里，由主管归类</div></div></div>
-  <div class="card"><table class="tbl"><thead><tr><th>文件</th><th>案例</th><th>上传时间</th></tr></thead><tbody>
-  ${rows.map((r) => `<tr><td class="mono"><a href="/api/documents/${r.id}/download" target="_blank">${esc(r.file_name)}</a></td><td class="code">${esc(r.case_code || '')}</td><td>${fmt(r.uploaded_at)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">没有待归档的文件</td></tr>'}
+  view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Inbox</div><h1>待归档</h1><div class="sub">诊所邮件发来的附件、不确定放哪的文件都在这里，点"归档"放进对应的步骤或类别</div></div></div>
+  <div class="card"><table class="tbl"><thead><tr><th>文件</th><th>编号</th><th>来源</th><th>时间</th><th></th></tr></thead><tbody>
+  ${rows.map((r) => `<tr><td class="mono"><a href="/api/documents/${r.id}/download" target="_blank">${esc(r.file_name)}</a></td><td class="code">${esc(r.case_code || '')}</td>
+    <td class="small">${r.source_org ? `诊所邮件 · ${esc(r.source_org)}` : '手动上传'}</td><td>${fmt(r.uploaded_at)}</td>
+    <td>${can('step.work') ? `<button class="btn sm" data-file="${r.id}">归档</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">没有待归档的文件</td></tr>'}
   </tbody></table></div>`;
+  view.onclick = async (e) => {
+    const b = e.target.closest('[data-file]'); if (!b) return;
+    const r = rows.find((x) => x.id === Number(b.dataset.file));
+    const owner = { case_id: r.case_id, donor_id: r.donor_id, donor_cycle_id: r.donor_cycle_id };
+    try {
+      const mctx = await api.get(`/clinic-mail/context?${Object.entries(owner).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join('&')}`);
+      fileDoc(r.id, mctx, () => renderUnfiled(view, _p, ctx));
+    } catch (err) { toast(err.message, true); }
+  };
 }

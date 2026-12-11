@@ -14,5 +14,19 @@ export const config = {
     donor: (process.env.DONOR_HOSTS || 'donor.meqilin.com').split(','),
   },
   sessionDays: 7,
+  // 给诊所发邮件：SMTP_URL 形如 smtps://user:pass@smtp.example.com:465。不配就进本地发件箱（data/outbox/*.eml），不真发。
+  mail: {
+    smtpUrl: process.env.SMTP_URL || '',
+    from: process.env.MAIL_FROM || 'MeQilin Care Team <care@meqilin.com>',
+    // 回信地址：care+<token>@meqilin.com。对方回信由邮件服务商（Mailgun / SendGrid / Postmark 的 inbound）转发到 /api/inbound/email
+    replyLocal: process.env.MAIL_REPLY_LOCAL || 'care',
+    replyDomain: process.env.MAIL_REPLY_DOMAIN || 'meqilin.com',
+    inboundKey: process.env.INBOUND_KEY || '',
+  },
+  // AI 解析用药说明：有 ANTHROPIC_API_KEY 就用 Claude，没有就用内置规则（只认常见英文格式）
+  ai: {
+    enabled: Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) && process.env.MQ_AI !== 'off',
+    model: process.env.MQ_AI_MODEL || 'claude-opus-5-5',
+  },
   publicDir: path.join(root, 'public'),
 };

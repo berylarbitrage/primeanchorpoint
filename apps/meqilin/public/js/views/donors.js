@@ -4,6 +4,8 @@ import { can } from '../session.js';
 import { esc, dual, fmt, fmtDate, money, toast, modal, opts } from '../ui.js';
 import { DONOR_STATUS, CYCLE_STATUS, ALL_CATEGORIES } from '../categories.js';
 import { renderSteps, bindSteps } from './steps.js';
+import { renderMailPanel } from './mail.js';
+import { renderMedsPanel } from './meds.js';
 
 const kindPill = (k) => `<span class="pill ${k === 'egg' ? 'gold' : 'blue'}">${k === 'egg' ? '卵' : '精'}</span>`;
 const dStatus = (s) => `<span class="pill ${s === 'Candidate' ? '' : s === 'Active Donor' ? 'gold' : ['Disqualified', 'Paused', 'Retired'].includes(s) ? 'red' : 'grey'}">${esc(DONOR_STATUS[s] || s)}</span>`;
@@ -96,8 +98,23 @@ export async function renderDonor(view, [id], ctx) {
     <span class="code">${esc(y.code)}</span><div class="grow small">${y.match_target === 'ip' ? `IP 案例 ${esc(y.case_code)}` : y.match_target === 'bank' ? `蛋库 · ${esc(y.bank)}` : '入库'}<div class="muted">${fmtDate(String(y.opened_at).slice(0, 10))} 开始</div></div>
     <span class="pill ${y.status === 'Closed' ? '' : y.status === 'Cancelled' ? 'grey' : 'gold'}">${esc(CYCLE_STATUS[y.status])}</span></a>`).join('') : '<div class="empty">还没有周期</div>'}</div></div>
     <div class="card"><div class="hd"><h2>文件</h2><span class="muted small">${d.docs.length}</span></div><div class="list">${d.docs.slice(0, 12).map((f) => `<a class="item click" href="/api/documents/${f.id}/download" target="_blank"><span class="mono grow small">${esc(f.file_name)}</span>${f.sensitive ? '🔒' : ''}</a>`).join('') || '<div class="empty">暂无</div>'}</div></div></div></div>`;
+  root.insertAdjacentHTML('beforeend', panels());
   view.replaceChildren(root);
   bindSteps(root.querySelector('#steps'), { me: ctx.me, reload });
+  mountPanels(root, { donor_id: Number(id) });
+}
+
+// 诊所邮件 + 打针日历（捐献者页包含她所有周期的）
+const panels = () => `<div class="tabs" id="ptabs" style="margin-top:26px"><button data-p="mail" class="on">诊所邮件</button><button data-p="meds">打针日历</button></div><div id="panel"></div>`;
+function mountPanels(root, owner) {
+  const el = root.querySelector('#panel');
+  const show = (p) => {
+    root.querySelectorAll('#ptabs button').forEach((b) => b.classList.toggle('on', b.dataset.p === p));
+    el.onclick = null;
+    (p === 'mail' ? renderMailPanel(el, owner) : renderMedsPanel(el, owner)).catch((e) => toast(e.message, true));
+  };
+  root.querySelector('#ptabs').onclick = (e) => { const b = e.target.closest('button'); if (b) show(b.dataset.p); };
+  show('mail');
 }
 
 // ───────── 周期详情 ─────────
@@ -116,7 +133,7 @@ export async function renderCycle(view, [id], ctx) {
       <div class="name"><a href="/donor/donors/${y.donor_id}">捐献者 ${esc(y.donor_code)}</a></div></div>
     <div><div class="k">匹配对象</div><div class="v">${y.match_target === 'ip' ? `<a href="/ivf/cases/${y.case_id}" class="code">${esc(y.case_code)}</a> <span class="tag-side ivf">ivf</span>` : y.match_target === 'bank' ? esc(y.bank) : '捐精入库'}</div>
       ${y.match_target === 'ip' ? `<div class="small muted">IP 协调员：${esc(y.ip_coordinator || '')}</div><div class="small muted">不显示客户隐私信息</div>` : ''}</div>
-    <div><div class="k">诊所</div><div class="v small">${esc(y.clinic || '—')}</div><div class="k" style="margin-top:10px">设置</div><div class="v small">${y.settings.travel === 'yes' ? '需要出行' : y.kind === 'egg' ? '本地' : '—'}</div></div>
+    <div><div class="k">诊所</div><div class="v small">${y.clinic_id ? `<a href="/donor/clinics/${y.clinic_id}">${esc(y.clinic)}</a>` : '—'}</div><div class="k" style="margin-top:10px">设置</div><div class="v small">${y.settings.travel === 'yes' ? '需要出行' : y.kind === 'egg' ? '本地' : '—'}</div></div>
     <div><div class="k">状态</div><div class="v"><span class="pill ${y.status === 'Cancelled' ? 'grey' : 'gold'}">${esc(CYCLE_STATUS[y.status])}</span></div></div>
     <div><div class="k">进度 ${d.progress.done}/${d.progress.total}</div><div class="progress" style="margin-top:6px"><i style="width:${(d.progress.done / d.progress.total) * 100}%"></i></div></div>
   </div><div style="padding:4px 22px 18px"><div class="stepper">${flow.map((s, i) => `<div class="s ${i < cur ? 'done' : i === cur ? 'cur' : ''}">${esc(CYCLE_STATUS[s])}<span class="en">${s}</span></div>`).join('')}</div></div></div>
@@ -128,7 +145,9 @@ export async function renderCycle(view, [id], ctx) {
     ${y.kind === 'sperm' ? `<div class="card"><div class="hd"><h2>精子库存</h2></div><table class="tbl"><thead><tr><th>取精日</th><th class="num">份数</th><th class="num">已分配</th><th>状态</th></tr></thead><tbody>
       ${d.lots.map((l) => `<tr><td>${fmtDate(l.collected_on)}</td><td class="num">${l.vials}</td><td class="num">${l.allocated}</td><td><span class="pill ${l.status === 'quarantine' ? 'amber' : ''}">${{ quarantine: '隔离中', released: '已放行', allocated: '已分配', used: '已使用', discarded: '已销毁' }[l.status]}</span></td></tr>`).join('')}</tbody></table></div>` : ''}
   </div></div>`;
+  root.insertAdjacentHTML('beforeend', panels());
   view.replaceChildren(root);
   bindSteps(root.querySelector('#steps'), { me: ctx.me, reload });
+  mountPanels(root, { donor_cycle_id: Number(id) });
 }
 void fmt; void ALL_CATEGORIES;

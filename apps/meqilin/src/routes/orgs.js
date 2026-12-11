@@ -20,13 +20,19 @@ router.get('/orgs/:id', async (req, res) => {
   const id = Number(req.params.id);
   const org = await one('SELECT * FROM organizations WHERE id=$1', [id]);
   if (!org) return res.status(404).json({ error: '机构不存在' });
-  const [cases, cycles] = await Promise.all([
+  const [cases, cycles, donors, mail] = await Promise.all([
     many(`SELECT c.id, c.code, c.case_type, c.status, cl.name_zh AS client_name FROM cases c JOIN clients cl ON cl.id=c.client_id
           WHERE c.clinic_id=$1 ORDER BY c.code DESC`, [id]),
     many(`SELECT y.id, y.code, y.status, d.code AS donor_code FROM donor_cycles y JOIN donors d ON d.id=y.donor_id
           WHERE y.clinic_id=$1 OR y.bank_org_id=$1 ORDER BY y.id DESC`, [id]),
+    many(`SELECT id, code, kind, status FROM donors WHERE clinic_id=$1 ORDER BY code`, [id]),
+    many(`SELECT m.id, m.direction, m.subject, m.status, m.created_at, m.case_id, m.donor_id, m.donor_cycle_id,
+                 COALESCE(c.code, y.code, d.code) AS ref,
+                 (SELECT count(*)::int FROM clinic_message_files f JOIN documents x ON x.id=f.document_id WHERE f.message_id=m.id AND x.status='unfiled') AS unfiled
+          FROM clinic_messages m LEFT JOIN cases c ON c.id=m.case_id LEFT JOIN donor_cycles y ON y.id=m.donor_cycle_id LEFT JOIN donors d ON d.id=m.donor_id
+          WHERE m.org_id=$1 ORDER BY m.id DESC LIMIT 30`, [id]),
   ]);
-  res.json({ org, cases, cycles });
+  res.json({ org, cases, cycles, donors, mail });
 });
 
 router.post('/orgs', requirePerm('clinic.edit'), async (req, res) => {
