@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { esc, toast, fmt } from '../ui.js';
 import { MEETING_METHODS, METHOD_ZH } from '../services.js';
 import { tv } from '../public-donor.js';
-import { slotPicker } from '../slot-picker.js';
+import { slotPicker, tzLabel } from '../slot-picker.js';
 
 const LABEL = { age: '年龄', height_cm: '身高', weight_kg: '体重', bmi: 'BMI', blood: '血型', ethnicity: '族裔', eyes: '眼睛', hair: '头发', education: '学历', amh: 'AMH', afc: 'AFC' };
 const val = (p, k) => {
@@ -90,8 +90,8 @@ function detail(pv, d, again) {
       <div class="small muted">"有过成功捐献"表示之前的周期有过怀孕记录，不代表您周期的结果。AMH / AFC 是筛查时的数值，医生会结合最新检查判断。</div></div></div>
     <form class="card" id="ask"><div class="hd"><div><h2>请顾问介绍这位</h2><div class="small muted">选一个会议时间，顾问会准备这位捐卵者的照片和更详细的资料</div></div></div><div class="bd stack">
       <div class="grid g2"><label class="field"><span>方式</span><select class="input" name="method">${MEETING_METHODS.map((k) => `<option value="${k}" ${k === 'wechat' ? 'selected' : ''}>${esc(METHOD_ZH[k])}</option>`).join('')}</select></label>
-        <label class="field"><span>时区</span><input class="input" name="tz" value="${esc(myTz())}" readonly></label></div>
-      <div class="field"><span>选一个时间（按您的时区，每次约 30 分钟）</span><div class="slots" id="ask-slots"><div class="muted">正在加载顾问的空闲时间…</div></div></div>
+        <div class="field"><span>时区（按您的手机 / 电脑）</span><input type="hidden" name="tz" value="${esc(myTz())}"><div class="input tz-show">${esc(tzLabel(myTz()))}</div></div></div>
+      <div class="field"><span>选一个顾问有空的时间 <small class="muted">已换算成您的时区，每次约 30 分钟。</small></span><div class="slots" id="ask-slots"><div class="muted">正在加载顾问的空闲时间…</div></div></div>
       <label class="row small" style="gap:6px"><input type="checkbox" name="any_time"> 这些时间都不合适，请顾问和我约</label>
       <label class="field"><span>想特别问的（选填）</span><textarea class="input" name="note" rows="2" maxlength="1000" placeholder="比如：家族病史、学历细节、能不能看照片"></textarea></label>
       <div><button class="btn">提交</button></div></div></form>`;

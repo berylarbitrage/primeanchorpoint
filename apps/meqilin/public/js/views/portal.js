@@ -11,7 +11,7 @@ import { phoneField, readPhone, addressFields, readAddress, bindAddresses, langP
 import { copy } from './people-form.js';
 import { donorHome } from './portal-donor.js';
 import { library } from './portal-library.js';
-import { slotPicker } from '../slot-picker.js';
+import { slotPicker, tzLabel } from '../slot-picker.js';
 
 const STAGE_ZH = { consult: '咨询签约', testing: '检查', retrieval: '取卵周期', donor_egg: '捐卵', freezing: '冻卵', embryo: '胚胎', surrogacy: '代孕', transfer: '移植怀孕', birth: '出生回家', closing: '结案' };
 const STATUS_ZH = { Lead: '咨询中', Client: '已签约', Matched: '已匹配', Pregnant: '已怀孕', Delivered: '已出生', 'Baby Home': '已回家', Closed: '已结案', 'On Hold': '暂停' };
@@ -190,8 +190,8 @@ async function meetings(pv, again) {
     <form class="card" id="mf"><div class="hd"><h2>约一次会议</h2><span class="muted small">直接选顾问的空闲时间，约好后链接会出现在上面</span></div><div class="bd stack">
       <label class="field"><span>想聊什么</span><input class="input" name="topic" maxlength="200" placeholder="比如：看一下检查结果、下一步怎么安排" required></label>
       <div class="grid g2"><label class="field"><span>方式</span><select class="input" name="method">${MEETING_METHODS.map((k) => `<option value="${k}" ${k === 'wechat' ? 'selected' : ''}>${esc(METHOD_ZH[k])}</option>`).join('')}</select></label>
-        <label class="field"><span>时区</span><input class="input" name="tz" value="${esc(tz)}" readonly></label></div>
-      <div class="field"><span>选一个时间（按您的时区，每次约 30 分钟）</span><div class="slots" id="m-slots"><div class="muted">正在加载顾问的空闲时间…</div></div></div>
+        <div class="field"><span>时区（按您的手机 / 电脑）</span><input type="hidden" name="tz" value="${esc(tz)}"><div class="input tz-show">${esc(tzLabel(tz))}</div></div></div>
+      <div class="field"><span>选一个顾问有空的时间 <small class="muted">已换算成您的时区，每次约 30 分钟。</small></span><div class="slots" id="m-slots"><div class="muted">正在加载顾问的空闲时间…</div></div></div>
       <details class="small"><summary>这些时间都不合适？自己提时间</summary><div class="grid g3" style="margin-top:8px">${[0, 1, 2].map((i) => `<input class="input" type="datetime-local" name="slot${i}" step="900">`).join('')}</div></details>
       <label class="row small" style="gap:6px"><input type="checkbox" name="any_time"> 什么时候都行，客服来约</label>
       <div><button class="btn">提交</button></div></div></form>

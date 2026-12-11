@@ -13,7 +13,7 @@ import { currentPath, go } from '../router.js';
 import { COUNTRY_LIST, LANGUAGES } from '../intl.js';
 import { SERVICES, SERVICE, SITE_LANGS, MEETING_METHODS } from '../services.js';
 import { DETAIL, FAQ, COSTS, ABOUT } from '../site-content.js';
-import { slotPicker as picker0 } from '../slot-picker.js';
+import { slotPicker as picker0, tzLabel } from '../slot-picker.js';
 
 const RECRUIT = 'https://donor.meiqilin.com';
 const LANG_KEY = 'mq_site_lang';
@@ -47,9 +47,9 @@ const T = {
     email: '邮箱（收确认邮件）', phone: '电话（带国家区号）', wechat: '微信号', whatsapp: 'WhatsApp', contactHint: '邮箱、电话、微信至少填一个',
     age: '年龄', ivf_before: '做过试管吗', yes: '做过', no: '没有', frozen: '已经冻好的', none: '没有', eggs: '卵子', embryos: '胚胎',
     start: '打算什么时候开始', asap: '越快越好', m3: '3 个月内', m6: '半年内', later: '还早，先了解', note: '想说的话', notePh: '比如之前的检查结果、特别关心的问题',
-    method: '会议方式', methods: { zoom: 'Zoom 视频', wechat: '微信视频', phone: '电话' }, tz: '您的时区', topic: '想聊什么',
-    pickSlot: '选一个时间（按您的时区显示，每次约 30 分钟）', loadingSlots: '正在加载顾问的空闲时间…', noSlots: '最近两周顾问的时间都约满了，请在下面提几个您方便的时间。',
-    chosen: '已选', noneFit: '这些时间都不合适？', propose: '我自己提几个时间', backToSlots: '← 回到顾问的空闲时间', slots: '方便的时间（最多 3 个）', anyTime: '什么时候都行，顾问来约',
+    method: '会议方式', methods: { zoom: 'Zoom 视频', wechat: '微信视频', phone: '电话' }, tz: '您的时区', topic: '想先聊什么（选填）', topicPh: '比如：捐卵加代孕的流程、大概要多长时间',
+    pickSlot: '选一个顾问有空的时间', slotNote: '已换算成您的时区，每次约 30 分钟。', loadingSlots: '正在加载顾问的空闲时间…', noSlots: '最近两周顾问的时间都约满了，请提几个您方便的时间，我们来安排。',
+    chosen: '已选', noneFit: '这些时间都不方便？', propose: '告诉我们您方便的时间', backToSlots: '← 回到顾问的空闲时间', slots: '方便的时间（最多 3 个）', anyTime: '什么时候都行，顾问来约',
     aboutDonor: (c) => `想了解捐卵者 ${c}`,
     consent: '我同意美麒麟用这些信息联系我，安排这次咨询。', submit: '提交预约', sending: '提交中…',
     doneTitle: '预约好了，谢谢！', doneRef: (ref) => `咨询编号 ${ref}`, doneSlot: '您选的时间', doneAsk: '顾问会在 1 个工作日内通过您留的联系方式确认时间。', doneMail: '确认邮件已发到您的邮箱，里面有下面这个链接。',
@@ -88,9 +88,9 @@ const T = {
     email: 'Email (for confirmation)', phone: 'Phone (with country code)', wechat: 'WeChat ID', whatsapp: 'WhatsApp', contactHint: 'At least one of email, phone or WeChat',
     age: 'Age', ivf_before: 'Done IVF before?', yes: 'Yes', no: 'No', frozen: 'Already frozen', none: 'None', eggs: 'Eggs', embryos: 'Embryos',
     start: 'When would you like to start?', asap: 'As soon as possible', m3: 'Within 3 months', m6: 'Within 6 months', later: 'Just exploring', note: 'Anything else', notePh: 'Past test results, questions you care about…',
-    method: 'How to meet', methods: { zoom: 'Zoom video', wechat: 'WeChat video', phone: 'Phone' }, tz: 'Your time zone', topic: 'What would you like to talk about?',
-    pickSlot: 'Pick a time (shown in your time zone, about 30 minutes)', loadingSlots: 'Loading open advisor times…', noSlots: 'Our advisors are fully booked for the next two weeks — please suggest times below.',
-    chosen: 'Selected', noneFit: 'None of these work?', propose: 'Suggest my own times', backToSlots: '← Back to open times', slots: 'Times that work (up to 3)', anyTime: 'Any time — have an advisor suggest one',
+    method: 'How to meet', methods: { zoom: 'Zoom video', wechat: 'WeChat video', phone: 'Phone' }, tz: 'Your time zone', topic: 'What would you like to cover first? (optional)', topicPh: 'e.g. how donor-egg surrogacy works and how long it takes',
+    pickSlot: 'Choose an open advisor time', slotNote: 'Shown in your time zone · about 30 minutes.', loadingSlots: 'Loading open advisor times…', noSlots: 'Our advisors are fully booked for the next two weeks — please suggest times below.',
+    chosen: 'Selected', noneFit: 'None of these work for you?', propose: 'Tell us when you’re free', backToSlots: '← Back to open times', slots: 'Times that work (up to 3)', anyTime: 'Any time — have an advisor suggest one',
     aboutDonor: (c) => `Interested in donor ${c}`,
     consent: 'I agree that MeQilin may contact me about this consultation.', submit: 'Book', sending: 'Sending…',
     doneTitle: 'You’re booked — thank you!', doneRef: (ref) => `Reference ${ref}`, doneSlot: 'Your time', doneAsk: 'An advisor will confirm a time within one business day.', doneMail: 'A confirmation email with the link below is on its way.',
@@ -129,9 +129,9 @@ const T = {
     email: 'Correo (para la confirmación)', phone: 'Teléfono (con código de país)', wechat: 'WeChat', whatsapp: 'WhatsApp', contactHint: 'Al menos correo, teléfono o WeChat',
     age: 'Edad', ivf_before: '¿Ha hecho FIV?', yes: 'Sí', no: 'No', frozen: 'Ya congelados', none: 'Nada', eggs: 'Óvulos', embryos: 'Embriones',
     start: '¿Cuándo quiere empezar?', asap: 'Lo antes posible', m3: 'En 3 meses', m6: 'En 6 meses', later: 'Solo me informo', note: 'Algo más', notePh: 'Resultados previos, dudas importantes…',
-    method: 'Cómo reunirnos', methods: { zoom: 'Video por Zoom', wechat: 'Video por WeChat', phone: 'Teléfono' }, tz: 'Su zona horaria', topic: '¿De qué quiere hablar?',
-    pickSlot: 'Elija un horario (en su zona horaria, unos 30 minutos)', loadingSlots: 'Cargando horarios libres…', noSlots: 'Las asesoras no tienen horarios libres en las próximas dos semanas; proponga horarios abajo.',
-    chosen: 'Elegido', noneFit: '¿Ninguno le funciona?', propose: 'Proponer mis horarios', backToSlots: '← Volver a los horarios libres', slots: 'Horarios posibles (hasta 3)', anyTime: 'Cualquier hora: que la asesora proponga',
+    method: 'Cómo reunirnos', methods: { zoom: 'Video por Zoom', wechat: 'Video por WeChat', phone: 'Teléfono' }, tz: 'Su zona horaria', topic: '¿De qué le gustaría hablar primero? (opcional)', topicPh: 'p. ej., cómo funciona la subrogación con óvulos donados y cuánto tarda',
+    pickSlot: 'Elija un horario libre de una asesora', slotNote: 'Mostrado en su zona horaria · unos 30 minutos.', loadingSlots: 'Cargando horarios libres…', noSlots: 'Las asesoras no tienen horarios libres en las próximas dos semanas; proponga horarios abajo.',
+    chosen: 'Elegido', noneFit: '¿Ninguno le conviene?', propose: 'Díganos cuándo puede', backToSlots: '← Volver a los horarios libres', slots: 'Horarios posibles (hasta 3)', anyTime: 'Cualquier hora: que la asesora proponga',
     aboutDonor: (c) => `Me interesa la donante ${c}`,
     consent: 'Acepto que MeQilin me contacte sobre esta consulta.', submit: 'Agendar', sending: 'Enviando…',
     doneTitle: '¡Listo, gracias!', doneRef: (ref) => `Referencia ${ref}`, doneSlot: 'Su horario', doneAsk: 'Una asesora confirmará el horario en un día hábil.', doneMail: 'Le enviamos un correo de confirmación con el enlace de abajo.',
@@ -161,6 +161,7 @@ const X = {
     q: {
       who: ['您是', [['single_f', '单身女性'], ['couple_mf', '夫妻 / 男女伴侣'], ['couple_ff', '两位女性伴侣'], ['couple_mm', '两位男性伴侣'], ['single_m', '单身男性']]],
       goal: ['现在最想做的是', [['preserve', '先把卵子保存起来，暂时不要孩子'], ['child', '想要孩子']]],
+      ageFF: '提供卵子的一方的年龄',
       age: ['准妈妈的年龄', [['u35', '35 岁以下'], ['35', '35–39 岁'], ['40', '40–44 岁'], ['45', '45 岁及以上']]],
       carry: ['准妈妈能自己怀孕吗', [['can', '可以'], ['cannot', '身体原因不能，或医生不建议'], ['unsure', '不确定']]],
       frozen: ['现在有冻好的', [['none', '没有'], ['eggs', '卵子'], ['embryos', '胚胎']]],
@@ -196,6 +197,7 @@ const X = {
     q: {
       who: ['You are', [['single_f', 'A single woman'], ['couple_mf', 'A couple (woman and man)'], ['couple_ff', 'Two women'], ['couple_mm', 'Two men'], ['single_m', 'A single man']]],
       goal: ['Right now you’d like to', [['preserve', 'Preserve eggs — no baby yet'], ['child', 'Have a baby']]],
+      ageFF: 'Age of the partner providing the eggs',
       age: ['Intended mother’s age', [['u35', 'Under 35'], ['35', '35–39'], ['40', '40–44'], ['45', '45 or older']]],
       carry: ['Can the intended mother carry a pregnancy?', [['can', 'Yes'], ['cannot', 'No, or her physician advises against it'], ['unsure', 'Not sure']]],
       frozen: ['Do you already have frozen', [['none', 'Nothing'], ['eggs', 'Eggs'], ['embryos', 'Embryos']]],
@@ -231,6 +233,7 @@ const X = {
     q: {
       who: ['Usted es', [['single_f', 'Mujer soltera'], ['couple_mf', 'Pareja (mujer y hombre)'], ['couple_ff', 'Dos mujeres'], ['couple_mm', 'Dos hombres'], ['single_m', 'Hombre soltero']]],
       goal: ['Ahora quiere', [['preserve', 'Preservar óvulos, sin bebé por ahora'], ['child', 'Tener un bebé']]],
+      ageFF: 'Edad de quien aporta los óvulos',
       age: ['Edad de la madre de intención', [['u35', 'Menos de 35'], ['35', '35–39'], ['40', '40–44'], ['45', '45 o más']]],
       carry: ['¿Puede la madre de intención llevar un embarazo?', [['can', 'Sí'], ['cannot', 'No, o su médico no lo recomienda'], ['unsure', 'No sé']]],
       frozen: ['¿Ya tiene congelados', [['none', 'Nada'], ['eggs', 'Óvulos'], ['embryos', 'Embriones']]],
@@ -466,7 +469,7 @@ async function planPage(el, t, lang) {
     const done = qs.every((k) => a[k]);
     const adv = done ? planAdvice(a) : null;
     el.innerHTML = `<section class="site-sec page-head"><div class="site-wrap narrow"><h1 class="site-h1">${esc(t.planTitle)}</h1><p class="lead">${esc(t.planLead)}</p>
-      <div class="quiz">${qs.map((k, i) => { const [label, opts] = t.q[k]; return `<div class="qz"><div class="qz-h"><span class="qz-n">${i + 1}</span>${esc(label)}</div>
+      <div class="quiz">${qs.map((k, i) => { const [label0, opts] = t.q[k]; const label = k === 'age' && a.who === 'couple_ff' ? t.q.ageFF : label0; return `<div class="qz"><div class="qz-h"><span class="qz-n">${i + 1}</span>${esc(label)}</div>
         <div class="qz-opts">${opts.map(([v, l]) => `<button type="button" data-q="${k}" data-v="${v}" class="${a[k] === v ? 'on' : ''}">${esc(l)}</button>`).join('')}</div></div>`; }).join('')}</div>
       ${adv ? `<div class="plan-out" id="plan-out"><h2>${esc(t.planResult)}</h2>
         <div class="plan-cards">${adv.keys.map((k) => `<div class="plan-card"><div class="svc-ico">${SERVICE[k].icon}</div><b>${esc(SERVICE[k][lang].name)}</b><span>${esc(SERVICE[k][lang].short)}</span>
@@ -548,13 +551,13 @@ async function consultPage(el, t, lang, pre) {
         <span><b>${esc(s[lang].name)}</b><small>${esc(s[lang].short)}</small></span></label>`).join('')}</div></fieldset>
       <fieldset><legend>2 · ${esc(t.s4)}</legend>
         <div class="g2"><div class="field"><span>${esc(t.method)}</span>${radios('method', MEETING_METHODS.map((k) => [k, t.methods[k]]), lang === 'zh' ? 'wechat' : 'zoom')}</div>
-          <label class="field"><span>${esc(t.tz)}</span><select class="input" name="tz">${tzs.map((z) => `<option value="${z}" ${z === tz ? 'selected' : ''}>${esc(z.replace(/_/g, ' '))}</option>`).join('')}</select></label></div>
-        <div id="pick-wrap"><div class="field"><span>${esc(t.pickSlot)}</span><div id="slots" class="slots"><div class="muted">${esc(t.loadingSlots)}</div></div></div>
-          <div class="small">${esc(t.noneFit)} <a href="#" id="to-propose">${esc(t.propose)}</a></div></div>
+          <label class="field"><span>${esc(t.tz)}</span><select class="input" name="tz">${tzs.map((z) => `<option value="${z}" ${z === tz ? 'selected' : ''}>${esc(tzLabel(z, LOCALE[lang]))}</option>`).join('')}</select></label></div>
+        <label class="field"><span>${esc(t.topic)}</span><input class="input" name="topic" maxlength="200" placeholder="${esc(t.topicPh)}"></label>
+        <div id="pick-wrap"><div class="field"><span>${esc(t.pickSlot)} <small class="muted">${esc(t.slotNote)}</small></span><div id="slots" class="slots"><div class="muted">${esc(t.loadingSlots)}</div></div></div>
+          <div class="small slot-alt">${esc(t.noneFit)} <a href="#" id="to-propose">${esc(t.propose)}</a></div></div>
         <div id="propose" hidden><div class="small"><a href="#" id="to-slots">${esc(t.backToSlots)}</a></div>
           <div class="field"><span>${esc(t.slots)}</span><div class="g3">${[0, 1, 2].map((i) => `<input class="input" type="datetime-local" name="slot${i}" step="900">`).join('')}</div></div>
-          <label class="row small" style="gap:8px"><input type="checkbox" name="any_time"> ${esc(t.anyTime)}</label></div>
-        <label class="field"><span>${esc(t.topic)}</span><input class="input" name="topic" maxlength="200"></label></fieldset>
+          <label class="row small" style="gap:8px"><input type="checkbox" name="any_time"> ${esc(t.anyTime)}</label></div></fieldset>
       <fieldset><legend>3 · ${esc(t.s2)}</legend>
         <div class="g3">${lang === 'zh' ? zh + en : en + zh}</div>
         <div class="g3"><div class="field"><span>${esc(t.sex)}</span>${radios('sex', [['F', t.female], ['M', t.male]])}</div>
