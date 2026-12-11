@@ -248,7 +248,7 @@ async function doSearch(){
       html+='<div class="sec" data-kind="emp"><div class="sec-title">👷 员工档案（'+emps.length+'）</div>';
       html+=emps.map(e=>`<div class="rec emp">
         <div class="ktags"><span class="ktag emp">👷 员工档案</span>${tcTag(e.timeclock_code)}</div>
-        <div class="nm">${esc([e.first_name,e.last_name].filter(Boolean).join(' ')||'—')}</div>
+        <div class="nm">${esc([e.first_name,e.middle_name,e.last_name].filter(Boolean).join(' ')||'—')}${empRenameBtn(e.id,0)}</div>
         <div class="meta">
           ${kv('员工编号',e.employee_id)} ${kv('电话',e.phone)} ${kv('邮箱',e.email)}
           ${kv('备用电话',(e.extra_phones||[]).join('、'))} ${kv('备用邮箱',(e.extra_emails||[]).join('、'))}
@@ -445,12 +445,14 @@ function appCardInner(a) {
   const addr = [a.address1, a.address2, [a.city, a.state, a.zip].filter(Boolean).join(', ')].filter(Boolean).join(', ');
   const le = a.linked_employee;
   const editBtn = `<button onclick="editApplicantInfo(${a.id})" title="核对证件后直接更正这个人的资料（姓名 / 电话 / 邮箱 / 职位 / 地址）" style="margin-left:6px;padding:2px 8px;font-size:11px;border:1px solid #cbd5e1;background:#fff;border-radius:6px;cursor:pointer;vertical-align:middle">✎ 改资料</button>`;
+  // 只有 admin 能直接改员工档案上的正式姓名
+  const renameBtn = le ? empRenameBtn(le.id, a.id) : '';
   // 申请里的名字是工人自己填的, 可能拼错; 档案里改过名不会回写历史记录 → 这里标注清楚
   const nameLine = (le && appNameMismatch(a))
-    ? `<div class="nm">${esc(le.name)} <span style="font-size:12px;font-weight:600;color:#b45309">（档案正式姓名）</span></div>
+    ? `<div class="nm">${esc(le.name)} <span style="font-size:12px;font-weight:600;color:#b45309">（档案正式姓名）</span>${renameBtn}</div>
        <div style="font-size:12px;color:#64748b;margin-top:2px">工人提交时填的是：<b>${esc(a.name || '—')}</b>
          <button onclick="syncApplicantName(${a.id}, ${le.id}, this)" style="margin-left:6px;padding:2px 8px;font-size:11px;border:1px solid #cbd5e1;background:#fff;border-radius:6px;cursor:pointer">用档案名更正</button>${editBtn}</div>`
-    : `<div class="nm">${esc(a.name || '—')}${editBtn}</div>`;
+    : `<div class="nm">${esc(a.name || '—')}${editBtn}${renameBtn}</div>`;
   return `${appTagsHtml(a)}${nameLine}
     <div class="meta">
       ${kv('电话', a.phone)} ${kv('邮箱', a.email)} ${kv('职位', a.position)}
@@ -631,6 +633,62 @@ async function saveApplicantInfo(id) {
     pcToast(e.message || '保存失败', 'err');
     if (btn) { btn.disabled = false; btn.textContent = '保存'; }
   }
+}
+
+// ══════ admin: 直接改员工档案上的正式姓名 ══════
+function empRenameBtn(empId, subId) {
+  if ((window._pcMe || {}).role !== 'admin') return '';
+  return `<button onclick="editEmpName(${empId}, ${subId || 0})" title="管理员：直接修改员工档案上的正式姓名（原名记入审计日志）" style="margin-left:6px;padding:2px 8px;font-size:11px;border:1px solid #f59e0b;background:#fffbeb;color:#92400e;border-radius:6px;cursor:pointer;vertical-align:middle;font-weight:700">✎ 改档案姓名</button>`;
+}
+function empNameOf(empId, subId) {
+  const e = (window._pcEmps || {})[empId];
+  if (e) return { first: e.first_name || '', middle: e.middle_name || '', last: e.last_name || '' };
+  const a = (window._appById || {})[subId], le = a && a.linked_employee;
+  if (le) return { first: le.first_name || '', middle: le.middle_name || '', last: le.last_name || '' };
+  return { first: '', middle: '', last: '' };
+}
+function pcNameModal(cur, hasSub) {
+  const inp = (k, label, v) => `<label style="display:block;margin-top:8px;font-size:12px;font-weight:700;color:#334155">${label}
+      <input data-k="${k}" type="text" value="${esc(v)}" style="display:block;width:100%;margin-top:3px;padding:9px 11px;border:1.5px solid #cbd5e1;border-radius:9px;font-size:15px;outline:none;font-family:inherit;box-sizing:border-box"></label>`;
+  return new Promise(resolve => {
+    const ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:14000;display:flex;align-items:center;justify-content:center;padding:16px';
+    ov.innerHTML = `<div style="background:#fff;border-radius:14px;box-shadow:0 18px 50px rgba(15,23,42,.28);width:100%;max-width:420px;overflow:hidden">
+      <div style="padding:18px 22px 4px;font-size:15px;font-weight:800;color:#0f172a">✎ 修改员工档案姓名</div>
+      <div style="padding:0 22px;font-size:12px;color:#64748b">请按证件上的名字填写。原来的名字会记入审计日志。</div>
+      <div style="padding:0 22px">${inp('first', '名 First *', cur.first)}${inp('middle', '中间名 Middle（可空）', cur.middle)}${inp('last', '姓 Last *', cur.last)}
+        <label style="display:flex;gap:6px;align-items:center;margin-top:10px;font-size:12px;color:#334155"><input data-k="sync" type="checkbox" checked> 同时把${hasSub ? '这条及其他' : ''}关联的招工申请里的名字也改成新名字</label></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;padding:14px 22px 18px">
+        <button data-act="cancel" style="${_pcBtnStyle};background:#fff;color:#475569;border:1px solid #cbd5e1">取消</button>
+        <button data-act="ok" style="${_pcBtnStyle};background:#0F2B5B;color:#fff;border:none">保存</button></div></div>`;
+    document.body.appendChild(ov);
+    const q = k => ov.querySelector(`[data-k="${k}"]`);
+    const done = v => { ov.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
+    const ok = () => done({ first_name: q('first').value.trim(), middle_name: q('middle').value.trim(), last_name: q('last').value.trim(), sync_submissions: q('sync').checked });
+    const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } else if (e.key === 'Enter' && e.target.type === 'text') ok(); };
+    document.addEventListener('keydown', onKey, true);
+    ov.addEventListener('click', e => { if (e.target === ov) done(null); });
+    ov.querySelector('[data-act="cancel"]').onclick = () => done(null);
+    ov.querySelector('[data-act="ok"]').onclick = ok;
+    setTimeout(() => { q('first').focus(); q('first').select(); }, 30);
+  });
+}
+async function editEmpName(empId, subId) {
+  const v = await pcNameModal(empNameOf(empId, subId), !!subId);
+  if (!v) return;
+  if (!v.first_name || !v.last_name) { pcToast('名 (First) 和姓 (Last) 都要填', 'err'); return; }
+  try {
+    const r = await fetch('/api/admin/employees/' + empId + '/rename', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({ submission_id: subId || 0 }, v))
+    });
+    const d = await r.json().catch(() => ({}));
+    if (d.pending) { pcToast(d.message || '已提交，等待审批', 'ok'); return; }
+    if (!r.ok || !d.success) throw new Error(d.error || '修改失败');
+    pcToast(d.unchanged ? '名字没有变化' : ('档案姓名已改为：' + d.name + (d.synced ? '（同步了 ' + d.synced + ' 条申请）' : '')), 'ok');
+    if (!d.unchanged) doSearch();
+  } catch (e) { pcToast(e.message || '修改失败', 'err'); }
 }
 
 // 用员工档案上的正式姓名更正这条招工申请里填错的名字

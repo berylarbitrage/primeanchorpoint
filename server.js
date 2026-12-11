@@ -18104,6 +18104,33 @@ app.post('/api/admin/applicant-submissions/:id/sync-name', requireAdmin, require
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ADMIN: 直接改员工档案上的正式姓名 (档案名录错 / 工人改名). 只有 admin 能改; 原名写入审计日志。
+// sync_submissions=true 时, 已关联到这个档案的招工申请里的名字也一起改成新名字。
+app.post('/api/admin/employees/:id/rename', requireAdmin, requireRole('admin'), (req, res) => {
+  try {
+    const emp = db.prepare('SELECT id, first_name, middle_name, last_name FROM employees WHERE id=?').get(req.params.id);
+    if (!emp) return res.status(404).json({ error: '找不到这个员工档案' });
+    const b = req.body || {};
+    const first = _titleCaseName(b.first_name), middle = _titleCaseName(b.middle_name), last = _titleCaseName(b.last_name);
+    if (!first || !last) return res.status(400).json({ error: '名 (First) 和姓 (Last) 都要填' });
+    if ([first, middle, last].some(v => v.length > 60)) return res.status(400).json({ error: '名字太长' });
+    const oldName = [emp.first_name, emp.middle_name, emp.last_name].filter(Boolean).join(' ').trim();
+    const newName = [first, middle, last].filter(Boolean).join(' ');
+    if (oldName === newName) return res.json({ success: true, name: newName, unchanged: true, first_name: first, middle_name: middle, last_name: last, synced: 0 });
+    db.prepare('UPDATE employees SET first_name=?, middle_name=?, last_name=? WHERE id=?').run(first, middle, last, emp.id);
+    let synced = 0;
+    if (b.sync_submissions) {
+      synced = db.prepare('UPDATE applicant_submissions SET name=? WHERE employee_id=?').run(newName, emp.id).changes;
+      // 按电话推断出来、还没显式关联的那条申请也一起改名并关联上
+      const subId = parseInt(b.submission_id, 10);
+      if (subId) synced += db.prepare('UPDATE applicant_submissions SET name=?, employee_id=? WHERE id=? AND employee_id IS NULL').run(newName, emp.id, subId).changes;
+    }
+    auditLog('employee_name_changed', { userId: req.userId, userName: req.userName, ip: req.ip, connection: req.connection, headers: req.headers },
+      { targetType: 'employee', targetId: String(emp.id), details: { from: oldName, to: newName, synced_submissions: synced } });
+    res.json({ success: true, name: newName, previous: oldName, first_name: first, middle_name: middle, last_name: last, synced });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // ADMIN: delete a submission and its documents.
 app.delete('/api/admin/applicant-submissions/:id', requireAdmin, requireRole('admin'), async (req, res) => {
   try {
@@ -19673,7 +19700,8 @@ app.get('/api/admin/phone-check', requireAdmin, (req, res) => {
       if (!emp && norm(a.phone).length >= 7) emp = employees.find(x => norm(x.phone) === norm(a.phone)) || null;   // 未显式关联时按同号码的档案推断
       if (emp) {
         const official = [emp.first_name, emp.middle_name, emp.last_name].filter(Boolean).join(' ').trim();
-        a.linked_employee = { id: emp.id, employee_id: emp.employee_id || '', name: official };
+        a.linked_employee = { id: emp.id, employee_id: emp.employee_id || '', name: official,
+          first_name: emp.first_name || '', middle_name: emp.middle_name || '', last_name: emp.last_name || '' };
         a.name_mismatch = !!(official && String(a.name || '').trim().toLowerCase() !== official.toLowerCase());
         // 打卡码 / SSN 末四位: 申请单自己的优先, 没有就用档案上的 (SSN 以档案为准)
         if (!a.timeclock_code && emp.timeclock_code) a.timeclock_code = emp.timeclock_code;
