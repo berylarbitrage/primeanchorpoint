@@ -18,7 +18,9 @@ export async function loadSteps(subject, id) {
   const docs = await many(
     `SELECT id, step_id, category, label, file_name, sensitive, uploaded_at, summary_zh
      FROM documents WHERE step_id = ANY($1::bigint[]) ORDER BY uploaded_at`, [steps.map((s) => s.id)]);
-  const cleared = new Set((await many(`SELECT kind FROM clearances WHERE ${col}=$1 AND result='cleared'`, [id])).map((r) => r.kind));
+  // 捐献者建档没有关卡；clearances 只挂在案例和周期上
+  const cleared = subject === 'donor' ? new Set()
+    : new Set((await many(`SELECT kind FROM clearances WHERE ${col}=$1 AND result='cleared'`, [id])).map((r) => r.kind));
   const funded = steps.some((s) => s.status === 'done' && s.def.funds);
 
   return steps.map((s) => {
@@ -32,7 +34,7 @@ export async function loadSteps(subject, id) {
       outcome: s.def.outcome || null, attempt_no: s.attempt_no,
       due_at: s.due_at, done_at: s.done_at, done_by: s.done_by_name, na_reason: s.na_reason,
       gate_override: s.gate_override, note: s.note,
-      shared: s.def.shared || null,
+      shared: s.def.shared || null, sets: s.def.sets || null, clears: s.def.clears || null, funds: Boolean(s.def.funds),
       mirror: s.mirror_of ? { side: s.master_case_id ? 'ivf' : 'donor', code: s.master_case_code || s.master_cycle_code } : null,
     };
   });

@@ -1,0 +1,53 @@
+// 打包"在线演示版"：从正在运行的系统导出数据快照，配上 demo/api.js（浏览器内模拟后端），输出到 demo-dist/。
+// 用法：npm run seed && npm start   （另开一个终端）  node scripts/build-demo.mjs
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const out = path.join(root, 'demo-dist');
+const base = process.env.DEMO_SOURCE || 'http://localhost:4100';
+
+const login = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'cs', password: 'meqilin2026' }) });
+if (!login.ok) throw new Error(`登录失败：${login.status}（先 npm run seed && npm start）`);
+const cookie = login.headers.get('set-cookie').split(';')[0];
+const get = async (url, portal = 'ivf') => {
+  const r = await fetch(`${base}/api${url}`, { headers: { cookie, 'X-Portal': portal } });
+  if (!r.ok) throw new Error(`${url} → ${r.status}`);
+  return r.json();
+};
+
+const data = {};
+data['/me'] = await get('/me');
+data['/dashboard@ivf'] = await get('/dashboard', 'ivf');
+data['/dashboard@donor'] = await get('/dashboard', 'donor');
+for (const u of ['/cases', '/catalog', '/orgs', '/donors', '/funnel', '/admin-board', '/documents/unfiled']) data[u] = await get(u);
+const now = Date.now();
+data['/calendar'] = await get(`/calendar?from=${new Date(now - 35 * 864e5).toISOString()}&to=${new Date(now + 56 * 864e5).toISOString()}`);
+for (const c of data['/cases']) data[`/cases/${c.id}`] = await get(`/cases/${c.id}`);
+const cycleIds = new Set();
+for (const d of data['/donors']) {
+  const x = await get(`/donors/${d.id}`, 'donor');
+  data[`/donors/${d.id}`] = x;
+  x.cycles.forEach((y) => cycleIds.add(y.id));
+}
+for (const id of cycleIds) data[`/cycles/${id}`] = await get(`/cycles/${id}`, 'donor');
+
+fs.rmSync(out, { recursive: true, force: true });
+fs.cpSync(path.join(root, 'public'), out, { recursive: true });
+fs.copyFileSync(path.join(root, 'demo/api.js'), path.join(out, 'js/api.js'));
+fs.writeFileSync(path.join(out, 'data.json'), JSON.stringify(data));
+
+let html = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
+html = html
+  .replace('<title>美麒麟 · 内部门户</title>', `<title>美麒麟内部门户 · 在线演示</title>
+<meta name="claude:search" content="美麒麟内部门户的可操作原型：ivf 客户档案门户和 donor 捐献者门户。可以看工作台、案例看板、案例流程、捐献者库、捐卵周期和日历，上传文件、勾完成步骤。深墨绿配香槟金的后台管理界面，类似 CRM 和案例管理系统。">
+<script>window.MQ_DEMO = true;</script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@500;600;700&family=Noto+Sans+SC:wght@300;400;500;700&display=swap">`)
+  .replace('href="/css/app.css"', 'href="css/app.css"')
+  .replace('src="/js/app.js"', 'src="js/app.js"')
+  .replace('<div id="root"></div>', '<div id="root"><div style="padding:60px;text-align:center;color:#999;font-family:sans-serif">美麒麟内部门户 · 正在加载演示数据…</div></div>');
+fs.writeFileSync(path.join(out, 'index.html'), html);
+const size = fs.statSync(path.join(out, 'data.json')).size;
+console.log(`demo-dist ready · data.json ${(size / 1024).toFixed(0)} KB · ${Object.keys(data).length} responses`);

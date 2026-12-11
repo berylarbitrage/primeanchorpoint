@@ -1,5 +1,6 @@
 // 外框 + 路由。两个门户共用一个单页：/ivf/... 和 /donor/...（正式环境是两个子域名）。
-import { api, portal } from './api.js';
+import { api, openDocument } from './api.js';
+import { portal, currentPath, go, replace, onChange, setStepTarget } from './router.js';
 import { esc, toast, fmt, BJ } from './ui.js';
 import * as dashboard from './views/dashboard.js';
 import * as cases from './views/cases.js';
@@ -33,18 +34,21 @@ const ROUTES = [
 ];
 
 let me = null;
-const sub = () => location.pathname.replace(/^\/(ivf|donor)\/?/, '').replace(/\/$/, '');
+const sub = () => currentPath().replace(/^\/(ivf|donor)\/?/, '').replace(/\/$/, '');
 
 export function nav(path) {
-  history.pushState(null, '', path.startsWith('/') ? path : `/${portal()}/${path}`);
-  route();
+  const [base, step] = (path.startsWith('/') ? path : `/${portal()}/${path}`).split('#step-');
+  if (step) setStepTarget(step);
+  if (go(base)) route();
 }
-window.addEventListener('popstate', () => route());
+onChange(() => route());
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href^="/"]');
-  if (!a || e.metaKey || e.ctrlKey || a.target) return;
+  if (!a || e.metaKey || e.ctrlKey) return;
   e.preventDefault();
-  nav(a.getAttribute('href'));
+  const href = a.getAttribute('href');
+  if (href.startsWith('/api/')) openDocument(href);
+  else nav(href);
 });
 
 const logo = `<svg class="logo" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18.5" fill="none" stroke="#c49e64" stroke-width="1.2"/><circle cx="20" cy="20" r="15" fill="none" stroke="#c49e64" stroke-width=".5" opacity=".6"/><text x="20" y="26.5" text-anchor="middle" font-size="17" fill="#c49e64" font-family="Songti SC, Noto Serif SC, serif">麒</text></svg>`;
@@ -117,7 +121,7 @@ function loginPage() {
 }
 
 export async function route() {
-  if (!location.pathname.match(/^\/(ivf|donor)/)) { history.replaceState(null, '', '/ivf'); }
+  if (!currentPath().match(/^\/(ivf|donor)/)) replace('/ivf');
   if (!me) me = (await api.get('/me')).user;
   if (!me) return loginPage();
   shell();

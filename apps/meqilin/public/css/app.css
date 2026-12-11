@@ -218,7 +218,7 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .gate.ok { background: var(--green-100); color: var(--green-700); }
 
 /* 日历 */
-.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--line); background: #fff; border-radius: var(--radius); }
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); overflow-x: auto; border: 1px solid var(--line); background: #fff; border-radius: var(--radius); }
 .cal .day { border-right: 1px solid var(--line); min-height: 380px; padding: 8px; }
 .cal .day:last-child { border-right: 0; }
 .cal .day .dh { text-align: center; font-family: var(--serif); font-weight: 600; color: var(--green-900); padding: 4px 0 10px; }
@@ -287,3 +287,44 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .notice.green { background: var(--green-50); color: var(--green-900); border: 1px solid var(--green-100); }
 .side-note { border-left: 3px solid var(--gold); padding-left: 10px; }
 .divider { height: 1px; background: var(--line); margin: 14px 0; }
+
+/* ───────── 窄屏（侧栏改成顶部导航；平板、聊天侧边窗口、手机） ───────── */
+.clocks span { white-space: nowrap; }
+@media (max-width: 1100px) {
+  .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .app { display: block; }
+  .side { position: sticky; top: 0; height: auto; flex-direction: row; align-items: center; z-index: 10; overflow: hidden; }
+  .brand { padding: 10px 14px; border: 0; flex: none; }
+  .brand .logo { width: 28px; height: 28px; }
+  .brand .cn { font-size: 17px; }
+  .brand .en, .portal-host, .nav .sep, .me { display: none; }
+  .portal-switch { margin: 0 6px; flex: none; width: auto; }
+  .portal-switch a { padding: 5px 10px; font-size: 12px; white-space: nowrap; }
+  .nav { display: flex; overflow-x: auto; padding: 0; flex: 1; min-width: 0; scrollbar-width: none; }
+  .nav a { padding: 16px 12px 13px; border-left: 0; border-bottom: 3px solid transparent; white-space: nowrap; gap: 6px; }
+  .nav a.on { border-bottom-color: var(--gold); }
+  .topbar { position: static; padding: 0 16px; height: auto; min-height: 46px; flex-wrap: wrap; gap: 4px 14px; }
+  .clocks { gap: 12px; font-size: 12px; }
+  .clocks span:last-child { display: none; }
+  .content { padding: 18px 16px 50px; }
+  .page-head { flex-wrap: wrap; }
+  .page-head .actions { margin-left: 0; }
+  .summary { padding: 16px; gap: 14px; }
+  .step { grid-template-columns: 26px minmax(0, 1fr); }
+  .step .acts { grid-column: 2; }
+  .cal { grid-template-columns: repeat(7, minmax(120px, 1fr)); overflow-x: auto; }
+}
+@media (max-width: 600px) {
+  .brand .cn { display: none; }
+  .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .kpi .n { font-size: 24px; }
+  .summary { grid-template-columns: 1fr 1fr; }
+  .summary .who { grid-column: 1 / -1; }
+  .tabs { overflow-x: auto; max-width: 100%; }
+  .step .meta .pill { white-space: normal; }
+  .tabs button { white-space: nowrap; padding: 10px 12px; }
+  .tbl th, .tbl td { padding: 8px 10px; }
+  .card:has(> .tbl), .card > .tbl { overflow-x: auto; display: block; }
+}

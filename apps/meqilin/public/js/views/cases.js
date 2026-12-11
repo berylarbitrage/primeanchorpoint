@@ -1,5 +1,6 @@
 // ivf 门户：案例看板、新建案例、案例详情（流程 / 文件 / 沟通 / 财务 / 匹配 / 胚胎）。
 import { api } from '../api.js';
+import { takeStepTarget } from '../router.js';
 import { esc, dual, fmt, fmtDate, money, toast, modal, opts, pickFile } from '../ui.js';
 import { CASE_TYPES, CASE_STATUS, CLIENT_CATEGORIES, CHANNELS, COUNTERPARTIES, CYCLE_STATUS } from '../categories.js';
 import { renderSteps, bindSteps } from './steps.js';
@@ -122,8 +123,9 @@ export async function renderDetail(view, [id], ctx, keep = {}) {
   bindSteps(body, { me: ctx.me, reload });
   bindCaseActions(body, d, ctx, reload);
   show(tab);
-  if (location.hash.startsWith('#step-')) {
-    const el = document.getElementById(location.hash.slice(1));
+  const target = takeStepTarget();
+  if (target) {
+    const el = document.getElementById(`step-${target}`);
     el?.closest('.stage')?.classList.remove('closed');
     el?.scrollIntoView({ block: 'center' });
   }

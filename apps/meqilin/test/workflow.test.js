@@ -78,3 +78,11 @@ test('换捐献者：旧周期记 Cancelled，新周期接上共享步骤', asyn
   const mirrored = await one(`SELECT mirror_of FROM steps WHERE donor_cycle_id=$1 AND step_key='installment2'`, [y.id]);
   assert.ok(mirrored.mirror_of, '新周期的第 2 期应镜像客户案例那一步');
 });
+
+test('捐献者档案的步骤清单能读出来（建档没有关卡）', async () => {
+  const { loadSteps } = await import('../src/domain/steps-view.js');
+  const d = await one(`SELECT id FROM donors WHERE code='D054'`);
+  const steps = await loadSteps('donor', d.id);
+  assert.ok(steps.length >= 6);
+  assert.ok(steps.every((s) => s.gates.length === 0));
+});
