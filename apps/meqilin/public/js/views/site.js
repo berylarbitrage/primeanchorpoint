@@ -1,9 +1,10 @@
 // 给客户看的网站（ivf.meiqilin.com），中文 / English / Español 可切换，不用登录：
 //   /                 首页：服务、流程、捐卵者库预览、常见问题预览
 //   /services[/key]   服务总览、每项服务详情（适合谁、流程和通常时间、包含什么、要准备什么、费用组成、常见问题）
-//   /profiles[/code]  捐卵者库（去身份化档案）和单个档案；"问问这位"带编号去约会议
+//   /plan             方案自测：几个问题 → 建议的服务和原因，带着回答去约会议
+//   /profiles         捐卵者库介绍：库本身只对签约客户开放（登录客户门户看），这里只说有几位、能看到什么、怎么开通
 //   /costs /faq /about
-//   /consult[/key | /donor/<code>]  填信息、选顾问的空闲时段（或提自己方便的时间）约会议
+//   /consult[/key]  填信息、选顾问的空闲时段（或提自己方便的时间）约会议
 //   /consult/s/<token> 私人状态页：看进度、会议链接，改时间或取消（链接只在提交后和确认邮件里给访客）
 // 已签约客户点"客户登录"进 /portal；想当捐献者的去 donor.meiqilin.com。
 import { api } from '../api.js';
@@ -12,7 +13,7 @@ import { currentPath, go } from '../router.js';
 import { COUNTRY_LIST, LANGUAGES } from '../intl.js';
 import { SERVICES, SERVICE, SITE_LANGS, MEETING_METHODS } from '../services.js';
 import { DETAIL, FAQ, COSTS, ABOUT } from '../site-content.js';
-import { tv } from '../public-donor.js';
+import { slotPicker as picker0 } from '../slot-picker.js';
 
 const RECRUIT = 'https://donor.meiqilin.com';
 const LANG_KEY = 'mq_site_lang';
@@ -144,6 +145,111 @@ const T = {
   },
 };
 
+
+// 第二批文案：方案自测、捐卵者库（要登录）、信任条、手机底部按钮
+const X = {
+  zh: {
+    navPlan: '方案自测', mcta: '约免费咨询',
+    trust: [['⚖', '双方各自的独立律师'], ['⛨', '代孕费用第三方信托托管'], ['◔', '进度和文件在线可查'], ['文', '中文 · English · Español']],
+    gateTitle: '捐卵者库', gateLead: '为了保护捐卵者的隐私，捐卵者库只对签约客户开放。登录客户门户就能看到全部去身份化档案。',
+    gateCount: '位捐卵者目前可以匹配', gateSee: '登录后您可以', gateItems: ['看每位捐卵者的去身份化档案：年龄、身高、体重、血型、族裔、眼睛和头发颜色、学历、AMH / AFC、自我介绍、有没有成功捐献过', '按血型、学历、年龄、身高筛选', '收藏喜欢的捐卵者，家庭成员共用一份收藏', '最多 3 位并排比较', '一键请顾问介绍，直接选会议时间'],
+    gateHow: '怎么开通', gateSteps: [['约一次免费咨询', '顾问了解您的情况，说明捐卵 + 代孕的流程'], ['签约', '顾问为每位家庭成员开通客户门户'], ['登录查看', '在门户的"捐卵者库"里看档案、收藏、比较']],
+    gateSignin: '已签约？登录查看', gateBook: '约免费咨询', gateWhy: '照片、病史和家族史，在匹配阶段按捐卵者同意的范围提供。',
+    homeLib: '捐卵者库（签约客户可见）', homeLibBody: '去身份化档案、筛选、收藏和并排比较，登录客户门户查看。', homeLibGo: '了解捐卵者库',
+    planTitle: '方案自测', planLead: '回答几个问题，看看哪种方案可能适合您。只用来给您一个方向，结果不会保存；具体方案要医生看过检查结果才能定。',
+    planHome: '不知道选哪个？', planHomeBody: '回答 4–5 个问题，1 分钟看看哪种方案可能适合您。', planGo: '开始自测',
+    q: {
+      who: ['您是', [['single_f', '单身女性'], ['couple_mf', '夫妻 / 男女伴侣'], ['couple_mm', '两位男性伴侣'], ['single_m', '单身男性']]],
+      goal: ['现在最想做的是', [['preserve', '先把卵子保存起来，暂时不要孩子'], ['child', '想要孩子']]],
+      age: ['准妈妈的年龄', [['u35', '35 岁以下'], ['35', '35–39 岁'], ['40', '40–44 岁'], ['45', '45 岁及以上']]],
+      carry: ['准妈妈能自己怀孕吗', [['can', '可以'], ['cannot', '身体原因不能，或医生不建议'], ['unsure', '不确定']]],
+      frozen: ['现在有冻好的', [['none', '没有'], ['eggs', '卵子'], ['embryos', '胚胎']]],
+    },
+    planResult: '可能适合您的方案', planWhy: '为什么', planBook: '带着这些回答约免费咨询', planAgain: '重新选', planNote: '这只是根据您的回答给的方向，不是医疗建议。顾问会议里会结合您的检查报告和医生意见一起看。',
+    planDetail: '看这项服务',
+    reason: {
+      men: '两位男性或单身男性要孩子，通常需要捐卵者提供卵子，由代母孕育；精子由准爸爸提供。',
+      preserve: '想推迟生育，冻卵可以把现在的卵子保存下来，将来需要时再使用。',
+      preserve40: '40 岁以后卵子的数量和质量通常下降更明显，建议先做 AMH 和 B 超检查，和医生一起评估冻卵还是直接做胚胎更合适。',
+      canCarry: '我们的服务以冻卵和代孕为主。能自己怀孕的话，会议里顾问会介绍合作诊所的试管方案，以及冻卵、冻胚胎的选择。',
+      unsure: '能不能自己怀孕需要医生评估。先约一次会议，顾问帮您看已有的检查报告，再一起决定方向。',
+      embryos: '已经有冻好的胚胎，可以直接进入代母匹配，用现有胚胎移植。',
+      eggs: '已经有冻好的卵子，可以解冻受精培养成胚胎，再由代母孕育。',
+      ownEggs: '用自己的卵子做胚胎，由代母完成怀孕。年龄还不大的话，自己的卵子通常是首先考虑的方案。',
+      age40: '40–44 岁可以先做检查看看自己的卵子情况，再和医生决定用自己的卵子还是捐卵，两种方案会议里都会说明。',
+      age45: '45 岁以后用自己的卵子成功的机会通常很低，医生一般会建议考虑捐卵。',
+    },
+    planPrefill: '已带上您在方案自测里的回答，可以在"想说的话"里修改。',
+  },
+  en: {
+    navPlan: 'Find my path', mcta: 'Free consultation',
+    trust: [['⚖', 'Independent attorneys for each side'], ['⛨', 'Surrogacy funds held in third-party escrow'], ['◔', 'Progress and documents online'], ['文', '中文 · English · Español']],
+    gateTitle: 'Egg donor library', gateLead: 'To protect donor privacy, the library is open to signed clients only. Sign in to your client portal to see every de-identified profile.',
+    gateCount: 'donors currently available for matching', gateSee: 'Once signed in you can', gateItems: ['See de-identified profiles: age, height, weight, blood type, ethnicity, eye and hair color, education, AMH / AFC, personal essay, previous successful donation', 'Filter by blood type, education, age and height', 'Save favorites — shared by your whole family', 'Compare up to 3 side by side', 'Ask your advisor about a donor and pick a meeting time in one step'],
+    gateHow: 'How to get access', gateSteps: [['Book a free consultation', 'Your advisor learns about you and explains donor-egg surrogacy'], ['Sign', 'We open the client portal for each family member'], ['Sign in', 'Browse, save and compare in the portal’s donor library']],
+    gateSignin: 'Already a client? Sign in', gateBook: 'Free consultation', gateWhy: 'Photos, medical and family history are shared during matching, within what the donor has consented to.',
+    homeLib: 'Egg donor library (for clients)', homeLibBody: 'De-identified profiles, filters, favorites and side-by-side comparison — in your client portal.', homeLibGo: 'About the library',
+    planTitle: 'Find my path', planLead: 'Answer a few questions to see which path may fit you. It only points you in a direction and isn’t saved; your actual plan depends on your physician’s review of your tests.',
+    planHome: 'Not sure where to start?', planHomeBody: 'Answer 4–5 questions and see which path may fit you — about a minute.', planGo: 'Start',
+    q: {
+      who: ['You are', [['single_f', 'A single woman'], ['couple_mf', 'A couple (woman and man)'], ['couple_mm', 'Two men'], ['single_m', 'A single man']]],
+      goal: ['Right now you’d like to', [['preserve', 'Preserve eggs — no baby yet'], ['child', 'Have a baby']]],
+      age: ['Intended mother’s age', [['u35', 'Under 35'], ['35', '35–39'], ['40', '40–44'], ['45', '45 or older']]],
+      carry: ['Can the intended mother carry a pregnancy?', [['can', 'Yes'], ['cannot', 'No, or her physician advises against it'], ['unsure', 'Not sure']]],
+      frozen: ['Do you already have frozen', [['none', 'Nothing'], ['eggs', 'Eggs'], ['embryos', 'Embryos']]],
+    },
+    planResult: 'Paths that may fit you', planWhy: 'Why', planBook: 'Book a free consultation with these answers', planAgain: 'Start over', planNote: 'This is a direction based on your answers, not medical advice. In your meeting we’ll look at it together with your test results and your physician’s view.',
+    planDetail: 'See this service',
+    reason: {
+      men: 'Two men or a single man usually need an egg donor and a gestational surrogate; the intended father provides the sperm.',
+      preserve: 'To delay pregnancy, egg freezing preserves today’s eggs for later use.',
+      preserve40: 'After 40, egg number and quality usually decline more noticeably. We suggest AMH and ultrasound first, and deciding with your physician whether eggs or embryos make more sense.',
+      canCarry: 'Our services center on egg freezing and surrogacy. If you can carry, your advisor will walk you through partner-clinic IVF options and freezing choices.',
+      unsure: 'Whether you can carry is a medical assessment. Start with a meeting; your advisor will review your reports and decide next steps with you.',
+      embryos: 'With frozen embryos, you can move straight to surrogate matching and transfer the embryos you have.',
+      eggs: 'Frozen eggs can be thawed, fertilized and cultured into embryos, then carried by a surrogate.',
+      ownEggs: 'Create embryos with your own eggs and a surrogate carries the pregnancy. At younger ages, your own eggs are usually the first option.',
+      age40: 'At 40–44, testing your own eggs first helps you and your physician choose between your eggs and donor eggs; we’ll cover both in your meeting.',
+      age45: 'After 45, the chance of success with your own eggs is usually low and physicians commonly suggest donor eggs.',
+    },
+    planPrefill: 'Your answers from “Find my path” are included — edit them under “Anything else”.',
+  },
+  es: {
+    navPlan: 'Mi opción', mcta: 'Consulta gratuita',
+    trust: [['⚖', 'Abogados independientes para cada parte'], ['⛨', 'Fondos en fideicomiso de terceros'], ['◔', 'Avance y documentos en línea'], ['文', '中文 · English · Español']],
+    gateTitle: 'Biblioteca de donantes', gateLead: 'Para proteger la privacidad de las donantes, la biblioteca es solo para clientes con contrato. Inicie sesión en su portal para ver todos los perfiles anónimos.',
+    gateCount: 'donantes disponibles para match', gateSee: 'Al iniciar sesión podrá', gateItems: ['Ver perfiles anónimos: edad, estatura, peso, tipo de sangre, origen, color de ojos y cabello, estudios, AMH / AFC, ensayo personal, donación previa exitosa', 'Filtrar por tipo de sangre, estudios, edad y estatura', 'Guardar favoritas, compartidas por toda la familia', 'Comparar hasta 3 lado a lado', 'Pedir a su asesora información sobre una donante y elegir horario en un paso'],
+    gateHow: 'Cómo obtener acceso', gateSteps: [['Agende una consulta gratuita', 'Su asesora conoce su caso y explica el proceso'], ['Firma', 'Abrimos el portal para cada miembro de la familia'], ['Inicie sesión', 'Vea, guarde y compare en la biblioteca del portal']],
+    gateSignin: '¿Ya es cliente? Inicie sesión', gateBook: 'Consulta gratuita', gateWhy: 'Las fotos y la historia médica y familiar se comparten durante el match, dentro de lo que la donante autorizó.',
+    homeLib: 'Biblioteca de donantes (clientes)', homeLibBody: 'Perfiles anónimos, filtros, favoritas y comparación lado a lado, en su portal.', homeLibGo: 'Sobre la biblioteca',
+    planTitle: 'Mi opción', planLead: 'Responda unas preguntas para ver qué camino le puede convenir. Solo es una orientación y no se guarda; su plan real depende de la revisión médica de sus estudios.',
+    planHome: '¿No sabe por dónde empezar?', planHomeBody: 'Responda 4–5 preguntas y vea qué camino le puede convenir, en un minuto.', planGo: 'Empezar',
+    q: {
+      who: ['Usted es', [['single_f', 'Mujer soltera'], ['couple_mf', 'Pareja (mujer y hombre)'], ['couple_mm', 'Dos hombres'], ['single_m', 'Hombre soltero']]],
+      goal: ['Ahora quiere', [['preserve', 'Preservar óvulos, sin bebé por ahora'], ['child', 'Tener un bebé']]],
+      age: ['Edad de la madre de intención', [['u35', 'Menos de 35'], ['35', '35–39'], ['40', '40–44'], ['45', '45 o más']]],
+      carry: ['¿Puede la madre de intención llevar un embarazo?', [['can', 'Sí'], ['cannot', 'No, o su médico no lo recomienda'], ['unsure', 'No sé']]],
+      frozen: ['¿Ya tiene congelados', [['none', 'Nada'], ['eggs', 'Óvulos'], ['embryos', 'Embriones']]],
+    },
+    planResult: 'Caminos que le pueden convenir', planWhy: 'Por qué', planBook: 'Agendar consulta gratuita con estas respuestas', planAgain: 'Volver a empezar', planNote: 'Es una orientación según sus respuestas, no un consejo médico. En la reunión lo revisamos con sus estudios y la opinión de su médico.',
+    planDetail: 'Ver este servicio',
+    reason: {
+      men: 'Dos hombres o un hombre solo suelen necesitar una donante de óvulos y una gestante; el padre de intención aporta el esperma.',
+      preserve: 'Para posponer el embarazo, la congelación guarda sus óvulos de hoy para usarlos después.',
+      preserve40: 'Después de los 40, la cantidad y calidad de óvulos suelen disminuir más. Sugerimos AMH y ultrasonido primero, y decidir con su médico entre óvulos o embriones.',
+      canCarry: 'Nuestros servicios se centran en congelación y gestación subrogada. Si puede llevar el embarazo, su asesora le explicará opciones de FIV en clínicas asociadas.',
+      unsure: 'Saber si puede llevar un embarazo requiere evaluación médica. Empiece con una reunión y su asesora revisará sus estudios.',
+      embryos: 'Con embriones congelados puede pasar directo al match con una gestante y transferir los embriones que ya tiene.',
+      eggs: 'Los óvulos congelados se descongelan, se fecundan y se cultivan embriones que lleva una gestante.',
+      ownEggs: 'Se crean embriones con sus óvulos y una gestante lleva el embarazo. A menor edad, sus propios óvulos suelen ser la primera opción.',
+      age40: 'Entre 40 y 44, estudiar primero sus óvulos ayuda a decidir con su médico entre óvulos propios o donados; veremos ambas opciones.',
+      age45: 'Después de los 45, la probabilidad con óvulos propios suele ser baja y los médicos suelen sugerir óvulos donados.',
+    },
+    planPrefill: 'Incluimos sus respuestas de “Mi opción”; puede editarlas en “Algo más”.',
+  },
+};
+for (const l of Object.keys(X)) Object.assign(T[l], X[l]);
+
 const TZS = ['Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Taipei', 'Asia/Singapore', 'Asia/Tokyo', 'America/Los_Angeles', 'America/Denver', 'America/Chicago', 'America/New_York',
   'America/Mexico_City', 'America/Tijuana', 'America/Toronto', 'America/Vancouver', 'Europe/London', 'Europe/Paris', 'Australia/Sydney'];
 
@@ -155,17 +261,17 @@ const nav = (p) => { if (go(p)) render(); };
 const myTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'; } catch { return 'Asia/Shanghai'; } };
 const regionName = (code, lang) => { try { return new Intl.DisplayNames([LOCALE[lang]], { type: 'region' }).of(code); } catch { return code; } };
 const fmtAt = (iso, tz, lang, o = { dateStyle: 'full', timeStyle: 'short' }) => new Intl.DateTimeFormat(LOCALE[lang], { timeZone: tz, ...o }).format(new Date(iso));
-const dayKey = (iso, tz) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
-const codeFrom = (s) => decodeURIComponent(s).replaceAll('/', '-'); // 在线演示的 # 路由把横线变成了 /
+const slotPicker = (box, slots, t, lang, tz, sel) => picker0(box, slots, { locale: LOCALE[lang], tz, selected: sel, noSlots: t.noSlots, chosen: t.chosen });
 
 const logo = '<svg class="site-logo" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18.5" fill="none" stroke="#c49e64" stroke-width="1.2"/><circle cx="20" cy="20" r="15" fill="none" stroke="#c49e64" stroke-width=".5" opacity=".6"/><text x="20" y="26.5" text-anchor="middle" font-size="17" fill="#c49e64" font-family="Songti SC, Noto Serif SC, serif">麒</text></svg>';
 
 function frame(inner, t, lang, section) {
-  const links = [['services', '/services'], ['profiles', '/profiles'], ['costs', '/costs'], ['faq', '/faq'], ['about', '/about']];
+  const links = [['services', '/services'], ['plan', '/plan'], ['profiles', '/profiles'], ['costs', '/costs'], ['faq', '/faq'], ['about', '/about']];
+  const label = (k) => (k === 'plan' ? t.navPlan : k === 'profiles' ? `${t.nav.profiles} 🔒` : t.nav[k]);
   return `<div class="site" lang="${LOCALE[lang]}">
     <header class="site-top"><a href="/" class="site-brand">${logo}<span><b>美麒麟</b><small>MEQILIN</small></span></a>
       <button class="site-burger" aria-label="${esc(t.menu)}" aria-expanded="false">☰</button>
-      <nav class="site-nav">${links.map(([k, h]) => `<a href="${h}" class="${section === k ? 'on' : ''}">${esc(t.nav[k])}</a>`).join('')}
+      <nav class="site-nav">${links.map(([k, h]) => `<a href="${h}" class="${section === k ? 'on' : ''}">${esc(label(k))}</a>`).join('')}
         <a href="/consult" class="cta">${esc(t.nav.consult)}</a></nav>
       <span class="grow"></span>
       <div class="site-lang">${SITE_LANGS.map(([k, l]) => `<button data-lang="${k}" class="${k === lang ? 'on' : ''}" lang="${k}">${esc(l)}</button>`).join('')}</div>
@@ -175,10 +281,11 @@ function frame(inner, t, lang, section) {
       <div class="site-foot-cols">
         <div><b>${esc(t.footer)}</b><p class="small">${esc(t.footNote)}</p></div>
         <div><b>${esc(t.nav.services)}</b>${SERVICES.map((s) => `<a href="/services/${s.key}">${esc(s[lang].name)}</a>`).join('')}</div>
-        <div><b>${esc(t.nav.about)}</b>${links.slice(1).map(([k, h]) => `<a href="${h}">${esc(t.nav[k])}</a>`).join('')}<a href="/consult">${esc(t.nav.consult)}</a></div>
+        <div><b>${esc(t.nav.about)}</b>${links.slice(1).map(([k, h]) => `<a href="${h}">${esc(label(k))}</a>`).join('')}<a href="/consult">${esc(t.nav.consult)}</a></div>
         <div><b>${esc(t.signin)}</b><a href="/portal">${esc(t.signin)}</a><a href="${RECRUIT}" data-ext>${esc(t.donorLink)} ↗</a><a href="/ivf">${esc(t.staff)}</a></div>
       </div>
-      <div class="site-foot-bottom">© ${new Date().getFullYear()} ${esc(t.footer)}</div></div></footer></div>`;
+      <div class="site-foot-bottom">© ${new Date().getFullYear()} ${esc(t.footer)}</div></div></footer>
+    ${section === 'consult' ? '' : `<a href="/consult" class="m-cta">${esc(t.mcta)}</a>`}</div>`;
 }
 
 export async function render() {
@@ -204,14 +311,13 @@ function route(path) {
   if (path === '/') return { page: homePage };
   if (path === '/services') return { section: 'services', page: servicesPage };
   if ((m = path.match(/^\/services\/([a-z_]+)$/)) && SERVICE[m[1]]) return { section: 'services', page: (el, t, l) => servicePage(el, t, l, m[1]) };
-  if (path === '/profiles') return { section: 'profiles', page: profilesPage };
-  if ((m = path.match(/^\/profiles\/(.+)$/))) return { section: 'profiles', page: (el, t, l) => profilePage(el, t, l, codeFrom(m[1])) };
+  if (/^\/profiles(\/.*)?$/.test(path)) return { section: 'profiles', page: libraryGate }; // 档案本身只在客户门户里
+  if (path === '/plan') return { section: 'plan', page: planPage };
   if (path === '/costs') return { section: 'costs', page: costsPage };
   if (path === '/faq') return { section: 'faq', page: faqPage };
   if (path === '/about') return { section: 'about', page: aboutPage };
-  if ((m = path.match(/^\/consult\/s\/([0-9a-f]{32})$/))) return { page: (el, t, l) => statusPage(el, t, l, m[1]) };
-  if ((m = path.match(/^\/consult\/donor\/(.+)$/))) return { page: (el, t, l) => consultPage(el, t, l, 'donor_egg_surrogacy', codeFrom(m[1])) };
-  if ((m = path.match(/^\/consult(?:\/([a-z_]+))?$/))) return { page: (el, t, l) => consultPage(el, t, l, m[1]) };
+  if ((m = path.match(/^\/consult\/s\/([0-9a-f]{32})$/))) return { section: 'consult', page: (el, t, l) => statusPage(el, t, l, m[1]) };
+  if ((m = path.match(/^\/consult(?:\/([a-z_]+))?$/))) return { section: 'consult', page: (el, t, l) => consultPage(el, t, l, m[1]) };
   return { page: homePage };
 }
 
@@ -227,20 +333,18 @@ function bindFrame() {
 
 // ───────── 小部件 ─────────
 
+// 首页大图：金色同心圆和六个步骤点（纯装饰）
+const heroArt = `<svg class="hero-art" viewBox="0 0 400 400" aria-hidden="true">
+  ${[180, 140, 100, 60].map((r, i) => `<circle cx="200" cy="200" r="${r}" fill="none" stroke="#c49e64" stroke-width="${i === 0 ? 1.2 : 0.6}" opacity="${0.55 - i * 0.1}" ${i === 1 ? 'stroke-dasharray="2 6"' : ''}/>`).join('')}
+  ${Array.from({ length: 6 }, (_, i) => { const a = (i / 6) * Math.PI * 2 - Math.PI / 2; const x = 200 + 180 * Math.cos(a); const y = 200 + 180 * Math.sin(a);
+    return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="13" fill="#0e463b" stroke="#c49e64"/><text x="${x.toFixed(1)}" y="${(y + 4.5).toFixed(1)}" text-anchor="middle" font-size="12" fill="#c49e64">${i + 1}</text>`; }).join('')}
+  <text x="200" y="226" text-anchor="middle" font-size="76" fill="#c49e64" font-family="Songti SC, Noto Serif SC, serif" opacity=".9">麒</text></svg>`;
+
 const band = (text, href, label) => `<div class="site-band"><span>${esc(text)}</span><a href="${href}" class="btn gold">${esc(label)}</a></div>`;
 const accordion = (items) => `<div class="acc">${items.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}</div>`;
 const svcCard = (s, t, lang) => { const x = s[lang]; return `<article class="svc"><div class="svc-ico">${s.icon}</div><h3>${esc(x.name)}</h3><div class="svc-short">${esc(x.short)}</div>
   <p>${esc(x.body)}</p><ul>${x.points.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>
   <div class="row wrap svc-actions"><a href="/services/${s.key}" class="btn">${esc(t.more)}</a><a href="/consult/${s.key}" class="btn ghost">${esc(t.ask)} →</a></div></article>`; };
-
-function donorFacts(d, t, lang, keys = ['age', 'height_cm', 'blood', 'ethnicity', 'education']) {
-  const p = d.profile;
-  const val = (k) => (k === 'age' ? t.yrs(p.age) : k === 'height_cm' ? t.cm(p.height_cm) : tv(p[k], lang));
-  return keys.filter((k) => p[k] !== undefined).map((k) => `<div><span>${esc(t.pf[k])}</span><b>${esc(val(k))}</b></div>`).join('');
-}
-const donorCard = (d, t, lang) => `<a class="dcard" href="/profiles/${esc(d.code)}"><div class="dcard-top"><span class="dcard-code">${esc(d.code)}</span>${d.proven ? `<span class="badge-gold">★ ${esc(t.proven)}</span>` : ''}</div>
-  <div class="dfacts">${donorFacts(d, t, lang)}</div>${d.profile.bio ? `<p class="dbio">${esc(d.profile.bio.slice(0, 120))}${d.profile.bio.length > 120 ? '…' : ''}</p>` : ''}
-  <span class="dcard-more">${esc(t.view)} →</span></a>`;
 
 // ───────── 首页 ─────────
 
@@ -248,7 +352,8 @@ async function homePage(el, t, lang) {
   el.innerHTML = `<section class="site-hero"><div class="site-wrap">
       <div class="eyebrow">${esc(t.heroEyebrow)}</div><h1>${esc(t.heroTitle)}</h1><p>${esc(t.heroBody)}</p>
       <div class="row wrap" style="gap:12px"><a href="/consult" class="btn gold lg">${esc(t.heroCta)}</a><a href="/services" class="btn ghost lg on-dark">${esc(t.heroCta2)}</a></div>
-      <div class="hero-note">${esc(t.heroNote)}</div></div></section>
+      <div class="hero-note">${esc(t.heroNote)}</div></div>${heroArt}</section>
+    <div class="trust"><div class="site-wrap">${t.trust.map(([i, x]) => `<div><span>${i}</span>${esc(x)}</div>`).join('')}</div></div>
     <section class="site-sec" id="services"><div class="site-wrap">
       <h2>${esc(t.servicesTitle)}</h2><p class="lead">${esc(t.servicesBody)}</p>
       <div class="svc-grid">${SERVICES.map((s) => svcCard(s, t, lang)).join('')}</div></div></section>
@@ -258,15 +363,13 @@ async function homePage(el, t, lang) {
       <div class="why">${t.why.map(([h, b]) => `<div><b>${esc(h)}</b><p>${esc(b)}</p></div>`).join('')}</div>
       <h2 class="mt">${esc(t.portalTitle)}</h2>
       <div class="portal-feat">${t.portal.map(([h, b], i) => `<div><span class="pf-ico">${['◔', '▦', '▤', '✆'][i]}</span><b>${esc(h)}</b><p>${esc(b)}</p></div>`).join('')}</div></div></section>
-    <section class="site-sec alt" id="lib"><div class="site-wrap"><div class="row wrap sec-head"><h2>${esc(t.libTitle)}</h2><span class="grow"></span><a href="/profiles" class="btn ghost">${esc(t.libAll)} →</a></div>
-      <p class="lead">${esc(t.libBody)}</p><div class="dgrid" id="lib-preview"></div></div></section>
+    <section class="site-sec alt"><div class="site-wrap duo">
+      <a href="/plan" class="duo-card plan"><span class="duo-ico">?</span><b>${esc(t.planHome)}</b><p>${esc(t.planHomeBody)}</p><span class="duo-go">${esc(t.planGo)} →</span></a>
+      <a href="/profiles" class="duo-card lib"><span class="duo-ico">🔒</span><b>${esc(t.homeLib)}</b><p>${esc(t.homeLibBody)}</p><span class="duo-go">${esc(t.homeLibGo)} →</span></a></div></section>
     <section class="site-sec"><div class="site-wrap narrow"><div class="row wrap sec-head"><h2>${esc(t.faqTitle)}</h2><span class="grow"></span><a href="/faq" class="btn ghost">${esc(t.faqAll)} →</a></div>
       ${accordion(FAQ[lang].flatMap(([, qs]) => qs.slice(0, 1)).slice(0, 5))}
       ${band(t.formBody, '/consult', t.heroCta)}
       <div class="site-donor"><span>${esc(t.donorBand)}</span> <a href="${RECRUIT}" data-ext>${esc(t.donorLink)} ↗</a></div></div></section>`;
-  const list = await api.get('/public/profiles').catch(() => []);
-  const box = el.querySelector('#lib-preview');
-  if (box) box.innerHTML = list.length ? list.slice(0, 3).map((d) => donorCard(d, t, lang)).join('') : `<div class="muted">${esc(t.noProfiles)}</div>`;
 }
 
 // ───────── 服务 ─────────
@@ -302,50 +405,81 @@ async function servicePage(el, t, lang, key) {
       <div class="side-card"><b>${esc(t.other)}</b>${SERVICES.filter((o) => o.key !== key).map((o) => `<a href="/services/${o.key}" class="side-link">${o.icon} ${esc(o[lang].name)}</a>`).join('')}</div></aside></div></section>`;
 }
 
-// ───────── 捐卵者库 ─────────
+// ───────── 捐卵者库（要登录）、方案自测 ─────────
 
-const EDU_RANK = (e) => { const s = String(e || ''); return /博士|Doctor/.test(s) ? 4 : /硕士|Master/.test(s) ? 3 : /本科|Bachelor/.test(s) && !/在读/.test(s) ? 2 : 1; };
-
-async function profilesPage(el, t, lang) {
-  const all = await api.get('/public/profiles');
-  const bloods = [...new Set(all.map((d) => d.profile.blood).filter(Boolean))].sort();
-  const eduOpts = lang === 'zh' ? [['2', '本科及以上'], ['3', '硕士及以上']] : lang === 'es' ? [['2', 'Licenciatura o más'], ['3', 'Maestría o más']] : [['2', 'Bachelor’s or higher'], ['3', 'Master’s or higher']];
-  el.innerHTML = `<section class="site-sec page-head"><div class="site-wrap"><h1 class="site-h1">${esc(t.libTitle)}</h1><p class="lead">${esc(t.profilesLead)}</p>
-    <form class="dfilter" id="df">
-      <label>${esc(t.filters.blood)}<select class="input" name="blood"><option value="">${esc(t.filters.all)}</option>${bloods.map((b) => `<option>${esc(b)}</option>`).join('')}</select></label>
-      <label>${esc(t.filters.edu)}<select class="input" name="edu"><option value="">${esc(t.filters.all)}</option>${eduOpts.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label>
-      <label>${esc(t.filters.age)}<select class="input" name="age"><option value="">${esc(t.filters.all)}</option><option value="0-25">≤ 25</option><option value="26-29">26–29</option><option value="30-99">30+</option></select></label>
-      <label class="row" style="gap:6px"><input type="checkbox" name="proven"> ${esc(t.filters.proven)}</label>
-      <button type="reset" class="btn ghost">${esc(t.filters.reset)}</button>
-    </form>
-    <div class="dgrid" id="dg"></div>
-    <p class="muted small mt">${esc(t.profileNote)}</p>
-    ${band(t.formBody, '/consult/donor_egg_surrogacy', t.heroCta)}</div></section>`;
-  const f = el.querySelector('#df');
-  const draw = () => {
-    const [a0, a1] = (f.age.value || '0-999').split('-').map(Number);
-    const rows = all.filter((d) => (!f.blood.value || d.profile.blood === f.blood.value) && (!f.edu.value || EDU_RANK(d.profile.education) >= Number(f.edu.value))
-      && (!f.proven.checked || d.proven) && (!f.age.value || (d.profile.age >= a0 && d.profile.age <= a1)));
-    el.querySelector('#dg').innerHTML = rows.length ? rows.map((d) => donorCard(d, t, lang)).join('') : `<div class="empty">${esc(t.noProfiles)}</div>`;
-  };
-  f.onchange = draw; f.onreset = () => setTimeout(draw);
-  draw();
+async function libraryGate(el, t, lang) {
+  const info = await api.get('/public/site').catch(() => ({}));
+  const ghost = Array.from({ length: 6 }, () => '<div class="ghost-card"><i></i><i></i><i></i><i class="short"></i></div>').join('');
+  el.innerHTML = `<section class="site-sec page-head"><div class="site-wrap">
+    <div class="lib-gate"><div>
+      <div class="eyebrow">🔒 ${esc(t.signin)}</div><h1 class="site-h1">${esc(t.gateTitle)}</h1><p class="lead">${esc(t.gateLead)}</p>
+      ${info.donors ? `<div class="gate-count"><b>${info.donors}</b><span>${esc(t.gateCount)}</span></div>` : ''}
+      <h2 class="mt">${esc(t.gateSee)}</h2><ul class="ticks">${t.gateItems.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+      <div class="row wrap" style="gap:12px;margin-top:26px"><a href="/portal" class="btn gold lg">${esc(t.gateSignin)}</a><a href="/consult/donor_egg_surrogacy" class="btn ghost lg">${esc(t.gateBook)}</a></div>
+      <p class="muted small mt">${esc(t.gateWhy)}</p></div>
+      <div class="gate-preview" aria-hidden="true"><div class="ghost-grid">${ghost}</div><div class="gate-lock"><span>🔒</span>${esc(t.gateSignin)}</div></div></div>
+    <h2 class="mt">${esc(t.gateHow)}</h2><ol class="how">${t.gateSteps.map(([h, b], i) => `<li><span class="n">${i + 1}</span><b>${esc(h)}</b><span>${esc(b)}</span></li>`).join('')}</ol>
+    </div></section>`;
 }
 
-async function profilePage(el, t, lang, code) {
-  let d;
-  try { d = await api.get(`/public/profiles/${encodeURIComponent(code)}`); } catch {
-    el.innerHTML = `<section class="site-sec"><div class="site-wrap narrow"><a href="/profiles" class="crumb">${esc(t.backLib)}</a><div class="empty">${esc(t.notFound)}</div></div></section>`; return;
-  }
-  el.innerHTML = `<section class="site-sec page-head"><div class="site-wrap svc-layout"><div>
-      <a href="/profiles" class="crumb">${esc(t.backLib)}</a>
-      <div class="row wrap" style="gap:12px;align-items:center"><h1 class="site-h1" style="margin:0">${esc(d.code)}</h1>${d.proven ? `<span class="badge-gold">★ ${esc(t.proven)}</span>` : ''}</div>
-      <div class="dfacts big">${donorFacts(d, t, lang, ['age', 'height_cm', 'blood', 'ethnicity', 'eyes', 'hair', 'education'])}${d.region ? `<div><span>${esc(t.pf.region)}</span><b>${esc(d.region)}</b></div>` : ''}</div>
-      ${d.profile.bio ? `<h2 class="mt">${esc(t.pf.bio)}</h2><blockquote class="dquote">${esc(d.profile.bio)}</blockquote>` : ''}
-      <p class="muted small mt">${esc(t.profileNote)}</p></div>
-    <aside class="svc-side"><div class="side-card"><b>${esc(t.askDonor)}</b><p class="small">${esc(t.libBody)}</p>
-      <a href="/consult/donor/${esc(d.code)}" class="btn gold block">${esc(t.askDonor)}</a></div>
-      <div class="side-card"><a href="/services/donor_egg_surrogacy" class="side-link">✿ ${esc(SERVICE.donor_egg_surrogacy[lang].name)} →</a></div></aside></div></section>`;
+/** 方案自测：按回答给出建议的服务和原因（只是方向，以医生意见为准） */
+export function planAdvice(a) {
+  const men = a.who === 'couple_mm' || a.who === 'single_m';
+  if (men) return { keys: ['donor_egg_surrogacy'], why: ['men'] };
+  if (!a.goal) return null;
+  if (a.goal === 'preserve') return a.age === '40' || a.age === '45' ? { keys: ['freeze', 'consult'], why: ['preserve', 'preserve40'] } : { keys: ['freeze'], why: ['preserve'] };
+  if (!a.carry) return null;
+  if (a.carry === 'can') return { keys: ['consult'], why: ['canCarry'] };
+  if (a.carry === 'unsure') return { keys: ['consult'], why: ['unsure'] };
+  if (!a.frozen) return null;
+  if (a.frozen === 'embryos') return { keys: ['own_egg_surrogacy'], why: ['embryos'] };
+  if (a.frozen === 'eggs') return { keys: ['own_egg_surrogacy'], why: ['eggs'] };
+  if (a.age === '45') return { keys: ['donor_egg_surrogacy'], why: ['age45'] };
+  if (a.age === '40') return { keys: ['own_egg_surrogacy', 'donor_egg_surrogacy'], why: ['age40'] };
+  return { keys: ['own_egg_surrogacy'], why: ['ownEggs'] };
+}
+const planQuestions = (a) => {
+  const men = a.who === 'couple_mm' || a.who === 'single_m';
+  if (!a.who || men) return ['who'];
+  const qs = ['who', 'goal', 'age'];
+  if (a.goal === 'child') qs.push('carry');
+  if (a.goal === 'child' && a.carry === 'cannot') qs.push('frozen');
+  return qs;
+};
+
+async function planPage(el, t, lang) {
+  const a = {};
+  const draw = () => {
+    const qs = planQuestions(a);
+    const done = qs.every((k) => a[k]);
+    const adv = done ? planAdvice(a) : null;
+    el.innerHTML = `<section class="site-sec page-head"><div class="site-wrap narrow"><h1 class="site-h1">${esc(t.planTitle)}</h1><p class="lead">${esc(t.planLead)}</p>
+      <div class="quiz">${qs.map((k, i) => { const [label, opts] = t.q[k]; return `<div class="qz"><div class="qz-h"><span class="qz-n">${i + 1}</span>${esc(label)}</div>
+        <div class="qz-opts">${opts.map(([v, l]) => `<button type="button" data-q="${k}" data-v="${v}" class="${a[k] === v ? 'on' : ''}">${esc(l)}</button>`).join('')}</div></div>`; }).join('')}</div>
+      ${adv ? `<div class="plan-out" id="plan-out"><h2>${esc(t.planResult)}</h2>
+        <div class="plan-cards">${adv.keys.map((k) => `<div class="plan-card"><div class="svc-ico">${SERVICE[k].icon}</div><b>${esc(SERVICE[k][lang].name)}</b><span>${esc(SERVICE[k][lang].short)}</span>
+          <a href="/services/${k}">${esc(t.planDetail)} →</a></div>`).join('')}</div>
+        <div class="plan-why"><b>${esc(t.planWhy)}</b>${adv.why.map((w) => `<p>${esc(t.reason[w])}</p>`).join('')}</div>
+        <p class="muted small">${esc(t.planNote)}</p>
+        <div class="row wrap" style="gap:10px"><button class="btn gold lg" id="plan-book">${esc(t.planBook)}</button><button class="btn ghost" id="plan-again">${esc(t.planAgain)}</button></div></div>` : ''}
+      </div></section>`;
+    el.querySelector('.quiz').onclick = (e) => {
+      const b = e.target.closest('[data-q]'); if (!b) return;
+      a[b.dataset.q] = b.dataset.v;
+      for (const k of Object.keys(a)) if (!planQuestions(a).includes(k)) delete a[k]; // 改了前面的回答，后面不再需要的问题清掉
+      draw();
+      el.querySelector('#plan-out')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    };
+    if (adv) {
+      el.querySelector('#plan-again').onclick = () => { for (const k of Object.keys(a)) delete a[k]; draw(); };
+      el.querySelector('#plan-book').onclick = () => {
+        const summary = `${t.planTitle}: ${qs.map((k) => t.q[k][1].find(([v]) => v === a[k])?.[1]).join(' · ')}`;
+        try { sessionStorage.setItem('mq_plan', JSON.stringify({ services: adv.keys, note: summary })); } catch { /* 无痕模式：不带 */ }
+        nav(`/consult/${adv.keys[0]}`);
+      };
+    }
+  };
+  draw();
 }
 
 // ───────── 费用、常见问题、关于 ─────────
@@ -376,35 +510,14 @@ async function aboutPage(el, t, lang) {
     ${band(t.formBody, '/consult', t.aboutCta)}</div></section>`;
 }
 
-// ───────── 选时段（约会议、改时间共用） ─────────
-
-/** 把空闲时段画成"日期一排 + 时间格子"，按访客时区显示。返回 { get(): iso|null, setTz(tz) } */
-function slotPicker(box, slots, t, lang, tz0, selected = null) {
-  let tz = tz0; let pick = selected; let day = null;
-  const draw = () => {
-    if (!slots.length) { box.innerHTML = `<div class="notice">${esc(t.noSlots)}</div>`; return; }
-    const days = [...new Set(slots.map((s) => dayKey(s, tz)))];
-    if (!day || !days.includes(day)) day = pick && days.includes(dayKey(pick, tz)) ? dayKey(pick, tz) : days[0];
-    const first = (k) => slots.find((s) => dayKey(s, tz) === k);
-    box.innerHTML = `<div class="slot-days">${days.map((k) => { const s = first(k); return `<button type="button" data-day="${k}" class="${k === day ? 'on' : ''}">
-        <small>${esc(fmtAt(s, tz, lang, { weekday: 'short' }))}</small><b>${esc(fmtAt(s, tz, lang, { month: 'numeric', day: 'numeric' }))}</b></button>`; }).join('')}</div>
-      <div class="slot-times">${slots.filter((s) => dayKey(s, tz) === day).map((s) => `<button type="button" data-slot="${s}" class="${s === pick ? 'on' : ''}">${esc(fmtAt(s, tz, lang, { hour: 'numeric', minute: '2-digit' }))}</button>`).join('')}</div>
-      <div class="slot-chosen">${pick ? `${esc(t.chosen)}：<b>${esc(fmtAt(pick, tz, lang))}</b>` : ''}</div>`;
-  };
-  box.onclick = (e) => {
-    const d = e.target.closest('[data-day]'); const s = e.target.closest('[data-slot]');
-    if (d) { day = d.dataset.day; draw(); }
-    if (s) { pick = s.dataset.slot; draw(); box.dispatchEvent(new Event('picked', { bubbles: true })); }
-  };
-  draw();
-  return { get: () => pick, setTz: (z) => { tz = z; draw(); }, clear: () => { pick = null; draw(); } };
-}
-
 // ───────── 约会议 ─────────
 
 const radios = (name, opts, sel = '') => `<div class="chips">${opts.map(([v, l]) => `<label class="chip"><input type="radio" name="${name}" value="${v}" ${v === sel ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div>`;
 
-async function consultPage(el, t, lang, pre, donor = null) {
+async function consultPage(el, t, lang, pre) {
+  let plan = null;
+  try { plan = JSON.parse(sessionStorage.getItem('mq_plan') || 'null'); sessionStorage.removeItem('mq_plan'); } catch { /* 无痕模式 */ }
+  const preKeys = plan?.services?.length ? plan.services : [pre];
   const tz = myTz();
   const tzs = TZS.includes(tz) ? TZS : [tz, ...TZS];
   const countries = COUNTRY_LIST.map((c) => [c.code, regionName(c.code, lang)]).sort((a, b) => a[1].localeCompare(b[1], lang));
@@ -416,10 +529,10 @@ async function consultPage(el, t, lang, pre, donor = null) {
     <label class="field"><span>${esc(t.en_last)}</span><input class="input" name="en_last" autocomplete="family-name"></label>`;
   el.innerHTML = `<section class="site-sec page-head"><div class="site-wrap narrow">
     <h1 class="site-h1">${esc(t.formTitle)}</h1><p class="lead">${esc(t.formBody)}</p>
-    ${donor ? `<div class="notice gold-note">✿ ${esc(t.aboutDonor(donor))} · <a href="/profiles/${esc(donor)}">${esc(t.view)}</a></div>` : ''}
+    ${plan ? `<div class="notice gold-note">✓ ${esc(t.planPrefill)}</div>` : ''}
     <form id="cf" class="site-form" novalidate>
       <input type="text" name="website" tabindex="-1" autocomplete="off" class="hp" aria-hidden="true">
-      <fieldset><legend>1 · ${esc(t.s1)}</legend><div class="svc-pick">${SERVICES.map((s) => `<label class="pick"><input type="checkbox" name="services" value="${s.key}" ${s.key === pre ? 'checked' : ''}>
+      <fieldset><legend>1 · ${esc(t.s1)}</legend><div class="svc-pick">${SERVICES.map((s) => `<label class="pick"><input type="checkbox" name="services" value="${s.key}" ${preKeys.includes(s.key) ? 'checked' : ''}>
         <span><b>${esc(s[lang].name)}</b><small>${esc(s[lang].short)}</small></span></label>`).join('')}</div></fieldset>
       <fieldset><legend>2 · ${esc(t.s4)}</legend>
         <div class="g2"><div class="field"><span>${esc(t.method)}</span>${radios('method', MEETING_METHODS.map((k) => [k, t.methods[k]]), lang === 'zh' ? 'wechat' : 'zoom')}</div>
@@ -429,7 +542,7 @@ async function consultPage(el, t, lang, pre, donor = null) {
         <div id="propose" hidden><div class="small"><a href="#" id="to-slots">${esc(t.backToSlots)}</a></div>
           <div class="field"><span>${esc(t.slots)}</span><div class="g3">${[0, 1, 2].map((i) => `<input class="input" type="datetime-local" name="slot${i}" step="900">`).join('')}</div></div>
           <label class="row small" style="gap:8px"><input type="checkbox" name="any_time"> ${esc(t.anyTime)}</label></div>
-        <label class="field"><span>${esc(t.topic)}</span><input class="input" name="topic" maxlength="200" value="${donor ? esc(t.aboutDonor(donor)) : ''}"></label></fieldset>
+        <label class="field"><span>${esc(t.topic)}</span><input class="input" name="topic" maxlength="200"></label></fieldset>
       <fieldset><legend>3 · ${esc(t.s2)}</legend>
         <div class="g3">${lang === 'zh' ? zh + en : en + zh}</div>
         <div class="g3"><div class="field"><span>${esc(t.sex)}</span>${radios('sex', [['F', t.female], ['M', t.male]])}</div>
@@ -445,7 +558,7 @@ async function consultPage(el, t, lang, pre, donor = null) {
           <div class="field"><span>${esc(t.ivf_before)}</span>${radios('ivf_before', [['yes', t.yes], ['no', t.no]])}</div></div>
         <div class="g2"><div class="field"><span>${esc(t.frozen)}</span>${radios('frozen', [['none', t.none], ['eggs', t.eggs], ['embryos', t.embryos]])}</div>
           <div class="field"><span>${esc(t.start)}</span>${radios('start', [['asap', t.asap], ['3m', t.m3], ['6m', t.m6], ['later', t.later]])}</div></div>
-        <label class="field"><span>${esc(t.note)}</span><textarea class="input" name="note" rows="3" maxlength="2000" placeholder="${esc(t.notePh)}"></textarea></label></fieldset>
+        <label class="field"><span>${esc(t.note)}</span><textarea class="input" name="note" rows="3" maxlength="2000" placeholder="${esc(t.notePh)}">${plan?.note ? esc(plan.note) : ''}</textarea></label></fieldset>
       <label class="row small consent" style="gap:8px"><input type="checkbox" name="consent"> ${esc(t.consent)}</label>
       <div class="notice red" id="cf-err" hidden></div>
       <button class="btn gold lg" id="cf-go">${esc(t.submit)}</button>
@@ -478,7 +591,7 @@ async function consultPage(el, t, lang, pre, donor = null) {
     const body = {
       website: f.website.value, lang, services: all('services'), name_zh: f.name_zh.value, en_first: f.en_first.value, en_last: f.en_last.value, sex: one('sex'),
       country: f.country.value, languages: all('languages'), email: f.email.value, phone: f.phone.value, wechat: f.wechat.value, whatsapp: f.whatsapp.value,
-      about: { age: f.age.value ? Number(f.age.value) : undefined, ivf_before: one('ivf_before'), frozen: one('frozen'), start: one('start'), note: f.note.value, donor: donor || undefined },
+      about: { age: f.age.value ? Number(f.age.value) : undefined, ivf_before: one('ivf_before'), frozen: one('frozen'), start: one('start'), note: f.note.value },
       meeting: { method: one('method'), timezone: tz2, topic: f.topic.value,
         slot_at: !proposing ? picker?.get() || undefined : undefined,
         any_time: proposing && f.any_time.checked,

@@ -10,6 +10,8 @@ import { LANGUAGES, personNames, langsOf, langNames } from '../intl.js';
 import { phoneField, readPhone, addressFields, readAddress, bindAddresses, langPick } from './fields.js';
 import { copy } from './people-form.js';
 import { donorHome } from './portal-donor.js';
+import { library } from './portal-library.js';
+import { slotPicker } from '../slot-picker.js';
 
 const STAGE_ZH = { consult: '咨询签约', testing: '检查', retrieval: '取卵周期', donor_egg: '捐卵', freezing: '冻卵', embryo: '胚胎', surrogacy: '代孕', transfer: '移植怀孕', birth: '出生回家', closing: '结案' };
 const STATUS_ZH = { Lead: '咨询中', Client: '已签约', Matched: '已匹配', Pregnant: '已怀孕', Delivered: '已出生', 'Baby Home': '已回家', Closed: '已结案', 'On Hold': '暂停' };
@@ -84,6 +86,7 @@ function loginPage(recruitUrl) {
     <label class="field"><span>登录名 · Login</span><input class="input" name="login" autocomplete="username" required></label>
     <label class="field"><span>密码 · Password</span><input class="input" type="password" name="password" autocomplete="current-password" required></label>
     <button class="btn" style="justify-content:center">登录 · Sign in</button>
+    ${window.MQ_DEMO ? '<div class="notice gold-note" style="margin:0">在线演示：客户账号 <b>demo</b> / <b>meqilin2026</b>（登录后看"捐卵者库"）</div>' : ''}
     ${recruitUrl ? `<div class="notice" style="margin:0">Applied to be a donor on <b>${esc(recruitUrl.replace(/^https?:\/\//, ''))}</b>? <a href="${esc(recruitUrl)}/portal/login" data-ext>Sign in there</a> — your donor portal opens from your application, no second password.</div>` : ''}
     <div class="small muted">员工请走 <a href="/ivf">员工系统</a>。</div></div></form>`);
   root().querySelector('#f').onsubmit = async (e) => {
@@ -98,7 +101,7 @@ async function home(me) {
   const n = personNames(h.me);
   const todo = h.cases.flatMap((c) => c.steps.filter((s) => s.mine && s.missing.length).map((s) => ({ ...s, case: c })));
   const upcoming = d.doses.filter((x) => x.on_date >= d.today && x.status === 'planned');
-  const tabs = [['progress', '进度'], ['meds', `打针日历${upcoming.length ? ` · ${upcoming.length}` : ''}`], ['upload', `要传的文件${todo.length ? ` · ${todo.length}` : ''}`], ['meet', '会议'], ['me', '我的资料']];
+  const tabs = [['progress', '进度'], ['meds', `打针日历${upcoming.length ? ` · ${upcoming.length}` : ''}`], ['upload', `要传的文件${todo.length ? ` · ${todo.length}` : ''}`], ['donors', '捐卵者库'], ['meet', '会议'], ['me', '我的资料']];
   root().innerHTML = frame(`<div class="portal-main">
     <div><h1 style="font-size:24px">${esc(n.zh)} ${n.en ? `<span class="muted" style="font-size:16px">${esc(n.en)}</span>` : ''}</h1>
       <div class="small muted">${esc(h.account.family_name)} · 客户编号 <span class="code">${esc(h.account.client_code)}</span>${h.people.length > 1 ? ' · 每位家庭成员各自一个账号，这里只显示您自己的打针和要传的文件' : ''}</div></div>
@@ -111,6 +114,7 @@ async function home(me) {
   if (tab === 'progress') pv.innerHTML = progress(h);
   if (tab === 'meds') meds(pv, d, h.me, again);
   if (tab === 'upload') uploads(pv, h, todo, again);
+  if (tab === 'donors') library(pv).catch((err) => toast(err.message, true));
   if (tab === 'meet') meetings(pv, again).catch((err) => toast(err.message, true));
   if (tab === 'me') profile(pv, h.me, again);
 }
@@ -183,23 +187,27 @@ async function meetings(pv, again) {
   pv.innerHTML = `<div class="card"><div class="hd"><h2>已排的会议</h2><span class="muted small">通话会录像并生成文字记录，方便之后查</span></div><div class="list">
     ${r.meetings.map((m) => `<div class="item"><div class="grow"><b>${esc(m.topic)}</b><div class="small muted">${esc(when(m.starts_at, m.timezone))} · ${m.duration_min} 分钟${m.passcode ? ` · 密码 ${esc(m.passcode)}` : ''}</div></div>
       ${m.join_url ? `<a class="btn sm" href="${esc(m.join_url)}" target="_blank" rel="noopener">▶ 进入会议</a>` : ''}</div>`).join('') || '<div class="empty">还没有排好的会议</div>'}</div></div>
-    <form class="card" id="mf"><div class="hd"><h2>约一次会议</h2><span class="muted small">选方式和方便的时间，客服确认后排上，链接会出现在上面</span></div><div class="bd stack">
+    <form class="card" id="mf"><div class="hd"><h2>约一次会议</h2><span class="muted small">直接选顾问的空闲时间，约好后链接会出现在上面</span></div><div class="bd stack">
       <label class="field"><span>想聊什么</span><input class="input" name="topic" maxlength="200" placeholder="比如：看一下检查结果、下一步怎么安排" required></label>
       <div class="grid g2"><label class="field"><span>方式</span><select class="input" name="method">${MEETING_METHODS.map((k) => `<option value="${k}" ${k === 'wechat' ? 'selected' : ''}>${esc(METHOD_ZH[k])}</option>`).join('')}</select></label>
         <label class="field"><span>时区</span><input class="input" name="tz" value="${esc(tz)}" readonly></label></div>
-      <div class="field"><span>方便的时间（最多 3 个，按您的时区）</span><div class="grid g3">${[0, 1, 2].map((i) => `<input class="input" type="datetime-local" name="slot${i}" step="900">`).join('')}</div></div>
+      <div class="field"><span>选一个时间（按您的时区，每次约 30 分钟）</span><div class="slots" id="m-slots"><div class="muted">正在加载顾问的空闲时间…</div></div></div>
+      <details class="small"><summary>这些时间都不合适？自己提时间</summary><div class="grid g3" style="margin-top:8px">${[0, 1, 2].map((i) => `<input class="input" type="datetime-local" name="slot${i}" step="900">`).join('')}</div></details>
       <label class="row small" style="gap:6px"><input type="checkbox" name="any_time"> 什么时候都行，客服来约</label>
       <div><button class="btn">提交</button></div></div></form>
     ${r.requests.length ? `<div class="card"><div class="hd"><h2>我提过的请求</h2></div><div class="list">${r.requests.map((q) => `<div class="item small"><span class="code">${esc(q.ref)}</span>
       <span class="grow">${esc(q.meeting?.topic || '')} · ${esc(METHOD_ZH[q.meeting?.method] || '')}${(q.meeting?.slots || []).length ? ` · ${q.meeting.slots.map((s) => esc(when(s, q.meeting.timezone || tz))).join(' / ')}` : ''}</span>
       <span class="pill ${q.status === 'scheduled' ? 'green' : q.status === 'closed' ? 'grey' : 'amber'}">${esc(REQ_ZH[q.status] || q.status)}</span></div>`).join('')}</div></div>` : ''}`;
   const f = pv.querySelector('#mf');
+  let pick = null;
+  api.get('/public/slots').then((x) => { pick = slotPicker(pv.querySelector('#m-slots'), x.slots, { tz, noSlots: '最近两周顾问的时间都约满了，请自己提时间或勾"什么时候都行"。' }); }).catch(() => {});
   f.onsubmit = async (e) => {
     e.preventDefault();
     try {
-      await api.post('/portal/meeting-request', { topic: f.topic.value, method: f.method.value, timezone: f.tz.value, any_time: f.any_time.checked,
-        slots: [0, 1, 2].map((i) => f[`slot${i}`].value).filter(Boolean).map((v) => zonedToIso(v, f.tz.value)) });
-      toast('已提交，客服会尽快确认'); again();
+      const slots = [0, 1, 2].map((i) => f[`slot${i}`].value).filter(Boolean).map((v) => zonedToIso(v, f.tz.value));
+      const slotAt = f.any_time.checked || slots.length ? null : pick?.get();
+      const res = await api.post('/portal/meeting-request', { topic: f.topic.value, method: f.method.value, timezone: f.tz.value, any_time: f.any_time.checked, slots, slot_at: slotAt || undefined });
+      toast(res.slot_at ? `已约好 ${fmt(res.slot_at, f.tz.value)}，会议链接稍后出现在上面` : '已提交，客服会尽快确认'); again();
     } catch (err) { toast(err.message, true); }
   };
 }

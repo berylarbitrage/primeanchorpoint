@@ -425,6 +425,10 @@ export async function seed() {
       if (status) await query('UPDATE inquiries SET status=$2, staff_note=$3 WHERE id=$1', [r.id, status, 'WhatsApp 联系上了，等她发胚胎报告']);
     }
   }
+  // 客户在门户捐卵者库里收藏的（家庭共用），员工"捐献者目录"里能看到
+  await query(`INSERT INTO client_donor_favorites(client_id, donor_id, added_by)
+    SELECT p.client_id, d.id, p.id FROM (SELECT client_id, id FROM client_people ORDER BY client_id, sort LIMIT 1) p
+    CROSS JOIN (SELECT id FROM donors WHERE listed AND status='Candidate' AND kind='egg' ORDER BY proven DESC, code LIMIT 2) d ON CONFLICT DO NOTHING`);
   console.log('[seed] demo data ready · 登录：cs / meqilin2026（国内客服）  admin / meqilin2026（管理员）');
 }
 

@@ -1,11 +1,11 @@
-// 客户网站上的捐卵者库：只给去身份化的几项（年龄、身高、血型、族裔、眼睛和头发颜色、学历、自我介绍、是否有过成功捐献）。
-// 不给：姓名、联系方式、学校、职业、体重、AMH 等医疗数值、补偿金额——这些在顾问会议里按需要说明。后端和在线演示共用。
-const KEYS = ['age', 'height_cm', 'blood', 'ethnicity', 'eyes', 'hair', 'education', 'bio'];
+// 捐卵者库只在客户门户里看（登录的客户）：给去身份化的几项——年龄、身高、体重、BMI、血型、族裔、眼睛和头发颜色、学历、AMH、AFC、自我介绍、
+// 是否有过成功捐献、捐过几次。不给：姓名、联系方式、学校、职业（可能认出本人）、补偿金额（顾问按方案说明）。后端和在线演示共用。
+export const LIBRARY_KEYS = ['age', 'height_cm', 'weight_kg', 'bmi', 'blood', 'ethnicity', 'eyes', 'hair', 'education', 'amh', 'afc', 'bio'];
 
-export function publicDonor(d) {
+export function libraryDonor(d) {
   const p = d.profile || {};
-  const profile = Object.fromEntries(KEYS.filter((k) => p[k] !== undefined && p[k] !== null && p[k] !== '').map((k) => [k, k === 'bio' ? String(p[k]).slice(0, 1200) : p[k]]));
-  return { code: d.code, region: d.region || null, proven: Boolean(d.proven), profile };
+  const profile = Object.fromEntries(LIBRARY_KEYS.filter((k) => p[k] !== undefined && p[k] !== null && p[k] !== '').map((k) => [k, k === 'bio' ? String(p[k]).slice(0, 1500) : p[k]]));
+  return { code: d.code, region: d.region || null, proven: Boolean(d.proven), cycles_done: Number(d.cycles_done) || 0, profile };
 }
 
 // 档案里的值有的是中文（种子数据、员工录的），有的是英文选项：网站按访客语言显示

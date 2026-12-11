@@ -15,7 +15,7 @@ import { simulatedReply } from './demo-replies.js';
 import { readAsk, readInquiry } from './inquiry-form.js';
 import { CASE_SERVICE_KEYS, INQUIRY_STATUS } from './services.js';
 import { openSlots } from './slots.js';
-import { publicDonor } from './public-donor.js';
+import { libraryDonor } from './public-donor.js';
 
 // 演示：当作接了招募网站 donor.meiqilin.com（门户登录页、捐献者门户顶上显示回去的链接）
 const RECRUIT_URL = 'https://donor.meiqilin.com';
@@ -932,6 +932,9 @@ function validateAddress(a) {
 // ───────── 客户门户：员工发链接 → 客户设密码 → 登录。每个家庭成员一个账号 ─────────
 const ACCOUNTS = new Map(); // person_id → { login, password, token, expires, activated_at, last_login_at, active }
 let CLIENT = null; // 门户里当前登录的成员 person_id
+// 演示：第一位有案例的客户成员已经开通了门户，登录名 demo / 密码 meqilin2026（登录页上有提示）
+{ const first = DATA['/clients'].find((c) => c.cases.length && c.people.length);
+  if (first) ACCOUNTS.set(first.people[0].id, { login: 'demo', password: 'meqilin2026', active: true, invited_at: nowIso(), activated_at: nowIso(), expires: nowIso() }); }
 const token = () => [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join('');
 function invite(personId, b) {
   const hit = personById(personId);
@@ -983,15 +986,20 @@ function portalApi(method, path, body) {
     return { meetings: MEETINGS.filter((x) => ids.has(x.case_id) && x.with_whom === 'client' && x.status !== 'cancelled').map((x) => ({ ...x, case_code: DATA[`/cases/${x.case_id}`]?.case.code })),
       requests: INQUIRIES.filter((i) => i.source === 'portal' && i.person_id === CLIENT).slice(0, 10) };
   }
-  if (CLIENT && path === '/portal/meeting-request' && method === 'POST') {
-    const { meeting, error } = readAsk(body);
-    if (error) throw new DemoError(error === 'meeting_method' ? '请选会议方式' : '请选至少一个方便的时间，或勾"什么时候都行"', null, 400);
-    if (!meeting.topic) throw new DemoError('写一下想聊什么', null, 400);
-    const { person: p, client } = personById(CLIENT);
-    const c = client.cases.filter((x) => !['Closed', 'Withdrawn'].includes(x.status)).at(-1);
-    const r = addInquiry({ source: 'portal', client_id: client.id, client_code: client.code, case_id: c?.id || null, case_code: c?.code || null, person_id: CLIENT,
-      name_zh: p.name_zh, en_first: p.en_first, en_last: p.en_last, email: p.email, phone: p.phone, wechat: p.wechat, languages: p.languages || [], services: c ? [c.case_type] : ['consult'], meeting });
-    return { id: r.id, ref: r.ref, status: r.status };
+  if (CLIENT && path === '/portal/meeting-request' && method === 'POST') return demoPortalAsk(body, {});
+  if (CLIENT && path === '/portal/donors') return libraryList().map(libRow);
+  let dm;
+  if (CLIENT && (dm = path.match(/^\/portal\/donors\/([^/]+)(\/(favorite|ask))?$/))) {
+    const d = libraryList().find((r) => r.code === decodeURIComponent(dm[1]));
+    if (!d) throw new DemoError('这份档案已经下架或不存在', null, 404);
+    const set = favsOf(personById(CLIENT).client.id);
+    if (dm[3] === 'favorite' && method === 'POST') { if (body?.on === false) set.delete(d.code); else set.add(d.code); return { code: d.code, fav: body?.on !== false }; }
+    if (dm[3] === 'ask' && method === 'POST') {
+      const r = demoPortalAsk(body, { topic: `想了解捐卵者 ${d.code}`, services: ['donor_egg_surrogacy'], about: { donor: d.code, note: String(body?.note || '').trim().slice(0, 1000) || undefined } });
+      set.add(d.code);
+      return r;
+    }
+    return libRow(d);
   }
   const who = CLIENT && ACCOUNTS.get(CLIENT)?.active ? personById(CLIENT) : null;
   const account = who && { id: CLIENT, login: ACCOUNTS.get(CLIENT).login, person_id: CLIENT, client_id: who.client.id, name_zh: who.person.name_zh, sex: who.person.sex, family_name: who.client.name_zh, client_code: who.client.code };
@@ -1275,6 +1283,32 @@ function addInquiry(x) {
   INQUIRIES.unshift(row);
   return row;
 }
+// 客户门户的捐卵者库：收藏按家庭（client）记，员工目录里能看到谁收藏了
+const FAVS = new Map();
+for (const r of DATA['/catalog']) for (const code of r.favorited_by || []) {
+  const cl = DATA['/clients'].find((c) => c.code === code);
+  if (cl) { if (!FAVS.has(cl.id)) FAVS.set(cl.id, new Set()); FAVS.get(cl.id).add(r.code); }
+}
+const favsOf = (clientId) => { if (!FAVS.has(clientId)) FAVS.set(clientId, new Set()); return FAVS.get(clientId); };
+const libraryList = () => DATA['/catalog'].filter((r) => DATA[`/donors/${r.id}`]?.donor.status === 'Candidate' && r.kind !== 'sperm')
+  .sort((a, b) => Number(b.proven) - Number(a.proven) || a.code.localeCompare(b.code));
+const libRow = (r) => ({ ...libraryDonor(r), fav: favsOf(personById(CLIENT).client.id).has(r.code) });
+const favoritedBy = (code) => [...FAVS].filter(([, set]) => set.has(code)).map(([cid]) => DATA['/clients'].find((c) => c.id === cid)?.code).filter(Boolean);
+const ASK_ZH = { meeting_method: '请选会议方式', meeting_time: '请选一个顾问的时间，或者自己提时间 / 勾"什么时候都行"', slot_taken: '这个时间刚被约走了，请换一个' };
+function demoPortalAsk(body, { topic, services, about = {} }) {
+  const { meeting, slot_at: slotAt, error } = readAsk(body || {});
+  if (error) throw new DemoError(ASK_ZH[error] || error, null, error === 'slot_taken' ? 409 : 400);
+  meeting.topic = meeting.topic || topic;
+  if (!meeting.topic) throw new DemoError('写一下想聊什么', null, 400);
+  if (slotAt && !freeSlots().includes(slotAt)) throw new DemoError(ASK_ZH.slot_taken, null, 409);
+  const { person: p, client } = personById(CLIENT);
+  const c = client.cases.filter((x) => !['Closed', 'Withdrawn'].includes(x.status)).at(-1);
+  const r = addInquiry({ source: 'portal', client_id: client.id, client_code: client.code, case_id: c?.id || null, case_code: c?.code || null, person_id: CLIENT,
+    name_zh: p.name_zh, en_first: p.en_first, en_last: p.en_last, email: p.email, phone: p.phone, wechat: p.wechat, languages: p.languages || [],
+    services: services || (c ? [c.case_type] : ['consult']), about, meeting, slot_at: slotAt });
+  pushUpdate('ivf', r.ref, { step: `客户 ${client.code} 在门户${about.donor ? `请顾问介绍捐卵者 ${about.donor}` : '约会议'}${slotAt ? '，选好了时间' : ''}` });
+  return { id: r.id, ref: r.ref, status: r.status, slot_at: slotAt };
+}
 // 演示：顾问的时间按北京时间周一到周六 9–21 点、每段 30 分钟（正式环境在 .env 里配 CONSULT_*）
 const CONSULT = { tz: 'Asia/Shanghai', hours: '9-21', weekdays: '1-6', step: 30, days: 14, leadHours: 12 };
 const freeSlots = (exceptId = 0) => openSlots(CONSULT, [
@@ -1304,16 +1338,10 @@ function publicApi(method, path, body) {
   let m;
   if (path === '/public/inquiries' && method === 'POST') return publicInquiry(body);
   if (path === '/public/slots') return { slots: freeSlots(), tz: CONSULT.tz, step: CONSULT.step };
-  const listed = () => DATA['/catalog'].filter((r) => DATA[`/donors/${r.id}`]?.donor.status === 'Candidate');
-  if (path === '/public/profiles') return listed().map(publicDonor);
-  if ((m = path.match(/^\/public\/profiles\/(.+)$/))) {
-    const d = listed().find((r) => r.code === decodeURIComponent(m[1]));
-    if (!d) throw new DemoError('not_found', null, 404);
-    return publicDonor(d);
-  }
   if (path === '/public/site') {
     const seen = new Set();
-    return { clinics: DATA['/orgs'].filter((o) => o.kind === 'clinic' && o.city).map((o) => ({ city: o.city, country: o.country })).filter((c) => !seen.has(c.city) && seen.add(c.city)), consult: CONSULT };
+    return { clinics: DATA['/orgs'].filter((o) => o.kind === 'clinic' && o.city).map((o) => ({ city: o.city, country: o.country })).filter((c) => !seen.has(c.city) && seen.add(c.city)), consult: CONSULT,
+      donors: DATA['/catalog'].filter((r) => DATA[`/donors/${r.id}`]?.donor.status === 'Candidate' && r.kind !== 'sperm').length };
   }
   if ((m = path.match(/^\/public\/inquiries\/s\/([0-9a-f]{32})(\/(reschedule|cancel))?$/))) {
     const i = INQUIRIES.find((x) => x._token === m[1]);
@@ -1409,7 +1437,7 @@ async function handle(method, url, body) {
     }
     if (path === '/cases') return filterList(DATA['/cases'], q, [(r) => r.code, (r) => r.client_name]);
     if (path === '/donors') return filterList(DATA['/donors'], q, [(r) => r.code, (r) => r.profile]);
-    if (path === '/catalog') return DATA['/catalog'].filter((r) => DATA[`/donors/${r.id}`]?.donor.status === 'Candidate');
+    if (path === '/catalog') return DATA['/catalog'].filter((r) => DATA[`/donors/${r.id}`]?.donor.status === 'Candidate').map((r) => ({ ...r, favorited_by: favoritedBy(r.code) }));
     if (path === '/calendar') {
       const from = new Date(q.from), to = new Date(q.to);
       const inRange = (t) => new Date(t) >= from && new Date(t) < to;

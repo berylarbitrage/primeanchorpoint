@@ -52,9 +52,10 @@ export async function renderCatalog(view, _p, ctx) {
   ctx.crumbs('ivf.meqilin', '捐献者目录');
   const list = await api.get('/catalog');
   view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Donor Catalog</div><h1>捐献者目录</h1>
-    <div class="sub">从 donor 库读取已上架的捐献者，只显示编号和去身份化资料。到案例详情的"匹配"里给客户选定。</div></div></div>
+    <div class="sub">从 donor 库读取已上架的捐献者，只显示编号和去身份化资料。客户在客户门户的"捐卵者库"里也能看（去身份化）、收藏，收藏的客户编号显示在卡片下面。到案例详情的"匹配"里给客户选定。</div></div></div>
     <div class="dcards">${list.map((x) => `<div class="dcard"><div class="ph"><span class="code">${esc(x.code)}</span><span class="k">${x.proven ? `<span class="pill gold">Proven · ${x.cycles_done} 次</span>` : '<span class="pill outline" style="color:#fff">首次</span>'}</span></div>
-      <div class="bd"><div class="attrs">${attrs(x.profile, x.kind)}<span class="k">地区</span><span>${esc(x.region || '')}</span><span class="k">报价</span><span>${money(x.fee_cents)}</span></div></div></div>`).join('') || '<div class="empty">目前没有上架的捐献者</div>'}</div>`;
+      <div class="bd"><div class="attrs">${attrs(x.profile, x.kind)}<span class="k">地区</span><span>${esc(x.region || '')}</span><span class="k">报价</span><span>${money(x.fee_cents)}</span></div>
+      ${x.favorited_by?.length ? `<div class="small" style="margin-top:8px">♥ 客户收藏：${x.favorited_by.map((c) => `<span class="code">${esc(c)}</span>`).join(' ')}</div>` : ''}</div></div>`).join('') || '<div class="empty">目前没有上架的捐献者</div>'}</div>`;
 }
 
 // ───────── 招募漏斗 ─────────

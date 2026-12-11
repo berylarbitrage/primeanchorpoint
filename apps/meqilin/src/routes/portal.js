@@ -18,7 +18,8 @@ import { validateAddress } from '../domain/address.js';
 import { syncPersonReminders } from '../domain/wechat.js';
 import { normalizePerson, normalizeIdentity, langPair } from '../../public/js/validate.js';
 import { CASE_TYPES } from '../../public/js/categories.js';
-import { readAsk, saveInquiry } from './inquiries.js';
+import { readAsk, saveInquiry, freeSlots } from './inquiries.js';
+import { libraryDonor } from '../../public/js/public-donor.js';
 
 export const router = Router();
 export const INVITE_DAYS = 7;
@@ -265,24 +266,63 @@ router.get('/meetings', need, clientOnly, async (req, res) => {
   res.json({ meetings, requests });
 });
 
-router.post('/meeting-request', need, clientOnly, async (req, res) => {
+// 约会议的错误代码 → 门户里给客户看的话
+const ASK_ZH = { meeting_method: '请选会议方式', meeting_time: '请选一个顾问的时间，或者自己提时间 / 勾"什么时候都行"', slot_taken: '这个时间刚被约走了，请换一个' };
+
+/** 门户里约会议（普通会议、"请顾问介绍这位捐卵者"共用）：选顾问的空闲时段，或自己提时间 */
+async function portalAsk(req, res, { topic, services, about = {} }) {
   const a = req.account;
-  const { meeting, error } = readAsk(req.body || {});
-  if (error) return bad(res, error === 'meeting_method' ? '请选会议方式' : '请选至少一个方便的时间，或勾"什么时候都行"');
+  const { meeting, slot_at: slotAt, error } = readAsk(req.body || {});
+  if (error) return bad(res, ASK_ZH[error] || error);
+  meeting.topic = meeting.topic || topic;
   if (!meeting.topic) return bad(res, '写一下想聊什么');
   const pending = await one(`SELECT count(*)::int AS n FROM inquiries WHERE person_id=$1 AND source='portal' AND status IN ('new','contacted')`, [a.person_id]);
   if (pending.n >= 3) return bad(res, '您已经有几个请求在等客服确认了，请稍等', 429);
   const p = await one('SELECT * FROM client_people WHERE id=$1', [a.person_id]);
   const c = await one(`SELECT id, case_type FROM cases WHERE client_id=$1 AND status NOT IN ('Closed','Withdrawn') ORDER BY opened_at DESC LIMIT 1`, [a.client_id]);
-  const row = await tx(async (q) => {
-    const r = await saveInquiry(q, {
-      source: 'portal', client_id: a.client_id, case_id: c?.id || null, person_id: a.person_id, name_zh: p.name_zh, en_first: p.en_first, en_last: p.en_last, sex: p.sex,
-      email: p.email, phone: p.phone, wechat: p.wechat, whatsapp: p.whatsapp, languages: p.languages || [], services: c ? [c.case_type] : ['consult'], about: {}, meeting,
+  try {
+    const row = await tx(async (q) => {
+      if (slotAt && !(await freeSlots(q)).includes(slotAt)) throw Object.assign(new Error('slot_taken'), { status: 409 });
+      const r = await saveInquiry(q, {
+        source: 'portal', client_id: a.client_id, case_id: c?.id || null, person_id: a.person_id, name_zh: p.name_zh, en_first: p.en_first, en_last: p.en_last, sex: p.sex,
+        email: p.email, phone: p.phone, wechat: p.wechat, whatsapp: p.whatsapp, languages: p.languages || [], services: services || (c ? [c.case_type] : ['consult']), about, meeting, slot_at: slotAt,
+      });
+      await audit(q, null, 'create', 'inquiries', r.id, { source: 'portal', client_account: a.id, donor: about.donor });
+      return r;
     });
-    await audit(q, null, 'create', 'inquiries', r.id, { source: 'portal', client_account: a.id });
-    return r;
-  });
-  res.json(row);
+    res.json({ ...row, slot_at: slotAt });
+  } catch (e) { if (e.message === 'slot_taken') return bad(res, ASK_ZH.slot_taken, 409); throw e; }
+}
+
+router.post('/meeting-request', need, clientOnly, (req, res) => portalAsk(req, res, {}));
+
+// ───────── 捐卵者库（只给登录的客户看，去身份化） ─────────
+const LIBRARY = `SELECT d.id, d.code, d.region, d.proven, d.cycles_done, d.profile, (f.donor_id IS NOT NULL) AS fav
+  FROM donors d LEFT JOIN client_donor_favorites f ON f.donor_id=d.id AND f.client_id=$1
+  WHERE d.listed AND d.status='Candidate' AND d.kind='egg'`;
+const libRow = (r) => ({ ...libraryDonor(r), fav: r.fav });
+
+router.get('/donors', need, clientOnly, async (req, res) => {
+  res.json((await many(`${LIBRARY} ORDER BY d.proven DESC, d.code`, [req.account.client_id])).map(libRow));
+});
+router.get('/donors/:code', need, clientOnly, async (req, res) => {
+  const d = await one(`${LIBRARY} AND d.code=$2`, [req.account.client_id, String(req.params.code).slice(0, 40)]);
+  if (!d) return bad(res, '这份档案已经下架或不存在', 404);
+  res.json(libRow(d));
+});
+router.post('/donors/:code/favorite', need, clientOnly, async (req, res) => {
+  const d = await one(`${LIBRARY} AND d.code=$2`, [req.account.client_id, String(req.params.code).slice(0, 40)]);
+  if (!d) return bad(res, '这份档案已经下架或不存在', 404);
+  if (req.body?.on === false) await query('DELETE FROM client_donor_favorites WHERE client_id=$1 AND donor_id=$2', [req.account.client_id, d.id]);
+  else await query('INSERT INTO client_donor_favorites(client_id, donor_id, added_by) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [req.account.client_id, d.id, req.account.person_id]);
+  res.json({ code: d.code, fav: req.body?.on !== false });
+});
+// 请顾问介绍这位：建一条门户约会议请求，员工"咨询"里看到是哪位捐卵者
+router.post('/donors/:code/ask', need, clientOnly, async (req, res) => {
+  const d = await one(`${LIBRARY} AND d.code=$2`, [req.account.client_id, String(req.params.code).slice(0, 40)]);
+  if (!d) return bad(res, '这份档案已经下架或不存在', 404);
+  await query('INSERT INTO client_donor_favorites(client_id, donor_id, added_by) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [req.account.client_id, d.id, req.account.person_id]);
+  return portalAsk(req, res, { topic: `想了解捐卵者 ${d.code}`, services: ['donor_egg_surrogacy'], about: { donor: d.code, note: String(req.body?.note || '').trim().slice(0, 1000) || undefined } });
 });
 
 router.patch('/me', need, async (req, res) => {

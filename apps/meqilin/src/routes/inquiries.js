@@ -9,7 +9,6 @@ import { createCase } from './cases.js';
 import { CASE_SERVICE_KEYS, INQUIRY_STATUS } from '../../public/js/services.js';
 import { readAsk, readInquiry } from '../../public/js/inquiry-form.js';
 import { openSlots } from '../../public/js/slots.js';
-import { publicDonor } from '../../public/js/public-donor.js';
 import { SERVICE } from '../../public/js/services.js';
 import { config } from '../config.js';
 import { sendNotice } from '../domain/mail.js';
@@ -110,26 +109,18 @@ async function staffMail(x, ref, req) {
   }
 }
 
-// ───────── 客户网站公开接口：空闲时段、捐卵者库、网站信息、状态链接 ─────────
+// ───────── 客户网站公开接口：空闲时段、网站信息、状态链接（捐卵者库在客户门户里，要登录） ─────────
 
 publicRouter.get('/public/slots', async (_req, res) => {
   res.json({ slots: await freeSlots(), tz: config.consult.tz, step: config.consult.step });
 });
 
-const PUBLIC_DONORS = `SELECT code, region, proven, profile FROM donors WHERE listed AND status='Candidate' AND kind='egg'`;
-publicRouter.get('/public/profiles', async (_req, res) => {
-  res.json((await many(`${PUBLIC_DONORS} ORDER BY proven DESC, code`)).map(publicDonor));
-});
-publicRouter.get('/public/profiles/:code', async (req, res) => {
-  const d = await one(`${PUBLIC_DONORS} AND code=$1`, [text(req.params.code, 40)]);
-  if (!d) return bad(res, 'not_found', 404);
-  res.json(publicDonor(d));
-});
-
 // 合作诊所只说城市（名字、联系人不放到公开网站）
 publicRouter.get('/public/site', async (_req, res) => {
   const clinics = await many(`SELECT DISTINCT city, country FROM organizations WHERE kind='clinic' AND city IS NOT NULL ORDER BY country DESC, city`);
-  res.json({ clinics, consult: { tz: config.consult.tz, hours: config.consult.hours, weekdays: config.consult.weekdays, step: config.consult.step } });
+  // 捐卵者库要登录客户门户才能看：公开网站只说目前有几位可以匹配
+  const donors = (await one(`SELECT count(*)::int AS n FROM donors WHERE listed AND status='Candidate' AND kind='egg'`)).n;
+  res.json({ clinics, donors, consult: { tz: config.consult.tz, hours: config.consult.hours, weekdays: config.consult.weekdays, step: config.consult.step } });
 });
 
 const byToken = (t) => one(`SELECT i.*, m.starts_at AS m_at, m.duration_min AS m_min, m.timezone AS m_tz, m.join_url AS m_url, m.passcode AS m_pass, m.status AS m_status

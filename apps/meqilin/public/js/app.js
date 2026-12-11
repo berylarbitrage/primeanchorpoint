@@ -14,7 +14,7 @@ import * as inquiries from './views/inquiries.js';
 import { setMe } from './session.js';
 import { ROLES } from './categories.js';
 
-const SITE_PATH = /^\/((consult|services|profiles|costs|faq|about)(\/.*)?)?$/;
+const SITE_PATH = /^\/((consult|services|profiles|plan|costs|faq|about)(\/.*)?)?$/;
 
 const NAV = {
   ivf: [

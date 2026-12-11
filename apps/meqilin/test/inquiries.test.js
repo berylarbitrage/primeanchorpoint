@@ -21,6 +21,7 @@ const { router: inquiryRoutes, publicRouter } = await import('../src/routes/inqu
 const { router: meetingRoutes } = await import('../src/routes/meetings.js');
 const { router: clientRoutes } = await import('../src/routes/clients.js');
 const { router: portalRoutes } = await import('../src/routes/portal.js');
+const { router: casesRoutes } = await import('../src/routes/cases.js');
 
 let server; let base; let staff;
 before(async () => {
@@ -35,7 +36,7 @@ before(async () => {
   app.use(express.json());
   app.use('/api/portal', portalRoutes);
   app.use('/api', publicRouter);
-  app.use('/api', (req, _res, next) => { req.user = staff === 'cs2' ? cs2 : admin; next(); }, inquiryRoutes, meetingRoutes, clientRoutes);
+  app.use('/api', (req, _res, next) => { req.user = staff === 'cs2' ? cs2 : admin; next(); }, inquiryRoutes, meetingRoutes, clientRoutes, casesRoutes);
   app.use((err, _req, res, _next) => { if (!err.status) console.error('ERR', err); res.status(err.status || 500).json({ error: err.message }); });
   await new Promise((r) => { server = app.listen(0, r); });
   base = `http://127.0.0.1:${server.address().port}`;
@@ -179,21 +180,49 @@ test('选顾问时段：只能选空着的；选走后别人看不到；状态�
   assert.ok((await call('GET', '/api/inquiries/count')).body.new >= 1);
 });
 
-test('捐卵者库：只给去身份化的几项，不给医疗数值、补偿、姓名', async () => {
-  const r = await call('GET', '/api/public/profiles');
-  assert.equal(r.status, 200);
-  assert.ok(r.body.length >= 4);
-  for (const d of r.body) {
-    assert.deepEqual(Object.keys(d).sort(), ['code', 'profile', 'proven', 'region']);
-    for (const k of Object.keys(d.profile)) assert.ok(['age', 'height_cm', 'blood', 'ethnicity', 'eyes', 'hair', 'education', 'bio'].includes(k), k);
-  }
-  assert.ok(r.body.some((d) => d.proven));
-  const one1 = await call('GET', `/api/public/profiles/${r.body[0].code}`);
-  assert.equal(one1.body.code, r.body[0].code);
-  // 没上架的（还在筛查的）看不到
-  const hidden = await one(`SELECT code FROM donors WHERE NOT listed LIMIT 1`);
-  assert.equal((await call('GET', `/api/public/profiles/${hidden.code}`)).status, 404);
+test('捐卵者库不公开：公开网站只给人数；客户登录后才能看、收藏、比较、请顾问介绍', async () => {
+  assert.equal((await call('GET', '/api/public/profiles')).status, 404, '公开接口已经去掉');
   const site = await call('GET', '/api/public/site');
   assert.ok(site.body.clinics.length >= 2);
   assert.ok(site.body.clinics.every((c) => Object.keys(c).join() === 'city,country'));
+  assert.ok(site.body.donors >= 4, '只给上架的人数');
+  assert.equal((await call('GET', '/api/portal/donors')).status, 401, '没登录看不到');
+
+  const person = await one(`SELECT p.* FROM client_people p ORDER BY p.id DESC LIMIT 1`);
+  const inv = await call('POST', `/api/people/${person.id}/invite`);
+  const jar = {};
+  assert.equal((await call('POST', `/api/portal/invite/${inv.body.url.split('/portal/invite/')[1]}`, { login: 'libview', password: 'goodpass123' }, { jar })).status, 200);
+  const r = await call('GET', '/api/portal/donors', null, { jar });
+  assert.equal(r.status, 200);
+  assert.ok(r.body.length >= 4);
+  const allowed = ['age', 'height_cm', 'weight_kg', 'bmi', 'blood', 'ethnicity', 'eyes', 'hair', 'education', 'amh', 'afc', 'bio'];
+  for (const d of r.body) {
+    assert.deepEqual(Object.keys(d).sort(), ['code', 'cycles_done', 'fav', 'profile', 'proven', 'region']);
+    for (const k of Object.keys(d.profile)) assert.ok(allowed.includes(k), `不该给 ${k}`);
+  }
+  const hidden = await one(`SELECT code FROM donors WHERE NOT listed LIMIT 1`);
+  assert.equal((await call('GET', `/api/portal/donors/${hidden.code}`, null, { jar })).status, 404, '没上架的看不到');
+
+  // 收藏：家庭共用，员工目录里看到是哪家收藏的
+  const code = r.body.find((d) => !d.fav).code;
+  assert.equal((await call('POST', `/api/portal/donors/${code}/favorite`, { on: true }, { jar })).body.fav, true);
+  assert.equal((await call('GET', `/api/portal/donors/${code}`, null, { jar })).body.fav, true);
+  const client = await one('SELECT code FROM clients WHERE id=$1', [person.client_id]);
+  const cat = await call('GET', '/api/catalog');
+  assert.ok(cat.body.find((d) => d.code === code).favorited_by.includes(client.code));
+  await call('POST', `/api/portal/donors/${code}/favorite`, { on: false }, { jar });
+  assert.equal((await call('GET', `/api/portal/donors/${code}`, null, { jar })).body.fav, false);
+
+  // 请顾问介绍这位：选顾问的空闲时段；员工"咨询"里看到是哪位
+  const slots = (await call('GET', '/api/public/slots')).body.slots;
+  assert.equal((await call('POST', `/api/portal/donors/${code}/ask`, { method: 'zoom', slot_at: '2099-01-01T00:00:00Z' }, { jar })).status, 400);
+  const ask = await call('POST', `/api/portal/donors/${code}/ask`, { method: 'wechat', timezone: 'Asia/Shanghai', slot_at: slots[8], note: '想看照片' }, { jar });
+  assert.equal(ask.status, 200, JSON.stringify(ask.body));
+  assert.equal(ask.body.slot_at, slots[8]);
+  const row = await one('SELECT * FROM inquiries WHERE ref=$1', [ask.body.ref]);
+  assert.deepEqual([row.source, row.about.donor, row.services[0], row.slot_at.toISOString()], ['portal', code, 'donor_egg_surrogacy', slots[8]]);
+  assert.ok(row.meeting.topic.includes(code));
+  assert.ok(!(await call('GET', '/api/public/slots')).body.slots.includes(slots[8]), '选走的时段别人看不到');
+  assert.equal((await call('POST', '/api/portal/meeting-request', { method: 'zoom', topic: 'x', slot_at: slots[8] }, { jar })).status, 409, '同一时段不能再约');
+  assert.equal((await call('GET', `/api/portal/donors/${code}`, null, { jar })).body.fav, true, '请顾问介绍后自动收藏');
 });
