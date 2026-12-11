@@ -62,7 +62,7 @@ function failed(login) {
   if (!f || f.until < Date.now()) fails.set(login, { n: 1, until: Date.now() + 15 * 60e3 });
   else f.n += 1;
 }
-async function startSession(res, req, accountId) {
+export async function startSession(res, req, accountId) {
   const token = crypto.randomBytes(32).toString('base64url');
   await query(`INSERT INTO client_sessions(token, account_id, expires_at) VALUES ($1,$2, now() + make_interval(days => $3))`, [sha(token), accountId, SESSION_DAYS]);
   await query('UPDATE client_accounts SET last_login_at=now() WHERE id=$1', [accountId]);
@@ -137,7 +137,13 @@ router.post('/logout', async (req, res) => {
   res.json({ ok: true });
 });
 
-router.get('/me', async (req, res) => { res.json({ account: await loadAccount(req) }); });
+// recruit_url：捐献者在招募网站（donor.meiqilin.com）申请的，登录页和门户顶上给一个回去的链接
+router.get('/me', async (req, res) => {
+  const account = await loadAccount(req);
+  const recruitUrl = config.recruit.url ? config.recruit.url.replace(/\/$/, '') : null;
+  if (account?.donor_id) account.from_recruit = Boolean((await one('SELECT recruit_application_id FROM donors WHERE id=$1', [account.donor_id]))?.recruit_application_id);
+  res.json({ account, recruit_url: recruitUrl });
+});
 
 // ───────── 登录后 ─────────
 const clientOnly = (req, res, next) => (req.account.kind === 'client' ? next() : bad(res, '不存在', 404));

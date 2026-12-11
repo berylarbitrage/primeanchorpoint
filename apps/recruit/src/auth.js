@@ -44,16 +44,16 @@ export async function createSession(userId, q) {
 }
 export function setSessionCookie(res, token) {
   const secure = config.siteUrl.startsWith('https') ? '; Secure' : '';
-  res.setHeader('Set-Cookie', `mq_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${config.sessionDays * 86400}${secure}`);
+  res.setHeader('Set-Cookie', `mqr_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${config.sessionDays * 86400}${secure}`);
 }
-export const clearSessionCookie = (res) => res.setHeader('Set-Cookie', 'mq_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+export const clearSessionCookie = (res) => res.setHeader('Set-Cookie', 'mqr_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
 
 export const cookie = (req, name) =>
   (req.headers.cookie || '').split(';').map((s) => s.trim().split('=')).find(([k]) => k === name)?.[1];
 
 export async function loadUser(req, _res, next) {
   try {
-    const token = cookie(req, 'mq_session');
+    const token = cookie(req, 'mqr_session');
     if (token) {
       req.user = await one(`SELECT u.id, u.email, u.first_name, u.last_name, u.role FROM sessions s JOIN users u ON u.id=s.user_id
         WHERE s.token=$1 AND s.expires_at > now() AND u.active`, [sha256(token)]);

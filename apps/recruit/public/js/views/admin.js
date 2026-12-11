@@ -22,7 +22,8 @@ function shell(root, path, ctx) {
     <aside class="side">
       <div class="brand"><div class="mark">${LOGO}<div><div class="cn">美麒麟招募</div><div class="en">RECRUITING</div></div></div></div>
       <nav class="nav">${NAV.map(([k, ico, l]) => `<a href="/admin/${k}" class="${cur === k ? 'on' : ''}"><span class="ico">${ico}</span>${l}</a>`).join('')}
-        <div class="sep">网站</div><a href="/" target="_blank"><span class="ico">↗</span>打开网站</a></nav>
+        <div class="sep">网站</div><a href="/" target="_blank"><span class="ico">↗</span>打开网站</a>
+        ${ctx.meta?.links?.meqilin ? '<a href="/api/sso/meqilin?to=/donor" target="_blank" rel="noopener" data-sso="演示版：正式环境点这里直接登录美麒麟内部门户（捐献者那边），不用再输密码"><span class="ico">↗</span>美麒麟内部门户</a>' : ''}</nav>
       <div class="me"><div class="avatar">${esc((ctx.me.first_name || ctx.me.email).slice(0, 1))}</div><div><div>${esc(ctx.me.first_name || ctx.me.email)}</div><div class="small" style="opacity:.55">${ctx.roleName}</div></div><button id="logout">退出</button></div>
     </aside>
     <div class="main"><header class="topbar"><div class="crumbs" id="crumbs"></div><span class="grow"></span><span class="small muted">美麒麟招募后台 · 进入筛查后自动同步到美麒麟内部门户</span></header>
@@ -151,6 +152,7 @@ async function detail(view, id, ctx) {
       <div class="stack">
         <div class="card"><div class="hd"><h2>美麒麟</h2>${a.meqilin_code ? `<span class="code">${esc(a.meqilin_code)}</span>` : ''}</div><div class="bd stack small">
           ${a.meqilin_code ? `<div>捐献者档案 <b class="code">${esc(a.meqilin_code)}</b> · 状态 ${esc(a.meqilin_status || '')} · ${a.meqilin_synced_at ? `${ago(a.meqilin_synced_at)}同步` : ''}</div>` : '<div class="muted">还没在美麒麟建档（交预审后自动推过去）</div>'}
+          ${(a.meqilin_donor_id || a.meqilin_code) && ctx.meta?.links?.meqilin ? `<a class="btn ghost sm" style="align-self:flex-start" href="/api/sso/meqilin?to=${encodeURIComponent(a.meqilin_donor_id ? `/donor/donors/${a.meqilin_donor_id}` : '/donor/donors')}" target="_blank" rel="noopener" data-sso="演示版：正式环境点这里直接登录美麒麟，打开这位捐献者的档案">在美麒麟打开档案 ↗</a>` : ''}
           <div class="muted">${d.sync.enabled ? `同步：${d.sync.pending ? `<span style="color:var(--amber)">有 ${d.sync.pending} 条等着发</span>${d.sync.last_error ? ` · ${esc(d.sync.last_error)}` : ''}` : '已同步'}${d.sync.last_sent ? ` · 最近一次 ${fmt(d.sync.last_sent)}` : ''}` : '没配置美麒麟地址 / 密钥，先存在发件箱'}</div>
           ${canEdit && d.sync.enabled ? '<button class="btn ghost sm" id="sync">现在同步</button>' : ''}</div></div>
 

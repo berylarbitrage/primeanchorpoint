@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { one, query } from '../db/index.js';
 import { verifyPassword, createSession } from '../auth.js';
 import { audit } from '../domain/audit.js';
+import { config } from '../config.js';
 
 export const router = Router();
 
@@ -25,6 +26,7 @@ router.post('/logout', async (req, res) => {
   res.json({ ok: true });
 });
 
+// links.recruit：接了招募网站时为 true，侧栏显示"招募后台 ↗"（点了直接登录过去，不用再输密码）
 router.get('/me', (req, res) => {
-  res.json({ user: req.user || null, portal: req.portal });
+  res.json({ user: req.user || null, portal: req.portal, links: { recruit: Boolean(config.recruit.url && config.recruit.secret) } });
 });

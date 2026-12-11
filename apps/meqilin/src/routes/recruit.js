@@ -15,6 +15,9 @@ import { normalizeIdentity } from '../../public/js/validate.js';
 import { countryCode } from '../../public/js/intl.js';
 import { recruitTarget, RECRUIT_STATUSES } from '../../public/js/recruit.js';
 import { cleanProfile } from './donors.js';
+import { startSession } from './portal.js';
+import { createSession } from '../auth.js';
+import { signTicket, readTicket, safePath } from '../domain/sso.js';
 
 export const router = Router();
 
@@ -94,4 +97,64 @@ router.post('/integrations/recruit/applications', async (req, res) => {
     catch (e) { if (!e.status) throw e; results.push({ recruit_id: a?.id || null, error: e.message }); }
   }
   res.json({ results });
+});
+
+// ───────── 一次登录、两边通用（票据见 src/domain/sso.js，和招募网站同一份代码）─────────
+//   员工 → 招募后台      GET /api/integrations/recruit/sso-out?to=/admin/…   （要先登录美麒麟；没登录先去登录页，登录完自动接着走）
+//   招募后台 → 员工系统  GET /api/integrations/recruit/sso-in?ticket=…       （按邮箱找员工账号，不自动建：员工账号只由管理员开）
+//   申请人 → 捐献者门户  GET /api/integrations/recruit/portal-in?ticket=…    （按招募网站的申请 id 找捐献者；第一次来自动开通门户账号）
+const recruitBase = () => config.recruit.url.replace(/\/$/, '');
+const page = (res, status, title, text, link) => res.status(status).type('html').send(`<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head>
+<body style="font-family:system-ui,sans-serif;background:#f7f5f0;color:#1d2b26;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0">
+<div style="background:#fff;border:1px solid #e4dfd3;border-radius:14px;padding:32px;max-width:420px"><div style="color:#c49e64;letter-spacing:.2em;font-size:11px">MEQILIN</div>
+<h2 style="color:#0e463b;margin:8px 0 10px">${title}</h2><p style="color:#5d6b65;line-height:1.6">${text.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c])}</p>${link ? `<a href="${link[0]}" style="color:#0e463b">${link[1]}</a>` : ''}</div></body></html>`);
+
+router.get('/integrations/recruit/sso-out', async (req, res) => {
+  const to = safePath(req.query.to, '/admin', ['/admin']);
+  if (!config.recruit.url || !config.recruit.secret) return page(res, 404, '还没接招募网站', '要设置 RECRUIT_SITE_URL 和 RECRUIT_SYNC_SECRET。', ['/donor', '回美麒麟']);
+  if (!req.user) return res.redirect(303, `/donor?next=${encodeURIComponent(req.originalUrl)}`);
+  const u = await one('SELECT id, email, first_name, last_name, display_name, role FROM users WHERE id=$1', [req.user.id]);
+  if (!u.email) return page(res, 400, '没有登记邮箱', '招募后台按邮箱认人。请管理员在"员工与权限"里给你的账号补上邮箱。', ['/donor', '回美麒麟']);
+  const ticket = signTicket(config.recruit.secret, 'recruit-admin', {
+    uid: u.id, email: u.email, first_name: u.first_name || u.display_name, last_name: u.last_name, meqilin_role: u.role,
+    donor_access: req.user.portals.includes('donor') && req.user.perms.some((k) => k.startsWith('donor.')), to,
+  });
+  res.redirect(303, `${recruitBase()}/auth/meqilin?ticket=${encodeURIComponent(ticket)}`);
+});
+
+router.get('/integrations/recruit/sso-in', async (req, res) => {
+  let d;
+  try { d = readTicket(config.recruit.secret, 'meqilin-staff', req.query.ticket); } catch (e) { return page(res, 401, '没能直接登录', e.message, ['/donor', '去登录']); }
+  const u = await one('SELECT id, portals FROM users WHERE lower(email)=lower($1) AND active', [String(d.email || '')]);
+  if (!u) return page(res, 403, '美麒麟里没有你的员工账号', `招募后台的邮箱 ${d.email || ''} 在美麒麟没有对应的员工账号（或已停用）。请找管理员开通，或者用美麒麟的账号密码登录。`, ['/donor', '去登录']);
+  const to = safePath(d.to, '/donor', ['/donor', '/ivf']);
+  const token = await createSession(u.id);
+  await audit(null, u.id, 'login', 'users', u.id, { via: 'recruit' });
+  res.setHeader('Set-Cookie', `mq_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${7 * 86400}${req.secure ? '; Secure' : ''}`);
+  res.redirect(303, u.portals.includes(to.split('/')[1]) ? to : `/${u.portals[0] || 'ivf'}`);
+});
+
+router.get('/integrations/recruit/portal-in', async (req, res) => {
+  const back = recruitBase() ? [`${recruitBase()}/portal`, 'Back to my application'] : null;
+  let d;
+  try { d = readTicket(config.recruit.secret, 'donor-portal', req.query.ticket); } catch (e) { return page(res, 401, 'Please try again', `We couldn't open your donor portal: ${e.message}`, back); }
+  const donor = await one('SELECT d.id, di.email FROM donors d LEFT JOIN donor_identities di ON di.donor_id=d.id WHERE d.recruit_application_id=$1', [String(d.application_id || '')]);
+  if (!donor) return page(res, 404, 'Not ready yet', 'Your donor portal is not set up yet. Your coordinator will let you know when it is ready.', back);
+  const account = await tx(async (q) => {
+    let a = await one('SELECT * FROM client_accounts WHERE donor_id=$1', [donor.id], q);
+    if (a && !a.active) return { paused: true };
+    if (!a) {
+      // 第一次从招募网站进来：直接开通（她已经在招募网站登录过，等于验证过本人），登录名用邮箱（被占了就先空着）
+      const login = String(d.email || donor.email || '').trim().toLowerCase();
+      const taken = login && await one('SELECT 1 FROM client_accounts WHERE lower(login)=$1', [login], q);
+      a = await one(`INSERT INTO client_accounts(donor_id, login, activated_at) VALUES ($1,$2, now()) RETURNING *`, [donor.id, taken ? null : login || null], q);
+      await audit(q, null, 'portal_activate', 'donors', donor.id, { via: 'recruit' });
+    } else if (!a.activated_at) {
+      a = await one('UPDATE client_accounts SET activated_at=now(), invite_token=NULL, invite_expires_at=NULL WHERE id=$1 RETURNING *', [a.id], q);
+    }
+    return a;
+  });
+  if (account.paused) return page(res, 403, 'Portal paused', 'Your donor portal access is paused. Please contact your coordinator.', back);
+  await startSession(res, req, account.id);
+  res.redirect(303, '/portal');
 });

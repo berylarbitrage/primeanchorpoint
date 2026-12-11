@@ -106,3 +106,31 @@ test('美麒麟 → 招募网站：状态变了推回去（签名），只推从
   assert.equal(row.sent_at, null);
   assert.ok(row.last_error && row.attempts === 1, '记下失败，等着重试');
 });
+
+test('捐献者档案上"在招募后台打开"：接了招募网站时是直接登录的地址', async () => {
+  const { loadUser, detectPortal, requireUser } = await import('../src/auth.js');
+  const { router: authRoutes } = await import('../src/routes/auth.js');
+  const { router: donorRoutes } = await import('../src/routes/donors.js');
+  const staffApp = express();
+  staffApp.use(express.json());
+  staffApp.use(detectPortal, loadUser);
+  staffApp.use('/api', authRoutes, router);
+  staffApp.use('/api', requireUser, donorRoutes);
+  const srv = await new Promise((r) => { const s = staffApp.listen(0, () => r(s)); });
+  const b = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const login = await fetch(`${b}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'meqilin2026' }) });
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    const d = await one(`SELECT id, recruit_application_id FROM donors WHERE recruit_application_id=$1`, [app().id]);
+    const get = async (u) => (await fetch(`${b}${u}`, { headers: { cookie, 'x-portal': 'donor' } })).json();
+    config.recruit.url = 'https://donor.meiqilin.test';
+    assert.equal((await get(`/api/donors/${d.id}`)).recruit.url, `/api/integrations/recruit/sso-out?to=${encodeURIComponent(`/admin/applications/${d.recruit_application_id}`)}`);
+    assert.equal((await get('/api/me')).links.recruit, true);
+    // 点了：带票据跳到招募网站
+    const r = await fetch(`${b}/api/integrations/recruit/sso-out?to=/admin`, { headers: { cookie }, redirect: 'manual' });
+    assert.match(r.headers.get('location'), /^https:\/\/donor\.meiqilin\.test\/auth\/meqilin\?ticket=/);
+    config.recruit.url = '';
+    assert.equal((await get(`/api/donors/${d.id}`)).recruit.url, null);
+    assert.equal((await get('/api/me')).links.recruit, false);
+  } finally { srv.close(); }
+});

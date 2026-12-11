@@ -42,6 +42,9 @@ function overview() {
     : `<div style="margin-top:18px"><div class="row small"><b>${p.done} of ${p.total} steps complete</b><span class="grow"></span>${p.pct}%</div><div class="progress" style="margin-top:6px"><i style="width:${p.pct}%"></i></div></div>
          <p class="muted" style="margin-top:14px">It takes about 30–45 minutes in total, and everything saves as you go — you can finish over a few sittings.</p>`}
     </div></div>
+    ${data.donor_portal ? `<div class="journey"><div class="grow"><div class="eyebrow" style="color:var(--gold)">Your donor journey</div><h2>Your donor portal is ready</h2>
+      <p>Appointments, video calls, your medication calendar, to-dos and documents for screening and your donation cycle. Same sign-in — no second password.</p></div>
+      <a class="btn" href="/api/portal/donor-portal" data-sso="Demo: on the live site this opens your MeQilin donor portal, already signed in.">Open my donor portal ↗</a></div>` : ''}
     <div class="card"><div class="hd"><h2>Checklist</h2></div><div class="list">
       ${SECTIONS.map((s) => `<a class="item click" href="/portal/section/${s.k}"><span class="st">${data.full.completed_sections.includes(s.k) ? '✓' : '○'}</span><span class="grow">${s.title}</span><span class="small muted">${s.intro}</span></a>`).join('')}
       <a class="item click" href="/portal/photos"><span>${data.files.filter((f) => f.kind === 'photo').length >= 3 ? '✓' : '○'}</span><span class="grow">Photos & media</span><span class="small muted">3–5 photos, optional video and voice note</span></a>

@@ -10,6 +10,7 @@ import { router as publicRoutes } from './src/routes/public.js';
 import { router as portalRoutes } from './src/routes/portal.js';
 import { router as adminRoutes } from './src/routes/admin.js';
 import { router as integrationRoutes } from './src/routes/integrations.js';
+import { router as signinRoutes, pages as signinPages } from './src/routes/signin.js';
 import { flushSync } from './src/domain/sync.js';
 import { runReminders } from './src/domain/reminders.js';
 import { mailMode } from './src/domain/mail.js';
@@ -21,8 +22,10 @@ export function createApp() {
   app.use('/api/integrations', express.json({ limit: '2mb', verify: (req, _res, buf) => { req.rawBody = buf; } })); // 美麒麟推送要原始 body 验签
   app.use(express.json({ limit: '1mb' }));
   app.use(loadUser);
-  app.use('/api', integrationRoutes, authRoutes, publicRoutes, portalRoutes, adminRoutes);
+  app.use('/api', integrationRoutes, signinRoutes, authRoutes, publicRoutes, portalRoutes, adminRoutes);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
+
+  app.use(signinPages); // /auth/confirm（邮件里的登录链接）、/auth/meqilin（从美麒麟直接登录）
 
   // 前端：一个单页（网站 / 门户 / 后台）
   app.use(express.static(config.publicDir, { index: false }));

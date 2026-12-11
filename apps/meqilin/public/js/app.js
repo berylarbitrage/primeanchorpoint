@@ -55,6 +55,8 @@ onChange(() => route());
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href^="/"]');
   if (!a || e.metaKey || e.ctrlKey) return;
+  // 跳到招募网站并直接登录（整页跳转，交给浏览器）；在线演示没有另一边，只提示
+  if (a.hasAttribute('data-sso')) { if (window.MQ_DEMO) { e.preventDefault(); toast('演示版：正式环境点这里会直接登录招募后台（donor.meiqilin.com/admin），不用再输密码'); } return; }
   e.preventDefault();
   const href = a.getAttribute('href');
   if (href.startsWith('/api/')) openDocument(href);
@@ -62,6 +64,8 @@ document.addEventListener('click', (e) => {
 });
 
 const logo = `<svg class="logo" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18.5" fill="none" stroke="#c49e64" stroke-width="1.2"/><circle cx="20" cy="20" r="15" fill="none" stroke="#c49e64" stroke-width=".5" opacity=".6"/><text x="20" y="26.5" text-anchor="middle" font-size="17" fill="#c49e64" font-family="Songti SC, Noto Serif SC, serif">麒</text></svg>`;
+
+let links = {}; // /api/me 给的：links.recruit = 接了招募网站
 
 function shell() {
   const p = portal();
@@ -75,7 +79,7 @@ function shell() {
       <div class="brand"><div class="mark">${logo}<div><div class="cn">美麒麟</div><div class="en">MEQILIN</div></div></div></div>
       <div class="portal-switch"><a href="/ivf" class="${p === 'ivf' ? 'on' : ''}">IVF 客户</a><a href="/donor" class="${p === 'donor' ? 'on' : ''}">DONOR 捐献</a></div>
       <div class="portal-host">${p}.meqilin.com</div>
-      <nav class="nav">${items}</nav>
+      <nav class="nav">${items}${p === 'donor' && links.recruit ? '<div class="sep">招募网站</div><a href="/api/integrations/recruit/sso-out?to=/admin" target="_blank" rel="noopener" data-sso><span class="ico">↗</span>招募后台</a>' : ''}</nav>
       <div class="me"><div class="avatar">${esc(me.display_name.slice(0, 1))}</div><div><div>${esc(me.display_name)}</div><div class="small" style="opacity:.55">${ROLES[me.role] || me.role}</div></div><button id="logout">退出</button></div>
     </aside>
     <div class="main">
@@ -125,6 +129,8 @@ function loginPage() {
     const f = new FormData(e.target);
     try {
       await api.post('/login', { username: f.get('username'), password: f.get('password') });
+      const next = new URLSearchParams(location.search).get('next') || '';
+      if (next.startsWith('/api/integrations/recruit/sso-out')) { location.href = next; return; }
       route();
     } catch (err) { toast(err.message, true); }
   };
@@ -167,7 +173,7 @@ export async function route() {
   const j = currentPath().match(/^\/join\/(.+)$/);
   if (j) return joinPage(window.MQ_DEMO ? j[1].replaceAll('/', '-') : j[1]);
   if (!currentPath().match(/^\/(ivf|donor)/)) replace('/ivf');
-  if (!me) { me = (await api.get('/me')).user; setMe(me); }
+  if (!me) { const r = await api.get('/me'); me = r.user; links = r.links || {}; setMe(me); }
   if (!me) return loginPage();
   shell();
   const path = sub();

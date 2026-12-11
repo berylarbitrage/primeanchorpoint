@@ -150,7 +150,8 @@ router.get('/donors/:id', async (req, res) => {
   const owner = donor.owner_id ? await one('SELECT id, display_name FROM users WHERE id=$1', [donor.owner_id]) : null;
   // 从招募网站来的：给一个打开招募网站后台申请页的链接（配了 RECRUIT_SITE_URL 才有）
   const recruit = donor.recruit_application_id ? { id: donor.recruit_application_id, status: donor.recruit_status, synced_at: donor.recruit_synced_at,
-    url: config.recruit.url && !donor.recruit_application_id.startsWith('recruit-demo-') ? `${config.recruit.url.replace(/\/$/, '')}/admin/applications/${encodeURIComponent(donor.recruit_application_id)}` : null } : null;
+    // 点了直接登录招募后台、打开这个申请（不用再输密码）
+    url: config.recruit.url && config.recruit.secret && !donor.recruit_application_id.startsWith('recruit-demo-') ? `/api/integrations/recruit/sso-out?to=${encodeURIComponent(`/admin/applications/${donor.recruit_application_id}`)}` : null } : null;
   res.json({ donor, identity, portal, owner, steps, progress: summarize(steps), cycles, docs, comms, recruit });
 });
 

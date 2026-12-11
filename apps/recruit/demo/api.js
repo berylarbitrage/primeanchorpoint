@@ -86,14 +86,42 @@ const publicFile = (f) => ({ id: f.id, kind: f.kind, doc_type: f.doc_type, messa
 const routes = [];
 const on = (method, re, fn) => routes.push([method, re, fn]);
 
+// 演示：当作接了美麒麟（登录页、后台、门户都显示连过去的按钮，点了提示"正式环境会直接登录"）
+const LINKS = { meqilin: 'https://ivf.meqilin.com' };
 on('GET', /^\/me$/, () => {
-  if (!ME) return { user: null };
+  if (!ME) return { user: null, links: LINKS, dev: true };
   const a = ME.role === 'applicant' ? T.applications.find((x) => x.user_id === ME.id) : null;
-  return { user: { id: ME.id, email: ME.email, first_name: ME.first_name, last_name: ME.last_name, role: ME.role, application: a && { public_id: a.public_id, status: a.status } } };
+  return { user: { id: ME.id, email: ME.email, first_name: ME.first_name, last_name: ME.last_name, role: ME.role, application: a && { public_id: a.public_id, status: a.status } }, links: LINKS, dev: true };
+});
+// 一次性登录链接：演示版不发邮件，直接把链接给页面（和后端没配邮件时一样）
+const signinLinks = new Map(); // token → { uid, until }
+on('POST', /^\/auth\/magic-link$/, (b) => {
+  const email = String(b.email || '').trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(email)) throw new E('Please enter a valid email');
+  const u = T.users.find((x) => x.email.toLowerCase() === email && x.active);
+  if (!u) return { ok: true };
+  const t = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  signinLinks.set(t, { uid: u.id, until: Date.now() + 3600e3 });
+  const area = b.area === 'admin' ? '/admin' : '/portal';
+  const next = String(b.next || '').startsWith(area) ? b.next : area;
+  const a = T.applications.find((y) => y.user_id === u.id);
+  mail(u.email, `Your ${BRAND} sign-in link`, 'Click the link below to sign in. This link can only be used once and expires soon.', a?.id ?? null, 'signin');
+  return { ok: true, dev_link: `#auth.confirm?t=${t}&next=${encodeURIComponent(next)}` };
+});
+on('POST', /^\/auth\/confirm$/, (b) => {
+  const x = signinLinks.get(String(b.t || ''));
+  signinLinks.delete(String(b.t || ''));
+  if (!x || x.until < Date.now()) throw new E('link', 401);
+  const u = user(x.uid);
+  if (!u.activated_at) { u.activated_at = now(); const a = T.applications.find((y) => y.user_id === u.id); if (a) audit(u.id, 'registered', a.id, { via: 'link' }); }
+  ME = u;
+  const staff = u.role !== 'applicant';
+  const next = String(b.next || '');
+  return { ok: true, next: staff ? (next.startsWith('/admin') ? next : '/admin') : (next.startsWith('/portal') ? next : '/portal') };
 });
 on('POST', /^\/login$/, (b) => {
   const u = T.users.find((x) => x.email.toLowerCase() === String(b.email || '').trim().toLowerCase() && x.active);
-  if (!u || PASSWORDS.get(u.id) !== b.password) throw new E('Email or password is incorrect.', 401);
+  if (!u || PASSWORDS.get(u.id) !== b.password) throw new E('Wrong email or password.', 401);
   ME = u;
   return { ok: true, role: u.role, next: u.role === 'applicant' ? '/portal' : '/admin' };
 });
@@ -212,6 +240,7 @@ on('GET', /^\/portal$/, () => {
     application: { public_id: a.public_id, donor_type: a.donor_type, first_name: a.first_name, last_name: a.last_name, email: a.email, status: a.status, created_at: a.created_at },
     full: { sections: structuredClone(full.sections), completed_sections: [...full.completed_sections], signed_name: full.signed_name, signed_at: full.signed_at, submitted_at: full.submitted_at },
     files: filesOf(a).map(publicFile), messages: structuredClone(messages), progress: progressOf(full, photoCount(a)), disclosure_version: DISCLOSURE_VERSION,
+    donor_portal: Boolean(a.meqilin_code) && ['screening', 'active', 'matched', 'completed'].includes(a.status),
   };
   T.messages.forEach((m) => { if (m.application_id === a.id && m.direction === 'outbound' && !m.read_at) m.read_at = now(); });
   return out;
@@ -366,7 +395,7 @@ on('POST', /^\/admin\/applications\/(\w+)\/decision$/, (b, [pid]) => {
     a.user_id = u.id;
     a.invited_at = now();
     setStatus(a, 'full_app_pending', ME.id, 'next step');
-    const link = PASSWORDS.has(u.id) ? `${location.origin}${location.pathname}#login` : `${location.origin}${location.pathname}#register?t=${issueToken(u, '/portal')}`;
+    const link = PASSWORDS.has(u.id) ? `${location.origin}${location.pathname}#portal.login` : `${location.origin}${location.pathname}#register?t=${issueToken(u, '/portal')}`;
     sendToApplicant(a, { subject: "You're invited to the next step — {brand}", body: `Hi {firstName},\n\nGreat news — we'd love to move forward with your application to {brand}!\n\n${b.note ?? NEXT_STEP_NOTE}\n\nCreate your account to start your full application:\n${link}\n\nWarmly,\nThe {brand} team`, authorId: ME.id, kind: 'next_step' });
     return { status: a.status, link };
   }

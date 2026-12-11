@@ -14,7 +14,7 @@ function frame(path, inner) {
   return `<div class="site">
     <header class="site-top"><div class="in">
       <a href="/" class="logo-txt">${mark}<span><b>MeQilin</b><small>美麒麟 · Donor Program</small></span></a>
-      <nav>${NAV.map(([h, l]) => `<a href="${h}" class="${path === h ? 'on' : ''}">${l}</a>`).join('')}<a href="/login">Sign in</a><a href="/apply" class="btn gold sm">Apply</a></nav>
+      <nav>${NAV.map(([h, l]) => `<a href="${h}" class="${path === h ? 'on' : ''}">${l}</a>`).join('')}<a href="/portal/login">Sign in</a><a href="/apply" class="btn gold sm">Apply</a></nav>
     </div></header>
     <main>${inner}</main>
     <footer class="site-foot"><div class="wrap">
@@ -22,7 +22,7 @@ function frame(path, inner) {
         <p style="margin-top:12px;max-width:320px">Connecting generous egg and sperm donors with families who are waiting for their good beginning.</p></div>
       <div><h4>Donate</h4><a href="/egg-donor">Egg donation</a><a href="/sperm-donor">Sperm donation</a><a href="/apply">Apply now</a></div>
       <div><h4>Learn</h4><a href="/faq">FAQ</a><a href="/about">About us</a><a href="/refer">Referral program</a></div>
-      <div><h4>Help</h4><a href="/contact">Contact</a><a href="/login">Applicant sign-in</a><a href="/admin">Team sign-in</a></div>
+      <div><h4>Help</h4><a href="/contact">Contact</a><a href="/portal/login">Applicant sign-in</a><a href="/admin/login">Admin sign-in</a></div>
       <div class="legal">© ${new Date().getFullYear()} ${BRAND} · <a href="/privacy" style="display:inline">Privacy</a> · <a href="/terms" style="display:inline">Terms</a> · Compensation is for time and effort, never for eggs or sperm themselves.</div>
     </div></footer>
   </div>`;

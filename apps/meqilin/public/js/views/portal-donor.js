@@ -9,7 +9,7 @@ import { copy } from './people-form.js';
 
 const T = {
   en: {
-    portal: 'Donor Portal', hello: 'Hi', progress: 'Progress', todo: 'To-do & schedule', meds: 'Medications', files: 'My files', me: 'My profile', logout: 'Sign out',
+    portal: 'Donor Portal', hello: 'Hi', progress: 'Progress', todo: 'To-do & schedule', meds: 'Medications', files: 'My files', me: 'My profile', logout: 'Sign out', application: 'My application',
     onboarding: 'Profile & screening', cycle: 'Cycle', clinic: 'Clinic', status: 'Status', due: 'due', upload: 'Upload', uploadAny: 'Upload a file',
     needed: 'Things we need from you', nothingNeeded: 'Nothing needed right now ✓', appts: 'Appointments', calls: 'Video calls', join: 'Join call', passcode: 'Passcode',
     noSchedule: 'Nothing scheduled yet', medsHint: 'Times are clinic local time. After each dose, please upload a photo or short video.', copyDay: 'Copy this day',
@@ -20,7 +20,7 @@ const T = {
     today: 'today', steps: { todo: '○', done: '✓', na: '–' },
   },
   es: {
-    portal: 'Portal de donantes', hello: 'Hola', progress: 'Progreso', todo: 'Pendientes y agenda', meds: 'Medicamentos', files: 'Mis archivos', me: 'Mi perfil', logout: 'Salir',
+    portal: 'Portal de donantes', hello: 'Hola', progress: 'Progreso', todo: 'Pendientes y agenda', meds: 'Medicamentos', files: 'Mis archivos', me: 'Mi perfil', logout: 'Salir', application: 'Mi solicitud',
     onboarding: 'Perfil y evaluación', cycle: 'Ciclo', clinic: 'Clínica', status: 'Estado', due: 'vence', upload: 'Subir', uploadAny: 'Subir un archivo',
     needed: 'Lo que necesitamos de usted', nothingNeeded: 'Nada pendiente por ahora ✓', appts: 'Citas', calls: 'Videollamadas', join: 'Unirse', passcode: 'Contraseña',
     noSchedule: 'Nada programado todavía', medsHint: 'Horario local de la clínica. Después de cada dosis, suba una foto o un video corto.', copyDay: 'Copiar este día',
@@ -31,7 +31,7 @@ const T = {
     today: 'hoy', steps: { todo: '○', done: '✓', na: '–' },
   },
   zh: {
-    portal: '捐献者门户', hello: '您好', progress: '进度', todo: '要做的事和日程', meds: '打针日历', files: '我的文件', me: '我的资料', logout: '退出',
+    portal: '捐献者门户', hello: '您好', progress: '进度', todo: '要做的事和日程', meds: '打针日历', files: '我的文件', me: '我的资料', logout: '退出', application: '我的申请',
     onboarding: '建档和筛查', cycle: '周期', clinic: '诊所', status: '状态', due: '截止', upload: '上传', uploadAny: '传一个文件',
     needed: '需要您做的', nothingNeeded: '现在没有要做的 ✓', appts: '预约', calls: '视频通话', join: '进入会议', passcode: '密码',
     noSchedule: '还没有日程', medsHint: '时间是诊所当地时间。每针打完请拍照或录短视频上传。', copyDay: '复制当天用药',
@@ -58,7 +58,7 @@ export async function donorHome(me, { root, frame, again }) {
   const tabs = [['progress', t.progress], ['todo', `${t.todo}${todo.length ? ` · ${todo.length}` : ''}`], ['meds', `${t.meds}${upcoming.length ? ` · ${upcoming.length}` : ''}`], ['files', t.files], ['me', t.me]];
   root().innerHTML = frame(`<div class="portal-main">
     <div><h1 style="font-size:24px">${esc(t.hello)}, ${esc(h.donor.first_name || h.donor.legal_name || '')}</h1>
-      <div class="small muted">${esc(t.portal)} · <span class="code">${esc(h.donor.code)}</span></div></div>
+      <div class="small muted">${esc(t.portal)} · <span class="code">${esc(h.donor.code)}</span>${me.from_recruit && me.recruit_url ? ` · <a href="${esc(me.recruit_url)}/portal" data-ext>${esc(t.application || 'My application')} ↗</a>` : ''}</div></div>
     <div class="seg portal-tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
     <div id="pv"></div></div>`, { ...me, portalName: t.portal, logout: t.logout });
   root().querySelector('#p-logout').onclick = async () => { await api.post('/portal/logout'); again(); };

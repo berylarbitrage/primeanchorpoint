@@ -127,7 +127,7 @@
 - `password_hash` 改成可空：管理员不再设初始密码。新建员工时生成一次性链接（`invite_token` 只存 sha256，3 天过期），发到员工邮箱；员工打开 `/join/<链接>` 设密码后直接登录。已开通的员工再发链接就是重设密码，设好后删掉他所有旧会话。
 - 改员工资料的接口不接受密码；停用账号时作废没用过的链接并踢下线。登录可以用用户名或邮箱。
 
-### 3.9 录像存档、æåç½ç«对接（migration 008）
+### 3.9 录像存档、招募网站对接（migration 008）
 
 - `meetings` 加 `recording_doc_id`（存档的录像文件）、`zoom_uuid`、`zoom_deleted_at`。Zoom 回调先返回，后台把 MP4（没有就 M4A）流式下载到临时文件，算 sha256，存进文件存储（`storage.putFile`，大文件不进内存）；大小和 Zoom 报的一致才调 `DELETE /meetings/{uuid}/recordings?action=trash`。
 - 手动上传：`POST /meetings/:id/recording`（multer 落临时目录，2 GB 上限，只收音视频）。

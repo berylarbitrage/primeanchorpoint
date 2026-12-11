@@ -13,6 +13,8 @@ import { looksLikeInstruction } from './mail-templates.js';
 import { parseInstructionRules } from './med-rules.js';
 import { simulatedReply } from './demo-replies.js';
 
+// 演示：当作接了招募网站 donor.meiqilin.com（门户登录页、捐献者门户顶上显示回去的链接）
+const RECRUIT_URL = 'https://donor.meiqilin.com';
 const DATA = await (await fetch('./data.json')).json();
 // 演示账号：admin / cs / cs2，密码都是 meqilin2026。权限在"员工与权限"页由管理员勾选，和正式系统一样生效。
 const withPerms = (u) => ({ ...u, perms: u.role === 'admin' ? [...PERMISSION_KEYS] : (u.permissions || []).filter((k) => PERMISSION_KEYS.includes(k)) });
@@ -973,7 +975,7 @@ function portalApi(method, path, body) {
   if (path === '/portal/logout') { CLIENT = null; return { ok: true }; }
   const who = CLIENT && ACCOUNTS.get(CLIENT)?.active ? personById(CLIENT) : null;
   const account = who && { id: CLIENT, login: ACCOUNTS.get(CLIENT).login, person_id: CLIENT, client_id: who.client.id, name_zh: who.person.name_zh, sex: who.person.sex, family_name: who.client.name_zh, client_code: who.client.code };
-  if (path === '/portal/me' && method === 'GET') return { account };
+  if (path === '/portal/me' && method === 'GET') return { account, recruit_url: RECRUIT_URL };
   if (!account) throw new DemoError('请先登录', null, 401);
   const mine = (d) => d.case_id && who.client.cases.some((c) => c.id === d.case_id) && (!d.person_id || d.person_id === CLIENT);
   if (path === '/portal/home') {
@@ -1192,7 +1194,7 @@ function donorPortalApi(method, path, body) {
   const d = DATA[`/donors/${DONOR}`];
   const x = d.identity;
   const account = { id: DONOR, kind: 'donor', login: DONOR_ACCOUNTS.get(DONOR).login, donor_id: DONOR, donor_code: d.donor.code, donor_kind: d.donor.kind, name_zh: x.legal_name, client_code: d.donor.code };
-  if (path === '/portal/me' && method === 'GET') return { account };
+  if (path === '/portal/me' && method === 'GET') return { account: { ...account, from_recruit: Boolean(d.donor.recruit_application_id) }, recruit_url: RECRUIT_URL };
   const cycles = d.cycles.map((y) => DATA[`/cycles/${y.id}`]).filter(Boolean);
   const owns = (r) => r.donor_id === DONOR || cycles.some((y) => y.cycle.id === r.donor_cycle_id);
   if (path === '/portal/home') {
@@ -1250,7 +1252,7 @@ async function handle(method, url, body) {
   if (path.startsWith('/portal/')) { const hit = donorPortalApi(method, path, body); return hit !== undefined ? hit : portalApi(method, path, body); }
   if (path === '/login') return login(body);
   if ((m = path.match(/^\/staff-invite\/(.+)$/))) return staffJoin(method, decodeURIComponent(m[1]), body);
-  if (path === '/me') return { user: ME, portal: portal() };
+  if (path === '/me') return { user: ME, portal: portal(), links: { recruit: true } }; // 演示：当作接了招募网站（点了只提示）
   if (!ME) throw new DemoError('请先登录', null, 401);
   const extraHit = await extraApi(method, path, q, body);
   if (extraHit !== undefined) return extraHit;

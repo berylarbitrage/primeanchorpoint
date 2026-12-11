@@ -449,3 +449,34 @@ table.tbl { width: 100%; border-collapse: collapse; }
 
 .btn.danger { background: var(--red); border-color: var(--red); } .btn.danger:hover { background: #9c3b2f; }
 .login .art .logo-txt, .login .art .row { color: #fff; }
+
+/* ═════════ 登录（照 goodbeginningsclub：团队 /admin/login 是单独一张卡片，申请人 /portal/login 在网站里） ═════════ */
+.signin-page { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 64px 16px; background: var(--ivory); }
+.signin-card { width: 100%; max-width: 384px; background: var(--paper); border: 2px solid var(--line); border-radius: 28px; padding: 32px; }
+.signin-card .who { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+.signin-card .who .ico { width: 40px; height: 40px; border-radius: 50%; background: var(--green-50); color: var(--green-900); display: flex; align-items: center; justify-content: center; flex: none; }
+.signin-card .who .brand-name { font-family: var(--latin-serif); font-weight: 600; color: var(--green-900); font-size: 16px; }
+.signin-card .who .area { font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); }
+.signin-card h1 { font-size: 24px; font-family: var(--latin-serif); }
+.signin-intro { color: var(--ink-2); font-size: 13.5px; margin: 4px 0 24px; }
+.signin-wrap { max-width: 448px; margin: 0 auto; padding: 64px 16px; }
+.signin-wrap h1 { font-size: 32px; font-family: var(--latin-serif); font-weight: 600; }
+.signin-wrap .signin-intro { font-size: 15px; margin: 8px 0 24px; }
+.signin-or { text-align: center; font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); margin: 20px 0; }
+.signin-alert { background: var(--gold-100); color: #6b4f1d; border-radius: 10px; padding: 12px; font-size: 13.5px; margin-bottom: 16px; }
+.signin-sent { background: var(--green-50); border-radius: 16px; padding: 24px; color: var(--green-900); }
+.signin-sent b { display: block; margin-top: 10px; }
+.signin-sent p { color: var(--ink-2); font-size: 13.5px; margin: 4px 0 0; }
+.signin-form { display: flex; flex-direction: column; gap: 16px; }
+.signin-form .field-err { color: var(--red); font-size: 12.5px; margin-top: 4px; }
+.signin-form .btn { width: 100%; justify-content: center; padding: 12px; font-size: 15px; }
+.pw-wrap { position: relative; }
+.pw-wrap .input { padding-right: 48px; width: 100%; }
+.pw-wrap .eye { position: absolute; top: 0; bottom: 0; right: 0; width: 48px; display: flex; align-items: center; justify-content: center; background: none; border: 0; color: var(--ink-3); cursor: pointer; }
+.pw-wrap .eye:hover { color: var(--ink); }
+.btn.meqilin { background: var(--paper); color: var(--green-900); border: 1px solid var(--green-900); }
+.signin-dev { margin-top: 20px; font-size: 12px; color: var(--ink-3); border-top: 1px dashed var(--line); padding-top: 12px; }
+.journey { background: var(--green-900); color: #fff; border-radius: var(--radius); padding: 22px 24px; display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+.journey h2 { color: #fff; font-size: 20px; font-family: var(--latin-serif); }
+.journey p { color: #d9e4e0; margin: 4px 0 0; font-size: 13.5px; }
+.journey .btn { background: var(--gold); border-color: var(--gold); color: #fff; }

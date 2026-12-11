@@ -1,6 +1,6 @@
 # 美麒麟捐献者招募网站（MeQilin Donor Program）
 
-捐卵 / 捐精招募：**公开网站**（英文）+ **申请人门户**（英文）+ **招募后台**（中文）。风格和美麒麟内部门户一样（深墨绿 + 香槟金 + 暖白，衬线标题），和美麒麟**双向同步**。
+正式地址 **donor.meiqilin.com**。捐卵 / 捐精招募：**公开网站**（英文）+ **申请人门户**（英文）+ **招募后台**（中文）。风格和美麒麟内部门户一样（深墨绿 + 香槟金 + 暖白，衬线标题），和美麒麟**双向同步**。
 
 ```bash
 npm install
@@ -13,8 +13,22 @@ npm test                # 全流程 + 和美麒麟真实对接（需要 ../meqil
 |---|---|---|
 | `/` | 网站：首页、Egg donors、Sperm donors、FAQ、Refer、About、Contact、Privacy、Terms | |
 | `/apply` | 预审向导（3 步，约 5 分钟） | |
-| `/login` → `/portal` | 申请人门户 | `maya.demo@example.com` / `meqilin-demo-2026` |
-| `/admin` | 招募后台 | `owner@` `admin@` `coord@` `viewer@meqilin.example` / `meqilin-demo-2026` |
+| `/portal/login` → `/portal` | 申请人登录 → 申请人门户（旧地址 `/login` 自动转过来） | `maya.demo@example.com` / `meqilin-demo-2026` |
+| `/admin/login` → `/admin` | 团队登录 → 招募后台 | `owner@` `admin@` `coord@` `viewer@meqilin.example` / `meqilin-demo-2026` |
+
+## 登录（两个登录页，照 goodbeginningsclub）
+
+| | `/admin/login` 团队 | `/portal/login` 捐卵 / 捐精申请人 |
+|---|---|---|
+| 样子 | 单独一张卡片（没有网站的头尾）：盾牌图标、Admin、"Staff only…" | 在网站里：Sign in、说明、"Haven't applied yet? Egg donors · Sperm donors" |
+| 邮箱 + 密码 | ✓（可以点眼睛看密码） | ✓ |
+| 发一次性登录链接到邮箱 | ✓ | ✓ |
+| 用美麒麟员工账号登录 | ✓（接了美麒麟时显示） | |
+
+- **一次性登录链接**：1 小时有效，用一次就作废；不管邮箱有没有账号都显示"Check your email"（不能拿来试谁申请过）；10 分钟最多发 5 次。还没设过密码的申请人也能用它登录。
+- 登录后各去各的地方：团队只去 `/admin…`，申请人只去 `/portal…`；`?next=` 只认站内地址。申请人账号打开团队登录页会看到"不是团队账号"。
+- 链接过期 / 用过：回到对应的登录页，提示 "That sign-in link is invalid or has expired."
+- 没配邮件（本地发件箱）时，登录页显示演示账号，"Check your email" 下面直接给出链接。
 
 ## 流程
 
@@ -27,7 +41,20 @@ npm test                # 全流程 + 和美麒麟真实对接（需要 ../meqil
 
 后台还有：阶段计数、提醒横幅（没回的消息、搁置的预审、同步失败）、筛选（搜索、类型、状态、是否符合、州、推荐）、分页、CSV 导出（不含病史，防公式注入）、消息（模板、附件、未读 / 不用回）、笔记、时间线（状态变化 + 发过的邮件）、团队（所有者 / 管理员 / 协调员 / 只读，权限矩阵）、推荐人（推荐的人完成捐献奖励 $500）、发件记录、删除申请人全部数据（CCPA）。
 
-## 和美麒麟对接
+## 和美麒麟连在一起
+
+### 一次登录、两边通用
+
+不用记两套密码：已经登录的人点链接，带一张签了名的一次性票据跳到另一边，另一边验签后直接登录（`src/domain/sso.js`，两边同一份代码；票据 2 分钟内有效、只能用一次、写明用途，跳转地址只认站内路径）。
+
+| 谁 | 从哪 | 点什么 | 到哪 |
+|---|---|---|---|
+| 美麒麟员工 | 美麒麟捐献者侧栏 / 捐献者档案 | "招募后台 ↗" / 状态标签 | 招募后台（第一次来自动建团队账号：美麒麟管理员 → 管理员，有捐献者权限 → 协调员；按邮箱认人） |
+| 美麒麟员工 | 招募网站团队登录页 | "Sign in with your MeQilin staff account" | 没登录美麒麟先去美麒麟登录，登录完自动回到招募后台 |
+| 招募团队 | 招募后台侧栏 / 申请详情 | "美麒麟内部门户 ↗" / "在美麒麟打开档案 ↗" | 美麒麟对应页面（按邮箱认美麒麟员工账号；不自动建，员工账号只由美麒麟管理员开） |
+| 捐卵 / 捐精的人 | 申请人门户概览（批准进入筛查以后） | "Open my donor portal ↗" | 美麒麟捐献者门户：预约、视频通话、打针日历、要做的事、文件。第一次点自动开通门户账号，不用员工另发邀请；那边顶上有 "My application ↗" 回来 |
+
+### 数据同步
 
 同一个共享密钥，两个方向都用 HMAC 签名：`x-recruit-timestamp`（秒）+ `x-recruit-signature: sha256=hex(HMAC_SHA256(密钥, "时间戳.原始body"))`，5 分钟内有效。
 
@@ -45,15 +72,17 @@ npm test                # 全流程 + 和美麒麟真实对接（需要 ../meqil
 | `PORT` | 默认 4300 |
 | `DATABASE_URL` | Postgres；不设就用本地 PGlite（`data/pgdata`） |
 | `DATA_DIR` | 本地数据（数据库、上传的文件、本地发件箱），默认 `data/` |
-| `SITE_URL` | 邮件里链接用的域名，比如 `https://donor.meqilin.com` |
+| `SITE_URL` | 本网站的地址，邮件里的链接用它：`https://donor.meiqilin.com` |
 | `SMTP_URL` / `MAIL_FROM` | 发邮件；不设就写进 `data/outbox/*.eml`，后台"发件记录"能看，验证码会直接显示在页面上（只在这种模式下） |
-| `MEQILIN_URL` / `MEQILIN_SYNC_SECRET` | 美麒麟地址和共享密钥（美麒麟那边对应的环境变量是 `RECRUIT_SITE_URL` / `RECRUIT_SYNC_SECRET`） |
+| `MEQILIN_URL` / `MEQILIN_SYNC_SECRET` | 美麒麟内部门户的地址和共享密钥（数据同步和直接登录都用它；美麒麟那边对应 `RECRUIT_SITE_URL=https://donor.meiqilin.com` / `RECRUIT_SYNC_SECRET`，两边密钥一样） |
 
 ## 代码
 
 ```
 server.js                 入口；createApp() 给测试用
 src/auth.js               会话、密码规则（10–72 位、字母 + 数字、不含邮箱）、设置链接、限流
+src/routes/signin.js      一次性登录链接、从美麒麟直接登录、跳去美麒麟（员工系统 / 捐献者门户）
+src/domain/sso.js         两边直接登录用的票据（和美麒麟同一份代码）
 src/routes/public.js      验证码、预审、推荐、联系
 src/routes/portal.js      申请人门户
 src/routes/admin.js       后台

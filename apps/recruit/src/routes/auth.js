@@ -2,22 +2,26 @@
 import { Router } from 'express';
 import { one, query, tx } from '../db/index.js';
 import { verifyPassword, hashPassword, passwordProblem, createSession, setSessionCookie, clearSessionCookie, sha256, issueSetupToken, rateLimit } from '../auth.js';
-import { sendMail } from '../domain/mail.js';
+import { sendMail, mailMode } from '../domain/mail.js';
+import { config } from '../config.js';
 import { siteBase, audit } from '../domain/applications.js';
 import { BRAND } from '../../public/js/constants.js';
 
 export const router = Router();
 
+// links.meqilin：接了美麒麟就给出它的地址（登录页上"用美麒麟员工账号登录"要用）；dev：没配邮件时为 true（页面上显示演示账号和链接）
 router.get('/me', async (req, res) => {
-  if (!req.user) return res.json({ user: null });
+  const links = { meqilin: config.meqilin.enabled ? config.meqilin.url : null };
+  const dev = mailMode() === 'outbox';
+  if (!req.user) return res.json({ user: null, links, dev });
   const app = req.user.role === 'applicant' ? await one('SELECT public_id, status FROM applications WHERE user_id=$1 ORDER BY id DESC LIMIT 1', [req.user.id]) : null;
-  res.json({ user: { ...req.user, application: app } });
+  res.json({ user: { ...req.user, application: app }, links, dev });
 });
 
 router.post('/login', rateLimit('login', 20, 10 * 60_000), async (req, res) => {
   const email = String(req.body?.email || '').trim();
   const u = await one('SELECT * FROM users WHERE lower(email)=lower($1) AND active', [email]);
-  if (!u || !u.password_hash || !verifyPassword(req.body?.password, u.password_hash)) return res.status(401).json({ error: 'Email or password is incorrect.' });
+  if (!u || !u.password_hash || !verifyPassword(req.body?.password, u.password_hash)) return res.status(401).json({ error: 'Wrong email or password.' });
   setSessionCookie(res, await createSession(u.id));
   res.json({ ok: true, role: u.role, next: u.role === 'applicant' ? '/portal' : '/admin' });
 });

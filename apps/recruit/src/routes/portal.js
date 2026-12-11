@@ -1,5 +1,6 @@
 // 申请人门户：完整申请（自动保存）、照片 / 视频 / 录音、证件、签名、提交、消息。交了以后锁定（证件和消息还能用）。
 import { Router } from 'express';
+import { donorPortalReady } from './signin.js';
 import multer from 'multer';
 import { one, many, query, tx } from '../db/index.js';
 import { requireApplicant } from '../auth.js';
@@ -35,6 +36,8 @@ router.get('/portal', async (req, res) => {
     application: { public_id: app.public_id, donor_type: app.donor_type, first_name: app.first_name, last_name: app.last_name, email: app.email, status: app.status, created_at: app.created_at },
     full: { sections: full.sections, completed_sections: full.completed_sections, signed_name: full.signed_name, signed_at: full.signed_at, submitted_at: full.submitted_at },
     files, messages, progress: progressOf(full, files.filter((f) => f.kind === 'photo').length), disclosure_version: DISCLOSURE_VERSION,
+    // 批准进入筛查以后：门户里给一个按钮直接进美麒麟捐献者门户（同一个登录，不用另开账号）
+    donor_portal: donorPortalReady(app),
   });
 });
 

@@ -21,8 +21,10 @@ export async function render() {
   const path = currentPath();
   const m = path.match(/^\/portal\/invite\/(.+)$/);
   if (m) return invitePage(window.MQ_DEMO ? m[1].replaceAll('/', '-') : m[1]);
-  const me = (await api.get('/portal/me')).account;
-  if (!me) return loginPage();
+  const r = await api.get('/portal/me');
+  const me = r.account;
+  if (!me) return loginPage(r.recruit_url);
+  me.recruit_url = r.recruit_url;
   if (me.kind === 'donor') { document.title = 'Donor Portal'; return donorHome(me, { root, frame, again: render }); }
   return home(me);
 }
@@ -75,12 +77,13 @@ function donorInvite(token, info) {
   };
 }
 
-function loginPage() {
+function loginPage(recruitUrl) {
   root().innerHTML = frame(`<form class="portal-auth card" id="f"><div class="bd stack">
     <div><div class="eyebrow">Client &amp; Donor Sign-in</div><h2>客户 / 捐献者登录</h2><div class="small muted">第一次使用请点客服发给您的链接开通。忘记密码请联系客服发重设链接。<br>Donors: use the link your coordinator sent to activate. Donantes: use el enlace que le envió su coordinadora.</div></div>
     <label class="field"><span>登录名 · Login</span><input class="input" name="login" autocomplete="username" required></label>
     <label class="field"><span>密码 · Password</span><input class="input" type="password" name="password" autocomplete="current-password" required></label>
     <button class="btn" style="justify-content:center">登录 · Sign in</button>
+    ${recruitUrl ? `<div class="notice" style="margin:0">Applied to be a donor on <b>${esc(recruitUrl.replace(/^https?:\/\//, ''))}</b>? <a href="${esc(recruitUrl)}/portal/login" data-ext>Sign in there</a> — your donor portal opens from your application, no second password.</div>` : ''}
     <div class="small muted">员工请走 <a href="/ivf">员工系统</a>。</div></div></form>`);
   root().querySelector('#f').onsubmit = async (e) => {
     e.preventDefault();

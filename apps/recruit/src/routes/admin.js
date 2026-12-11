@@ -127,7 +127,7 @@ router.post('/admin/applications/:id/decision', requireStaff('edit'), async (req
       if (!user) user = await one(`INSERT INTO users(email, first_name, last_name, role) VALUES ($1,$2,$3,'applicant') RETURNING *`, [a.email, a.first_name, a.last_name], q);
       await query('UPDATE applications SET user_id=$2, invited_at=now() WHERE id=$1', [a.id, user.id], q);
       a = await setStatus(q, { ...a, user_id: user.id }, 'full_app_pending', req.user.id, { reason: 'next step' });
-      const link = user.password_hash ? `${base}/login` : `${base}/register?t=${await issueSetupToken(q, user.id, '/portal')}`;
+      const link = user.password_hash ? `${base}/portal/login` : `${base}/register?t=${await issueSetupToken(q, user.id, '/portal')}`;
       const note = String(req.body?.note ?? NEXT_STEP_NOTE).trim();
       const body = `Hi {firstName},\n\nGreat news — we'd love to move forward with your application to {brand}!\n\n${note ? `${note}\n\n` : ''}${user.password_hash ? 'Sign in to continue your full application' : 'Create your account to start your full application (this link is valid for 14 days)'}:\n${link}\n\nWarmly,\nThe {brand} team`;
       await sendToApplicant(q, a, { subject: "You're invited to the next step — {brand}", body, authorId: req.user.id, kind: 'next_step' });
@@ -158,7 +158,7 @@ router.post('/admin/applications/:id/resend-invite', requireStaff('edit'), async
     const a = await findApp(req.params.id, q);
     const user = a.user_id && await one('SELECT * FROM users WHERE id=$1', [a.user_id], q);
     if (!user || a.status !== 'full_app_pending') throw bad('只有"等完整申请"的申请人可以重发链接', 409);
-    const link = user.password_hash ? `${siteBase(req)}/login` : `${siteBase(req)}/register?t=${await issueSetupToken(q, user.id, '/portal')}`;
+    const link = user.password_hash ? `${siteBase(req)}/portal/login` : `${siteBase(req)}/register?t=${await issueSetupToken(q, user.id, '/portal')}`;
     await sendToApplicant(q, a, { subject: 'Your link to continue — {brand}', body: `Hi {firstName},\n\nHere's a fresh link to ${user.password_hash ? 'sign in and continue' : 'create your account and start'} your full application:\n${link}\n\nWarmly,\nThe {brand} team`, authorId: req.user.id, kind: 'next_step' });
     await query('UPDATE applications SET invited_at=now() WHERE id=$1', [a.id], q);
     return { link: config.mail.smtpUrl ? undefined : link };

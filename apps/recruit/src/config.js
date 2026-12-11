@@ -17,7 +17,7 @@ export const config = {
   },
   // 和美麒麟内部门户双向同步：同一个共享密钥（美麒麟那边的 RECRUIT_SYNC_SECRET 环境变量）
   meqilin: {
-    url: (process.env.MEQILIN_URL || '').replace(/\/$/, ''),   // 例如 https://donor.meqilin.com
+    url: (process.env.MEQILIN_URL || '').replace(/\/$/, ''),   // 美麒麟内部门户的地址
     secret: process.env.MEQILIN_SYNC_SECRET || '',
     get enabled() { return Boolean(this.url && this.secret); },
   },
