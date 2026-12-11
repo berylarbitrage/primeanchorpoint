@@ -178,7 +178,7 @@ export async function sendClinicMail(q, user, b, files = []) {
     const info2 = await getTransport().sendMail({
       from: config.mail.from, to, cc: b.cc, replyTo: replyAddress(token), subject: msg.subject, text: msg.body,
       headers: { 'X-MeQilin-Ref': `${info.ref}#${token}` },
-      attachments: docs.map((d) => ({ filename: d.original_name || d.file_name, path: path.join(storage.dir, d.storage_key) })),
+      attachments: await Promise.all(docs.map(async (d) => ({ filename: d.original_name || d.file_name, content: await storage.get(d.storage_key), contentType: d.mime || undefined }))),
     });
     if (mailMode() === 'outbox') {
       const dir = path.join(config.dataDir, 'outbox');

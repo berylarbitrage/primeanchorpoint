@@ -246,7 +246,9 @@ router.get('/documents/:id', need, async (req, res) => {
   if (!d) return res.status(404).end();
   res.setHeader('Content-Type', d.mime || 'application/octet-stream');
   res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(d.original_name)}`);
-  storage.stream(d.storage_key).on('error', () => res.status(404).end()).pipe(res);
+  const body = await storage.stream(d.storage_key);
+  if (!body) return res.status(404).end();
+  body.on('error', () => res.destroy()).pipe(res);
 });
 
 // 客户自己填地址时的验证（同员工系统那一个）

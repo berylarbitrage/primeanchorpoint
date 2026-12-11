@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { one, many, query } from '../db/index.js';
+import { after } from '../after.js';
 
 // 美麒麟的捐献者状态 → 招募网站的申请状态
 export const TO_RECRUIT = { Aspirant: 'screening', Candidate: 'active', 'Active Donor': 'matched', Retired: 'completed', Disqualified: 'rejected' };
@@ -18,7 +19,7 @@ export async function queueRecruitPush(q, donorId) {
   const payload = { recruit_application_id: d.recruit_application_id, meqilin_code: d.code, meqilin_status: d.status, funnel_stage: d.funnel_stage,
     listed: d.listed, recruit_status: TO_RECRUIT[d.status] || null, at: new Date().toISOString() };
   await query('INSERT INTO recruit_outbox(donor_id, payload) VALUES ($1,$2)', [d.id, JSON.stringify(payload)], q);
-  setImmediate(() => flushRecruitOutbox().catch((e) => console.warn('[recruit]', e.message)));
+  after(() => flushRecruitOutbox());
 }
 
 const BACKOFF = [1, 5, 30, 120, 720]; // 分钟

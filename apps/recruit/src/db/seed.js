@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { migrate, one, query, tx, close } from './index.js';
 import { hashPassword } from '../auth.js';
+import { storage } from '../storage.js';
 import { evaluate } from '../../public/js/eligibility.js';
 import { SECTIONS, fieldsFor, RELATIVES, DISCLOSURE_VERSION, DISCLOSURE_TEXT } from '../../public/js/full-app.js';
 import { EDUCATION, HOW_HEARD } from '../../public/js/constants.js';
@@ -92,7 +93,6 @@ const PLAN = [
 ];
 
 export async function seed() {
-  const filesDir = path.join(config.dataDir, 'files');
   await tx(async (q) => {
     const pw = hashPassword(DEMO_PASSWORD);
     for (const [email, f, l, role] of DEMO_USERS) {
@@ -123,11 +123,10 @@ export async function seed() {
         i % 5 === 3 ? null : HOW_HEARD[i % HOW_HEARD.length], height, weight, ev.bmi, a.smoker, a.regular_cycles, type === 'egg' ? 'Pill' : null,
         JSON.stringify({ schools: [{ name: ['UC San Diego', 'Arizona State University', 'University of Texas at Austin', 'NYU'][i % 4], level: "Bachelor's degree" }], occupation: ['Student', 'Nurse', 'Designer', 'Engineer', 'Teacher'][i % 5], aboutMe: 'I love the outdoors and spending time with my family. Helping someone start theirs would mean a lot to me.' }),
         ev.eligible, ev.reasons, i % 5 === 3 ? (i % 2 ? 'RACHEL24' : 'CAMPUS77') : null, status], q);
-      fs.mkdirSync(path.join(filesDir, String(app.id)), { recursive: true });
       for (let p = 0; p < 3; p++) {
         const key = `${app.id}/${crypto.randomBytes(8).toString('hex')}.png`;
         const png = portraitPng(i + p);
-        fs.writeFileSync(path.join(filesDir, key), png);
+        await storage.put(key, png, 'image/png');
         await query(`INSERT INTO files(application_id, kind, file_name, storage_key, mime, size_bytes, created_at) VALUES ($1,'photo',$2,$3,'image/png',$4, ${created})`, [app.id, `photo-${p + 1}.png`, key, png.length], q);
       }
       await query(`INSERT INTO audit_log(action, application_id, meta, at) VALUES ('prescreen',$1,$2, ${created})`, [app.id, JSON.stringify({ eligible: ev.eligible })], q);

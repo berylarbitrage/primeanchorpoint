@@ -16,7 +16,9 @@ async function connect() {
     pg.types.setTypeParser(20, (v) => Number(v));
     pg.types.setTypeParser(1700, (v) => Number(v)); // numeric（BMI）
     pg.types.setTypeParser(1082, (v) => v);         // date 保持 'YYYY-MM-DD'
-    const pool = new pg.Pool({ connectionString: config.databaseUrl, ssl: config.databaseSsl ? { rejectUnauthorized: false } : undefined });
+    const pool = new pg.Pool({ connectionString: config.databaseUrl, ssl: config.databaseSsl ? { rejectUnauthorized: false } : undefined,
+      // Vercel 每个函数实例各开自己的连接：开小一点，用数据库的连接池地址（Neon 的 -pooler 地址）
+      max: process.env.VERCEL ? 3 : 10, idleTimeoutMillis: 10_000 });
     driver = {
       query: (sql, params) => pool.query(sql, params),
       async tx(fn) {
@@ -68,18 +70,25 @@ export async function tx(fn) {
 /** 按文件名顺序执行 migrations/ 下还没执行过的 SQL。 */
 export async function migrate() {
   const d = await connect();
-  await d.query(`CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, at timestamptz NOT NULL DEFAULT now())`);
+  await d.tx(async (t) => {
+    await t.query('SELECT pg_advisory_xact_lock(727401)');
+    await t.query(`CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, at timestamptz NOT NULL DEFAULT now())`);
+  });
   const done = new Set((await d.query('SELECT name FROM schema_migrations')).rows.map((r) => r.name));
   const dir = path.join(here, 'migrations');
   for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
     if (done.has(f)) continue;
     const sql = fs.readFileSync(path.join(dir, f), 'utf8');
-    await d.tx(async (t) => {
+    const ran = await d.tx(async (t) => {
+      // 几个实例同时冷启动（Vercel）时只让一个跑：拿锁后再看一次有没有人跑过
+      await t.query('SELECT pg_advisory_xact_lock(727401)');
+      if ((await t.query('SELECT 1 FROM schema_migrations WHERE name=$1', [f])).rows.length) return false;
       if (t.exec) await t.exec(sql); // PGlite: 多语句用 exec
       else await t.query(sql);   // pg: 无参数时可以一次执行多条
       await t.query('INSERT INTO schema_migrations(name) VALUES ($1)', [f]);
+      return true;
     });
-    console.log(`[db] migrated ${f}`);
+    if (ran) console.log(`[db] migrated ${f}`);
   }
 }
 

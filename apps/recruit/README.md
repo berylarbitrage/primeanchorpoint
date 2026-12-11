@@ -78,6 +78,10 @@ npm test                # 全流程 + 和美麒麟真实对接（需要 ../meqil
 | `SMTP_URL` / `MAIL_FROM` | 发邮件；不设就写进 `data/outbox/*.eml`，后台"发件记录"能看，验证码会直接显示在页面上（只在这种模式下） |
 | `MEQILIN_URL` / `MEQILIN_SYNC_SECRET` | 美麒麟内部门户的地址和共享密钥（数据同步和直接登录都用它；美麒麟那边对应 `RECRUIT_SITE_URL=https://donor.meiqilin.com` / `RECRUIT_SYNC_SECRET`，两边密钥一样） |
 
+## 部署到 Vercel
+
+和美麒麟内部门户一起写在 `../meqilin/README.md` 的“部署到 Vercel”里（Root Directory 填 `apps/recruit`，第一个账号用 `ADMIN_EMAIL` / `ADMIN_PASSWORD`）。
+
 ## 代码
 
 ```

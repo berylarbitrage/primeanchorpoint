@@ -1,5 +1,6 @@
 // 申请的公共动作：留痕、改状态（同时排队推给美麒麟）、发消息、存文件。
 import crypto from 'node:crypto';
+import { storage } from '../storage.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
@@ -41,8 +42,7 @@ export async function sendToApplicant(q, app, { subject, body, authorId, kind = 
   return { ...msg, email_status: r.ok ? 'sent' : 'failed' };
 }
 
-// ───────── 文件（本地磁盘 data/files；线上可以换成对象存储） ─────────
-const filesDir = () => path.join(config.dataDir, 'files');
+// ───────── 文件（本地磁盘 data/files；线上存 R2，见 src/storage.js） ─────────
 export const LIMITS = {
   photo: { max: 10 * 1024 * 1024, mime: /^image\/(jpeg|png|webp|heic|heif)$/ },
   childhood: { max: 10 * 1024 * 1024, mime: /^image\/(jpeg|png|webp|heic|heif)$/ },
@@ -62,15 +62,13 @@ export function checkFile(file, kind) {
 export async function saveFile(q, { applicationId, kind, docType = null, messageId = null, file, userId = null }) {
   checkFile(file, kind);
   const key = `${applicationId}/${crypto.randomBytes(12).toString('hex')}${path.extname(file.originalname).toLowerCase().slice(0, 8)}`;
-  fs.mkdirSync(path.join(filesDir(), String(applicationId)), { recursive: true });
-  fs.writeFileSync(path.join(filesDir(), key), file.buffer);
+  await storage.put(key, file.buffer, file.mimetype);
   return one(`INSERT INTO files(application_id, kind, doc_type, message_id, file_name, storage_key, mime, size_bytes, uploaded_by)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, kind, doc_type, message_id, file_name, mime, size_bytes, created_at, storage_key`,
   [applicationId, kind, docType, messageId, file.originalname.slice(0, 200), key, file.mimetype, file.size, userId], q);
 }
-export const filePath = (f) => path.join(filesDir(), f.storage_key);
-export function removeStored(keys) {
-  for (const k of keys) fs.rmSync(path.join(filesDir(), k), { force: true });
+export async function removeStored(keys) {
+  await storage.remove(keys).catch((e) => console.warn('[files] remove', e.message));
 }
 
 export const listFiles = (applicationId, q) =>

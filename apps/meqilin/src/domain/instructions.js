@@ -55,8 +55,9 @@ export async function subjectTimezone({ case_id, donor_id, donor_cycle_id }) {
 const localToday = (tz) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
 
 /** 读文件内容，给 Claude 的 content block（PDF / 图片 / 文本） */
-function docBlock(doc) {
-  const buf = fs.readFileSync(path.join(storage.dir, doc.storage_key));
+async function docBlock(doc) {
+  const buf = await storage.get(doc.storage_key);
+  if (!buf) throw new Error('文件找不到了');
   const mime = doc.mime || '';
   if (mime === 'application/pdf' || /\.pdf$/i.test(doc.file_name)) {
     return { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: buf.toString('base64') }, title: doc.original_name };
@@ -68,7 +69,7 @@ function docBlock(doc) {
 async function parseWithClaude({ text, doc, tz }) {
   const client = new Anthropic();
   const content = [];
-  if (doc) content.push(docBlock(doc));
+  if (doc) content.push(await docBlock(doc));
   content.push({ type: 'text', text: `TODAY (clinic local date): ${localToday(tz)}\nClinic timezone: ${tz}\n\n${text ? `Instruction text:\n${text}` : 'The instruction is the attached file.'}` });
   const msg = await client.beta.messages.parse({
     model: config.ai.model,
@@ -101,7 +102,7 @@ export async function parseInstruction(user, owner, source) {
     text = m?.body || '';
   }
   // 纯文本附件（.txt / .eml 正文）规则解析也能读
-  if (doc && !config.ai.enabled && /^text\//.test(doc.mime || '')) text = fs.readFileSync(path.join(storage.dir, doc.storage_key), 'utf8');
+  if (doc && !config.ai.enabled && /^text\//.test(doc.mime || '')) text = (await storage.get(doc.storage_key))?.toString('utf8') || '';
 
   let engine = 'rules';
   let model = null;
@@ -109,7 +110,7 @@ export async function parseInstruction(user, owner, source) {
   const warnings = [];
   if (config.ai.enabled) {
     try {
-      ({ result, model } = await parseWithClaude({ text: doc && /^text\//.test(doc.mime || '') ? fs.readFileSync(path.join(storage.dir, doc.storage_key), 'utf8') : text, doc: doc && !/^text\//.test(doc.mime || '') ? doc : null, tz }));
+      ({ result, model } = await parseWithClaude({ text: doc && /^text\//.test(doc.mime || '') ? (await storage.get(doc.storage_key))?.toString('utf8') || '' : text, doc: doc && !/^text\//.test(doc.mime || '') ? doc : null, tz }));
       engine = 'claude';
     } catch (e) {
       warnings.push(`AI 解析失败，已改用规则解析：${e.message}`);

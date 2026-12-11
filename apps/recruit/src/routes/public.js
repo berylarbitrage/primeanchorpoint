@@ -137,7 +137,7 @@ router.post('/apply', rateLimit('apply', 6, 60 * 60_000), upload.fields([{ name:
       text: `Hi ${app.first_name},\n\nThank you for applying to become ${a.donor_type === 'egg' ? 'an egg' : 'a sperm'} donor with ${BRAND}! Our team reviews every application personally, usually within 3–5 business days.\n\nIf you're a good fit for the next step, we'll email you a link to create your account and complete your full application.\n\nQuestions? Just reply to this email or visit ${siteBase(req)}/contact.\n\nWarmly,\nThe ${BRAND} team` });
     res.json({ ok: true, public_id: app.public_id, eligible: app.eligible, donor_type: app.donor_type, first_name: app.first_name });
   } catch (e) {
-    removeStored(saved.map((f) => f.storage_key).filter(Boolean));
+    await removeStored(saved.map((f) => f.storage_key).filter(Boolean));
     throw e;
   }
 });

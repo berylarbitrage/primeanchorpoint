@@ -190,7 +190,9 @@ router.get('/documents/:id/download', async (req, res) => {
   if (d.sensitive) await logAccess(d.id, req.user.id, 'download'); // 敏感文件每次下载留痕（水印在第一期上线前加）
   res.setHeader('Content-Type', d.mime || 'application/octet-stream');
   res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(d.file_name)}`);
-  storage.stream(d.storage_key).on('error', () => res.status(404).end()).pipe(res);
+  const body = await storage.stream(d.storage_key);
+  if (!body) return res.status(404).end();
+  body.on('error', () => res.destroy()).pipe(res);
 });
 
 // ───────── 沟通记录 ─────────

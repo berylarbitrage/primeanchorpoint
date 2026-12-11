@@ -5,7 +5,8 @@ import multer from 'multer';
 import { one, many, query, tx } from '../db/index.js';
 import { requireStaff, issueSetupToken } from '../auth.js';
 import { sendMail } from '../domain/mail.js';
-import { audit, sendToApplicant, setStatus, saveFile, filePath, removeStored, listFiles, siteBase } from '../domain/applications.js';
+import { audit, sendToApplicant, setStatus, saveFile, removeStored, listFiles, siteBase } from '../domain/applications.js';
+import { storage } from '../storage.js';
 import { queueSync, flushSync, syncState } from '../domain/sync.js';
 import { runReminders } from '../domain/reminders.js';
 import { config } from '../config.js';
@@ -180,7 +181,7 @@ router.post('/admin/applications/:id/messages', requireStaff('edit'), upload.arr
     });
     res.json({ message: msg, files: saved.map(strip) });
   } catch (e) {
-    removeStored(saved.map((f) => f.storage_key));
+    await removeStored(saved.map((f) => f.storage_key));
     throw e;
   }
 });
@@ -224,7 +225,7 @@ router.delete('/admin/applications/:id', requireStaff('delete'), async (req, res
     await audit(q, req.user.id, 'delete_applicant', null, { public_id: a.public_id, type: a.donor_type });
     return ks;
   });
-  removeStored(keys);
+  await removeStored(keys);
   res.json({ ok: true });
 });
 
@@ -234,11 +235,12 @@ router.get('/files/:id', async (req, res) => {
   const f = await one('SELECT f.*, a.user_id FROM files f JOIN applications a ON a.id=f.application_id WHERE f.id=$1', [req.params.id]);
   const staff = req.user.role !== 'applicant' && can(req.user.role, 'view');
   if (!f || (!staff && f.user_id !== req.user.id)) return res.status(404).json({ error: 'Not found' });
-  if (!fs.existsSync(filePath(f))) return res.status(404).json({ error: 'Not found' });
+  const body = await storage.stream(f.storage_key);
+  if (!body) return res.status(404).json({ error: 'Not found' });
   res.setHeader('Content-Type', f.mime);
   res.setHeader('Content-Disposition', `${req.query.dl ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(f.file_name)}`);
   res.setHeader('Cache-Control', 'private, max-age=300');
-  fs.createReadStream(filePath(f)).pipe(res);
+  body.on('error', () => res.destroy()).pipe(res);
 });
 
 // ───────── 导出（不含病史） ─────────

@@ -7,6 +7,7 @@ import { config } from '../config.js';
 import { one, many, query } from '../db/index.js';
 import { meqilinProfile } from '../../public/js/full-app.js';
 import { STATUSES } from '../../public/js/constants.js';
+import { after } from '../after.js';
 
 export function sign(body, ts = Math.floor(Date.now() / 1000), secret = config.meqilin.secret) {
   return { 'x-recruit-timestamp': String(ts), 'x-recruit-signature': `sha256=${crypto.createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex')}` };
@@ -25,7 +26,7 @@ export async function queueSync(q, applicationId) {
   const pending = await one('SELECT id FROM sync_outbox WHERE application_id=$1 AND sent_at IS NULL', [applicationId], q);
   if (pending) await query('UPDATE sync_outbox SET next_try_at=now() WHERE id=$1', [pending.id], q);
   else await query('INSERT INTO sync_outbox(application_id) VALUES ($1)', [applicationId], q);
-  if (config.meqilin.enabled) setImmediate(() => flushSync().catch((e) => console.warn('[meqilin]', e.message)));
+  if (config.meqilin.enabled) after(() => flushSync());
 }
 
 /** 推给美麒麟的一条（字段名和美麒麟 /integrations/recruit/applications 对齐） */

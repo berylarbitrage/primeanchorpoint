@@ -7,7 +7,8 @@ export const config = {
   port: Number(process.env.PORT || 4100),
   databaseUrl: process.env.DATABASE_URL || '',            // 空 = 用本地 PGlite
   databaseSsl: process.env.DATABASE_SSL === '1',
-  dataDir: process.env.DATA_DIR || path.join(root, 'data'),
+  // Vercel 上只有 /tmp 能写（而且不长久）：数据库用 DATABASE_URL，文件用 R2（src/storage.js），这里只放临时的发件箱等
+  dataDir: process.env.DATA_DIR || (process.env.VERCEL ? '/tmp/meqilin-data' : path.join(root, 'data')),
   // 域名 → 门户。员工都从内部门户域名（ivf.meiqilin.com）进，/ivf 是客户、/donor 是捐献者（侧栏切换）。
   // donor.meiqilin.com 是招募网站（apps/recruit），不要填进 DONOR_HOSTS；只有另给捐献者门户单独一个域名时才设。
   hosts: {

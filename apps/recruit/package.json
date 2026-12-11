@@ -11,9 +11,13 @@
     "seed": "node src/db/seed.js --reset",
     "test": "node --test test/*.test.js"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1189.0",
     "@electric-sql/pglite": "^0.3.16",
+    "@vercel/functions": "^4.0.0",
     "express": "^5.3.0",
     "multer": "^2.5.0",
     "nodemailer": "^10.6.6",

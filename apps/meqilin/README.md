@@ -61,6 +61,45 @@ npm test         # 流程引擎、诊所邮件和用药解析的测试
 
 Zoom 账号设置里要打开"云录制"和"音频文字记录（Audio transcript）"。Zoom 云端录像不是永久保存（空间有限、降级后会被删），所以系统在 `recording.completed` 回调后自动把 MP4 下载进我们自己的存储，再删掉 Zoom 上那份；手动的会议也可以在"视频通话"里点"⬆ 上传录像"（MP4 / M4A / MOV，最大 2 GB；前面如果有 Nginx，记得把 `client_max_body_size` 调到 2g）。不配 Zoom 时：约视频时贴会议链接，通话后上传 Zoom 导出的 .vtt 文字记录或直接粘贴文字。
 
+## 部署到 Vercel
+
+两个网站各建一个 Vercel 项目，连同一个 GitHub 仓库，**Root Directory** 分别填 `apps/meqilin` 和 `apps/recruit`。Framework Preset 选 **Other**，其他构建设置留空（`vercel.json` 里已经写好：静态文件从 `public/` 直接出，其余请求进 `api/index.js` 这一个函数）。
+
+| | 美麒麟内部门户（apps/meqilin） | 招募网站（apps/recruit） |
+|---|---|---|
+| 域名 | ivf.meiqilin.com | donor.meiqilin.com |
+| 定时任务（Vercel Cron） | 每分钟 `/api/cron/tick`：打针提醒、推回招募网站的重试 | 每 15 分钟 `/api/cron/tick`：推给美麒麟的重试、提醒邮件、团队早报（每天只发一次） |
+
+> Vercel 的 Hobby（免费）方案只能用于非商业项目，而且定时任务一天只能跑一次，比这个频率高会部署失败。正式用请用 **Pro**。
+
+### 必须先准备的
+
+1. **数据库**：Vercel 上没有能长久保存的磁盘，本地用的 PGlite 不能用。在 Vercel 项目的 Storage / Marketplace 里加一个 Postgres（例如 Neon），两个网站**各用一个数据库**。`DATABASE_URL` 用带连接池的地址（Neon 里是 `-pooler` 那个）。第一次请求时自动建表。
+2. **文件存储**：上传的文件（证件、病历、照片、录像）存 Cloudflare R2（或任何 S3 兼容的存储）。两个网站可以共用一个桶，自动分在 `meqilin/` 和 `recruit/` 下面。不配 R2 的话文件只存在函数的临时目录里，**很快就会丢**。
+3. **第一个管理员**：Vercel 上不会自动放演示数据（演示账号的密码是公开的）。设下面的 `ADMIN_*`，空数据库第一次启动时只建这一个账号，其他人由他在系统里邀请。建好以后这两个变量可以删掉。
+
+### 环境变量
+
+两边都要的：
+
+| 变量 | 说明 |
+|---|---|
+| `DATABASE_URL` | Postgres 连接地址（必填） |
+| `R2_BUCKET` `R2_ENDPOINT` `R2_ACCESS_KEY_ID` `R2_SECRET_ACCESS_KEY` | 文件存储（必填）。`R2_ENDPOINT` 形如 `https://<账号 id>.r2.cloudflarestorage.com`；可选 `R2_PREFIX` 改存放的文件夹 |
+| `CRON_SECRET` | 随便一串长的随机字符。Vercel Cron 调用时会带上，别人调不了 |
+| `SMTP_URL` `MAIL_FROM` | 发邮件（不配就不真发） |
+| `SEED_DEMO=1` | 只给**预览**环境用：空数据库时放演示数据。正式环境不要设 |
+
+美麒麟内部门户另外要的：`ADMIN_USERNAME` `ADMIN_PASSWORD`（至少 10 位）、可选 `ADMIN_NAME` `ADMIN_EMAIL`；`RECRUIT_SITE_URL=https://donor.meiqilin.com` 和 `RECRUIT_SYNC_SECRET`；`STAFF_BASE_URL` / `PORTAL_BASE_URL=https://ivf.meiqilin.com`；其他按需（`ANTHROPIC_API_KEY`、企业微信、Zoom、Google 地址验证，见 `src/config.js`）。
+
+招募网站另外要的：`ADMIN_EMAIL` `ADMIN_PASSWORD`（至少 10 位，建的是"所有者"）、可选 `ADMIN_NAME`；`SITE_URL=https://donor.meiqilin.com`；`MEQILIN_URL=https://ivf.meiqilin.com` 和 `MEQILIN_SYNC_SECRET`（和美麒麟的 `RECRUIT_SYNC_SECRET` 一样）。
+
+### 在 Vercel 上的限制
+
+- **一次上传最多 4.5 MB**（Vercel 函数的请求大小上限）。证件、照片一般没问题；招募网站的申请视频、几张大照片一起交、Zoom 录像手动上传会超。要支持大文件，需要改成浏览器直接传到 R2（还没做）。
+- Zoom 录像自动保存要在 5 分钟内下载完（函数最长运行时间），很长的录像可能存不下来，Zoom 云端那份不会被删。
+- 本地 `npm start` 和以前完全一样（PGlite、磁盘文件、每分钟的定时器）。
+
 ## 原型里能做的
 
 - **ivf**：工作台（今日上传清单、本周日程、夜间更新、到期款项、完成今日）、案例看板、新建案例（按模板生成步骤）、案例详情（流程 / 文件 / 沟通记录 / 财务 / 匹配 / 胚胎）、从目录选捐献者、日历、待归档、缺件看板

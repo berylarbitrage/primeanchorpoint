@@ -15,6 +15,7 @@ import { ownerOf, hasOwner, directRecipients, sendNotice } from '../domain/mail.
 import { createZoomMeeting, verifyZoomSignature, urlValidation, downloadRecordingFile, downloadRecordingToFile, trashZoomRecording, vttToText } from '../domain/zoom.js';
 import { prefersChinese } from '../../public/js/intl.js';
 import { markScheduled } from './inquiries.js';
+import { after } from '../after.js';
 
 export const router = Router();
 const bad = (res, msg, status = 400) => res.status(status).json({ error: msg });
@@ -234,7 +235,7 @@ zoomWebhook.post('/zoom/webhook', async (req, res) => {
   const token = req.body.download_token;
   if (obj.uuid) await query('UPDATE meetings SET zoom_uuid=$2 WHERE id=$1', [m.id, String(obj.uuid)]);
   // 录像可能很大：回调先返回，后台下载
-  if (event === 'recording.completed') setImmediate(() => fetchZoomVideo(m, files, token, obj.uuid).catch((e) => console.error('[zoom] 录像保存失败', e.message)));
+  if (event === 'recording.completed') after(() => fetchZoomVideo(m, files, token, obj.uuid).catch((e) => console.error('[zoom] 录像保存失败', e.message)));
   const pick = (type) => files.find((f) => f.file_type === type && f.status !== 'processing');
   const tr = pick('TRANSCRIPT');
   const chat = pick('CHAT');

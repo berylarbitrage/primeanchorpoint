@@ -102,7 +102,7 @@ router.delete('/portal/files/:id', async (req, res) => {
     if (f.kind === 'photo' && full.signed_at) await query('UPDATE full_applications SET signed_at=NULL, signed_name=NULL, attestation=NULL WHERE application_id=$1', [app.id], q);
     return f.storage_key;
   });
-  removeStored([key]);
+  await removeStored([key]);
   res.json({ ok: true });
 });
 
@@ -159,7 +159,7 @@ router.post('/portal/messages', upload.array('files', 5), async (req, res) => {
     });
     res.json({ message: msg, files: saved.map(strip) });
   } catch (e) {
-    removeStored(saved.map((f) => f.storage_key));
+    await removeStored(saved.map((f) => f.storage_key));
     throw e;
   }
 });

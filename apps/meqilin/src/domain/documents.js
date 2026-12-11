@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { config } from '../config.js';
+import { storage } from '../storage.js';
 import { one, query } from '../db/index.js';
 import { ALL_CATEGORIES } from '../../public/js/categories.js';
 import { audit } from './audit.js';
@@ -11,22 +11,8 @@ import { beijingDate } from './time.js';
 // 证件、病历、心理报告、背景调查默认敏感
 const SENSITIVE = new Set(['identity', 'ip_tests', 'verification', 'medical', 'psych']);
 
-/** 存储适配。本地存磁盘；线上换成 R2 / S3（同样的 put / get 接口）。 */
-export const storage = {
-  dir: path.join(config.dataDir, 'files'),
-  async put(key, buf) {
-    const p = path.join(this.dir, key);
-    fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, buf);
-  },
-  /** 大文件（录像）：从临时文件挪过去，不整个读进内存 */
-  async putFile(key, src) {
-    const p = path.join(this.dir, key);
-    fs.mkdirSync(path.dirname(p), { recursive: true });
-    try { fs.renameSync(src, p); } catch { fs.copyFileSync(src, p); fs.rmSync(src, { force: true }); }
-  },
-  stream(key) { return fs.createReadStream(path.join(this.dir, key)); },
-};
+// 存储：本地磁盘或 R2（src/storage.js）
+export { storage };
 
 const clean = (s) => String(s).replace(/[\\/:*?"<>|\s]+/g, '').slice(0, 40);
 
@@ -54,7 +40,7 @@ export async function saveDocument(q, user, { owner, code, category, label, file
   // file.buffer（一般上传）或 file.path（录像这类大文件，multer 存在临时目录）
   const sha = file.path ? await fileSha(file.path) : crypto.createHash('sha256').update(file.buffer).digest('hex');
   const key = `${code}/${Date.now()}-${sha.slice(0, 8)}${path.extname(file.originalname || '')}`;
-  if (file.path) await storage.putFile(key, file.path); else await storage.put(key, file.buffer);
+  if (file.path) await storage.putFile(key, file.path, file.mimetype); else await storage.put(key, file.buffer, file.mimetype);
   const doc = await one(
     `INSERT INTO documents(case_id, donor_id, donor_cycle_id, step_id, category, label, file_name, original_name,
        storage_key, mime, size_bytes, sha256, sensitive, summary_zh, expires_on, status, uploaded_by, person_id)
