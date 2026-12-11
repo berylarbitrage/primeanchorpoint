@@ -115,6 +115,7 @@ export const PROFILE_FIELDS = [
   { k: 'afc', label: 'AFC（窦卵泡数）', type: 'number', kind: 'egg' },
   { k: 'motility', label: '精子活力', type: 'text', kind: 'sperm', hint: '如 62%' },
   { k: 'count', label: '精子密度', type: 'text', kind: 'sperm', hint: '如 85M/mL' },
+  { k: 'open_id', label: '开放身份（孩子满 18 岁后可以联系）', type: 'select', options: ['愿意', '不愿意', '还没决定'], kind: 'sperm' },
   { k: 'bio', label: '自我介绍（客户看）', type: 'textarea' },
 ];
 export const PROFILE_KEYS = PROFILE_FIELDS.map((f) => f.k);

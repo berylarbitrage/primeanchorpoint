@@ -258,3 +258,12 @@ test('文件：申请人只能看自己的，团队都能看，没登录看不�
   assert.equal((await me.get(`/files/${other.id}`)).status, 404);
   assert.equal((await client(base).get(`/files/${f.id}`)).status, 401);
 });
+
+test('捐精者完整申请里问开放身份，推给美麒麟时转成中文；捐卵者没有这一题', async () => {
+  const { SECTIONS, fieldsFor, meqilinProfile } = await import('../public/js/full-app.js');
+  const repro = SECTIONS.find((s) => s.k === 'reproductive');
+  assert.ok(fieldsFor(repro, 'sperm', {}).some((f) => f.k === 'open_identity'));
+  assert.ok(!fieldsFor(repro, 'egg', {}).some((f) => f.k === 'open_identity'));
+  assert.equal(meqilinProfile({ donor_type: 'sperm' }, { sections: { reproductive: { open_identity: 'Not sure yet' } } }).open_id, '还没决定');
+  assert.equal(meqilinProfile({ donor_type: 'egg' }, { sections: { reproductive: { open_identity: 'Yes' } } }).open_id, undefined);
+});

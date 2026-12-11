@@ -168,7 +168,7 @@ export const DETAIL = {
         ['能看到捐卵者的照片吗？', '捐卵者库里是去身份化档案。照片和更详细的资料，按捐卵者的同意范围，在匹配阶段和顾问会议里提供。'],
         ['捐卵者和我们以后会有联系吗？', '默认是匿名捐献。是否保留未来联系的可能，按捐卵协议的约定。'],
         ['"有过成功捐献"是什么意思？', '表示这位捐卵者之前的捐卵周期有过怀孕的记录。这不代表您的周期结果，每个周期情况都不同。'],
-        ['可以选捐精吗？', '可以。如果需要捐精，顾问会和您一起看合作精子库的选择。'],
+        ['可以选捐精吗？', '可以。如果需要捐精，顾问会和您一起看我们自己招募的捐精者（登录后在门户“捐献者库”里），或合作精子库的选择。'],
       ],
     },
     en: {
@@ -191,7 +191,7 @@ export const DETAIL = {
         ['Can I see donor photos?', 'The library shows de-identified profiles. Photos and more detail are shared during matching and in your advisor meeting, within what the donor has consented to.'],
         ['Will we have contact with the donor later?', 'Donation is anonymous by default. Whether future contact is possible follows the donor agreement.'],
         ['What does “previous successful donation” mean?', 'The donor has a prior cycle that resulted in a pregnancy. It does not predict your cycle’s outcome — every cycle is different.'],
-        ['Can we use donor sperm?', 'Yes. If you need donor sperm, your advisor will go through options from partner sperm banks with you.'],
+        ['Can we use donor sperm?', 'Yes. If you need donor sperm, your advisor will go through our own sperm donors (in the donor library in your portal) or partner sperm banks with you.'],
       ],
     },
     es: {
@@ -214,7 +214,7 @@ export const DETAIL = {
         ['¿Puedo ver fotos de la donante?', 'La biblioteca muestra perfiles anónimos. Las fotos y más detalles se comparten durante el match y en la reunión con su asesora, dentro de lo que la donante autorizó.'],
         ['¿Tendremos contacto con la donante después?', 'La donación es anónima por defecto. El contacto futuro depende del acuerdo de donación.'],
         ['¿Qué significa “donación previa exitosa”?', 'La donante tuvo un ciclo anterior que resultó en embarazo. No predice el resultado de su ciclo; cada ciclo es distinto.'],
-        ['¿Podemos usar esperma de donante?', 'Sí. Su asesora revisará con usted opciones de bancos de esperma asociados.'],
+        ['¿Podemos usar esperma de donante?', 'Sí. Su asesora revisará con usted nuestros propios donantes de esperma (en la biblioteca de donantes de su portal) o bancos de esperma asociados.'],
       ],
     },
   },

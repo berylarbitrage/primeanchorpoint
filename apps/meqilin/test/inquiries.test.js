@@ -195,7 +195,7 @@ test('捐卵者库不公开：公开网站只给人数；客户登录后才能�
   const r = await call('GET', '/api/portal/donors', null, { jar });
   assert.equal(r.status, 200);
   assert.ok(r.body.length >= 4);
-  const allowed = ['age', 'height_cm', 'weight_kg', 'bmi', 'blood', 'ethnicity', 'eyes', 'hair', 'education', 'amh', 'afc', 'motility', 'count', 'bio'];
+  const allowed = ['age', 'height_cm', 'weight_kg', 'bmi', 'blood', 'ethnicity', 'eyes', 'hair', 'education', 'amh', 'afc', 'motility', 'count', 'open_id', 'bio'];
   for (const d of r.body) {
     assert.deepEqual(Object.keys(d).sort(), ['code', 'cycles_done', 'fav', 'kind', 'profile', 'proven', 'region']);
     for (const k of Object.keys(d.profile)) assert.ok(allowed.includes(k), `不该给 ${k}`);
@@ -249,6 +249,8 @@ test('捐精者也在客户门户：分开列、只给去身份化几项（含�
   assert.ok(eggs.every((d) => d.kind === 'egg'));
   assert.ok(sperm.length >= 2 && sperm.every((d) => d.kind === 'sperm'));
   assert.ok(sperm.some((d) => d.profile.motility && d.profile.count));
+  assert.ok(sperm.some((d) => d.profile.open_id === '愿意'), '开放身份要给客户看');
+  assert.ok(!eggs.some((d) => d.profile.open_id), '捐卵者没有开放身份这一项');
   for (const d of sperm) assert.ok(!('name' in d) && !('fee_cents' in d));
   const slots = (await call('GET', '/api/public/slots')).body.slots;
   const ask = await call('POST', `/api/portal/donors/${sperm[0].code}/ask`, { method: 'zoom', slot_at: slots[12] }, { jar });

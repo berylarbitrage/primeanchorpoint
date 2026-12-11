@@ -65,32 +65,45 @@ function home() {
   </div></section>
   <section class="sec"><div class="wrap cards2">
     <a href="/egg-donor" class="fcard dark"><div class="eyebrow">For women 20–29</div><h3>Become an egg donor</h3><p>About 3–6 weeks from medications to retrieval, with compensation from $8,000 to $35,000+.</p></a>
-    <a href="/sperm-donor" class="fcard dark"><div class="eyebrow">For men 20–34</div><h3>Become a sperm donor</h3><p>Flexible visits over several months, earning $3,000 to $20,000 over the program.</p></a>
+    <a href="/sperm-donor" class="fcard dark"><div class="eyebrow">For men 20–34</div><h3>Become a sperm donor</h3><p>A few clinic visits scheduled around school or work, earning $3,000 to $20,000 over the program.</p></a>
   </div></section>
   ${band()}`;
 }
+
+// 家长在美麒麟"捐献者库"里看到的（和美麒麟 public-donor.js 的 LIBRARY_KEYS 对齐）
+const FAMILIES_SEE = {
+  egg: ['Age, height, weight and blood type', 'Ethnicity, eye and hair color', 'Education level and the state you live in', 'Fertility test results (AMH, follicle count) from screening', 'Number of previous successful donations', 'A short note you write about yourself'],
+  sperm: ['Age, height, weight and blood type', 'Ethnicity, eye and hair color', 'Education level and the state you live in', 'Semen analysis results (motility, count) from screening', 'Whether you\'re open to contact when the child turns 18', 'A short note you write about yourself'],
+};
+const NEVER_SEE = 'Never your name, contact details, address, school, employer or photos. Photos and more detailed history are shared only at the match stage, and only as far as you agree.';
 
 function donorPage(type) {
   const egg = type === 'egg';
   return `
   <section class="page-hero"><div class="wrap"><div class="eyebrow">${egg ? 'Egg donation' : 'Sperm donation'}</div>
     <h1>${egg ? 'Become an egg donor' : 'Become a sperm donor'}</h1>
-    <p>${egg ? 'Give a family the chance to grow — with a coordinator beside you from the first appointment to recovery.' : 'A flexible commitment that fits around school or work, and makes a lasting difference for families.'}</p>
+    <p>${egg ? 'Give a family the chance to grow — with a coordinator beside you from the first appointment to recovery.' : 'Help a family who needs donor sperm to have a child — a few clinic visits, planned around school or work, with a coordinator who answers your texts.'}</p>
     <div class="row" style="margin-top:20px"><a href="/apply?type=${type}" class="btn gold lg">Apply as ${egg ? 'an egg' : 'a sperm'} donor</a></div></div></section>
   <section class="sec"><div class="wrap cards2">
     <div><div class="eyebrow">Requirements</div><h2>Who can apply</h2><ul class="checks" style="margin-top:16px">${REQUIREMENTS[type].map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
       <p class="muted small" style="margin-top:14px">Not sure you qualify? Apply anyway — our team reviews every application personally.</p></div>
     <div class="fcard"><div class="eyebrow">Compensation</div><div class="n">${egg ? '$8,000 – $35,000+' : '$3,000 – $20,000'}</div>
-      <p>${egg ? 'Per completed cycle, depending on experience, education and the program. Repeat donors are compensated more. Travel, medication and insurance are always covered.' : 'Paid per qualifying visit over the program, with bonuses at milestones. Screening and tests are always covered.'}</p></div>
+      <p>${egg ? 'Per completed cycle, depending on experience, education and the program. Repeat donors are compensated more. Travel, medication and insurance are always covered.' : 'Over the program, paid in stages — after screening, for each collection visit and on completion — as set out in writing before you start. Screening and tests are always covered.'}</p></div>
   </div></section>
-  <section class="sec alt"><div class="wrap"><div class="eyebrow">What to expect</div><h2>Your journey</h2>
+  ${egg ? '' : `<section class="sec alt"><div class="wrap"><div class="eyebrow">How our program works</div><h2>Not a sperm bank — a match with a family</h2>
+    <p class="intro">We recruit sperm donors ourselves for families working with MeQilin — single women, two-mom families and couples who need donor sperm, usually with a gestational surrogate. Approved donors join our donor library, where families see an anonymous profile. When a family chooses you, we schedule your collection visits at a licensed partner clinic.</p></div></section>`}
+  <section class="sec${egg ? ' alt' : ''}"><div class="wrap"><div class="eyebrow">What to expect</div><h2>Your journey</h2>
     <div class="steps-row" style="margin-top:24px">${(egg ? [
       ['Apply', 'Pre-screen, then the full application and photos.'], ['Screening', 'Medical exam, bloodwork, genetic and psychological screening.'],
       ['Match', 'A family chooses your anonymous profile and you sign agreements with your own attorney.'], ['Donate', 'About 10–12 days of injections, monitoring visits, then a short retrieval.'],
     ] : [
-      ['Apply', 'Pre-screen, then the full application and photos.'], ['Screening', 'Semen analysis, medical exam and genetic testing.'],
-      ['Donate', 'Regular visits to a partner bank over 6–12 months.'], ['Release', 'Final tests six months later, then your completion bonus.'],
+      ['Apply', 'Pre-screen, then the full application and photos.'], ['Screening', 'Semen analysis, medical exam, infectious-disease and genetic testing, and a talk with a counselor.'],
+      ['Match', 'Your anonymous profile joins our library. A family chooses you, and you sign a donor agreement.'], ['Donate', 'A few collection visits at a partner clinic, then the follow-up tests the clinic requires before the samples are used.'],
     ]).map(([h, p]) => `<div><h3>${h}</h3><p>${p}</p></div>`).join('')}</div></div></section>
+  <section class="sec${egg ? '' : ' alt'}"><div class="wrap cards2">
+    <div><div class="eyebrow">Your privacy</div><h2>What families see</h2><ul class="checks" style="margin-top:16px">${FAMILIES_SEE[type].map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>
+    <div class="fcard"><div class="eyebrow">What they never see</div><p style="margin-top:10px">${NEVER_SEE}</p></div>
+  </div></section>
   ${band()}`;
 }
 
@@ -102,13 +115,16 @@ const FAQ = [
   ['Do I have to pay for anything?', 'Never. Screening, medications, travel and insurance are covered.'],
   ['Can I apply if I have a tattoo, or am on birth control?', 'Yes. Recent tattoos may delay screening a little, and your clinic will tell you if anything about your birth control needs to change.'],
   ['What if I change my mind?', 'You can withdraw at any time before you start medications, no questions asked. Just message your coordinator.'],
+  ['Sperm donors: how many visits are there?', 'A few collection visits at a partner clinic once a family has chosen you, scheduled around your school or work. Your coordinator plans the dates with you, plus a follow-up blood test the clinic asks for later.'],
+  ['Sperm donors: is this the same as donating to a sperm bank?', 'No. We recruit donors ourselves for families working with MeQilin. Your anonymous profile goes into our donor library, and you donate when a specific family chooses you.'],
+  ['Sperm donors: can a child contact me one day?', 'Only if you agree. In your application you tell us whether you\'d be open to contact after a child turns 18, and families see that choice. You can talk it through with your coordinator before deciding.'],
 ];
 const faq = () => `<section class="page-hero"><div class="wrap"><div class="eyebrow">FAQ</div><h1>Questions, answered</h1><p>Can't find what you're looking for? <a href="/contact" style="color:var(--gold)">Send us a message.</a></p></div></section>
   <section class="sec"><div class="wrap faq" style="max-width:820px">${FAQ.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></section>${band()}`;
 
 const about = () => `<section class="page-hero"><div class="wrap"><div class="eyebrow">About us</div><h1>Small team, big hearts</h1><p>We started ${BRAND} because donors deserve the same care and respect as the families they help.</p></div></section>
   <section class="sec"><div class="wrap prose"><p>Every application is read by a real person. Every donor has one coordinator from start to finish. And every family we work with knows exactly how much the donor's generosity means.</p>
-  <h2>How we work with clinics</h2><p>We partner with licensed fertility clinics and sperm banks that follow FDA and ASRM guidelines. Once you're approved, your profile is shared — anonymously — with families working with our partners.</p>
+  <h2>How we work with clinics</h2><p>We are the donor program of MeQilin, which coordinates fertility and surrogacy journeys for families. Once you're approved, your anonymous profile joins the MeQilin donor library, where families working with MeQilin can see it. Screening and donations take place at licensed partner clinics that follow FDA and ASRM guidelines.</p>
   <h2>Our promise</h2><p>Clear information before you commit, compensation explained in writing, and the freedom to step away whenever you need to.</p></div></section>${band()}`;
 
 const legal = (title, body) => `<section class="page-hero"><div class="wrap"><h1>${title}</h1></div></section><section class="sec"><div class="wrap prose">${body}</div></section>`;

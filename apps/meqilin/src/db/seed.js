@@ -253,9 +253,9 @@ export async function seed() {
     const d061 = await newDonor({ created: 60, name: 'Nina Lee', region: 'NV', fee: 1400000, profile: { age: 23, height_cm: 164, blood: 'AB+', education: '本科在读 · 艺术', ethnicity: '东亚裔 / 白人', eyes: '褐', hair: '棕', amh: 6.0,
       bio: 'Art student who loves ceramics, music festivals and my rescue dog. I\'m healthy, upbeat and happy to answer any questions you have.' } });
     // 客户门户捐精者库里的几位（示例数据：自我介绍是演示用的虚构内容）
-    const d062 = await newDonor({ created: 120, kind: 'sperm', name: 'Kevin Lam', region: 'CA', profile: { age: 27, height_cm: 178, weight_kg: 72, blood: 'A+', education: '硕士 · 计算机', ethnicity: '东亚裔', eyes: '棕', hair: '黑', motility: '58%', count: '70M/mL',
+    const d062 = await newDonor({ created: 120, kind: 'sperm', name: 'Kevin Lam', region: 'CA', profile: { age: 27, height_cm: 178, weight_kg: 72, blood: 'A+', education: '硕士 · 计算机', ethnicity: '东亚裔', eyes: '棕', hair: '黑', motility: '58%', open_id: '愿意', count: '70M/mL',
       bio: 'Software engineer who grew up in a big family. I run, cook for friends and volunteer teaching coding to kids. I\'d like to help a family the way others helped mine.' } });
-    const d063 = await newDonor({ created: 75, kind: 'sperm', name: 'Marco Diaz', region: 'TX', profile: { age: 30, height_cm: 183, weight_kg: 80, blood: 'O+', education: '本科 · 金融', ethnicity: '白人', eyes: '褐', hair: '深棕', motility: '65%', count: '92M/mL',
+    const d063 = await newDonor({ created: 75, kind: 'sperm', name: 'Marco Diaz', region: 'TX', profile: { age: 30, height_cm: 183, weight_kg: 80, blood: 'O+', education: '本科 · 金融', ethnicity: '白人', eyes: '褐', hair: '深棕', motility: '65%', open_id: '还没决定', count: '92M/mL',
       bio: 'Financial analyst, amateur guitarist and proud uncle of four. I\'m healthy, easygoing and open to answering questions through the program.' } });
     await query('UPDATE donors SET proven=true, cycles_done=1 WHERE id=$1', [d060.id], q);
     await query('UPDATE donors SET proven=true, cycles_done=2 WHERE id=$1', [d062.id], q);

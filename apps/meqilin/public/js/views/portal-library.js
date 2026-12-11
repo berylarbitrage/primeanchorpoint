@@ -6,7 +6,7 @@ import { MEETING_METHODS, METHOD_ZH } from '../services.js';
 import { tv } from '../public-donor.js';
 import { slotPicker, tzLabel } from '../slot-picker.js';
 
-const LABEL = { age: '年龄', height_cm: '身高', weight_kg: '体重', bmi: 'BMI', blood: '血型', ethnicity: '族裔', eyes: '眼睛', hair: '头发', education: '学历', amh: 'AMH', afc: 'AFC', motility: '精子活力', count: '精子密度' };
+const LABEL = { age: '年龄', height_cm: '身高', weight_kg: '体重', bmi: 'BMI', blood: '血型', ethnicity: '族裔', eyes: '眼睛', hair: '头发', education: '学历', amh: 'AMH', afc: 'AFC', motility: '精子活力', count: '精子密度', open_id: '孩子成年后可联系' };
 const val = (p, k) => {
   const v = p[k];
   if (v === undefined || v === null || v === '') return '—';

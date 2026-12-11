@@ -47,6 +47,10 @@ export const RELATIVE_COLS = [
 
 const anyReal = (v) => Array.isArray(v) && v.some((x) => x !== 'None of these');
 
+// 开放身份：孩子满 18 岁后能不能联系捐精者（美麒麟档案里存中文，客户门户捐献者库显示）
+export const OPEN_IDENTITY = ['Yes', 'No', 'Not sure yet'];
+const OPEN_IDENTITY_ZH = { Yes: '愿意', No: '不愿意', 'Not sure yet': '还没决定' };
+
 export const SECTIONS = [
   { k: 'personal', title: 'Personal background', zh: '个人背景', intro: 'Help intended parents get to know you.', fields: [
     { k: 'occupation', label: 'Occupation or field of study', type: 'text', max: 120 },
@@ -127,6 +131,8 @@ export const SECTIONS = [
     { k: 'children', label: 'Number of biological children', type: 'number', min: 0, max: 50, kind: 'sperm' },
     { k: 'children_details', label: 'Please describe', type: 'textarea', max: 1500, kind: 'sperm', when: (a) => Number(a.children) > 0 },
     ...YESNO_DETAIL('vasectomy', 'Have you had a vasectomy?', { kind: 'sperm' }),
+    ...YESNO_DETAIL('semen_before', 'Have you had a semen analysis before?', { kind: 'sperm' }),
+    { k: 'open_identity', label: 'Would you be open to a donor-conceived child contacting you after they turn 18? Families will see your answer.', type: 'select', options: OPEN_IDENTITY, kind: 'sperm' },
     ...YESNO_DETAIL('sti', 'Have you ever had a sexually transmitted infection?'),
     ...YESNO_DETAIL('repro_conditions', 'Any reproductive conditions (endometriosis, PCOS, varicocele…)?'),
     { k: 'children_healthy', label: 'Were your children born healthy?', type: 'yesno', when: (a, t) => Number(t === 'egg' ? a.live_births : a.children) > 0 },
@@ -218,5 +224,6 @@ export function meqilinProfile(app, full) {
     eyes: p.eyes, hair: p.hair, blood: p.blood && p.blood !== "Don't know" ? p.blood : undefined, ethnicity: ancestry.join(' / ') || (per.race || []).join(' / ') || undefined,
     occupation: per.occupation || app.prescreen_details?.occupation, school: edu.major ? `${edu.major}` : undefined,
     bio: per.message || per.personality || app.prescreen_details?.aboutMe,
+    open_id: app.donor_type === 'sperm' ? OPEN_IDENTITY_ZH[s.reproductive?.open_identity] : undefined,
   }).filter(([, v]) => v));
 }
