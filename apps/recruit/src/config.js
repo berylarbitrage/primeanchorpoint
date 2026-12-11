@@ -15,7 +15,7 @@ export const config = {
     smtpUrl: process.env.SMTP_URL || '',
     from: process.env.MAIL_FROM || 'MeQilin <hello@meqilin.example>',
   },
-  // 和美麒麟内部门户双向同步：同一个共享密钥（美麒麟那边的 GBC_SYNC_SECRET 环境变量）
+  // 和美麒麟内部门户双向同步：同一个共享密钥（美麒麟那边的 RECRUIT_SYNC_SECRET 环境变量）
   meqilin: {
     url: (process.env.MEQILIN_URL || '').replace(/\/$/, ''),   // 例如 https://donor.meqilin.com
     secret: process.env.MEQILIN_SYNC_SECRET || '',

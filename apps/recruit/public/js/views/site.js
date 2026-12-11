@@ -193,7 +193,7 @@ function contact(view) {
 }
 
 // ───────── 预审向导 ─────────
-const KEY = 'gbc_apply_v1';
+const KEY = 'mq_apply_v1';
 function loadState() {
   try { return JSON.parse(sessionStorage.getItem(KEY)) || {}; } catch { return {}; }
 }

@@ -1,6 +1,6 @@
 // 招募网站 ⇄ 美麒麟内部门户 双向同步。同一个共享密钥，HMAC 签名：
-//   x-gbc-timestamp: 秒；x-gbc-signature: sha256=hex(HMAC_SHA256(secret, `${ts}.${原始 body}`))；5 分钟内有效
-// 招募网站 → 美麒麟：POST {MEQILIN_URL}/api/integrations/gbc/applications（交预审、每次改状态、交完整申请时）
+//   x-recruit-timestamp: 秒；x-recruit-signature: sha256=hex(HMAC_SHA256(secret, `${ts}.${原始 body}`))；5 分钟内有效
+// 招募网站 → 美麒麟：POST {MEQILIN_URL}/api/integrations/recruit/applications（交预审、每次改状态、交完整申请时）
 // 美麒麟 → 招募网站：POST /api/integrations/meqilin/donors（美麒麟那边推进 / 淘汰时，这边状态跟着走，不再推回去）
 import crypto from 'node:crypto';
 import { config } from '../config.js';
@@ -9,14 +9,14 @@ import { meqilinProfile } from '../../public/js/full-app.js';
 import { STATUSES } from '../../public/js/constants.js';
 
 export function sign(body, ts = Math.floor(Date.now() / 1000), secret = config.meqilin.secret) {
-  return { 'x-gbc-timestamp': String(ts), 'x-gbc-signature': `sha256=${crypto.createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex')}` };
+  return { 'x-recruit-timestamp': String(ts), 'x-recruit-signature': `sha256=${crypto.createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex')}` };
 }
 export function verify(req) {
   if (!config.meqilin.secret) return false;
-  const ts = Number(req.headers['x-gbc-timestamp']);
+  const ts = Number(req.headers['x-recruit-timestamp']);
   if (!ts || Math.abs(Date.now() / 1000 - ts) > 300) return false;
-  const want = sign(req.rawBody || Buffer.alloc(0), ts)['x-gbc-signature'];
-  const got = String(req.headers['x-gbc-signature'] || '');
+  const want = sign(req.rawBody || Buffer.alloc(0), ts)['x-recruit-signature'];
+  const got = String(req.headers['x-recruit-signature'] || '');
   return got.length === want.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want));
 }
 
@@ -28,7 +28,7 @@ export async function queueSync(q, applicationId) {
   if (config.meqilin.enabled) setImmediate(() => flushSync().catch((e) => console.warn('[meqilin]', e.message)));
 }
 
-/** 推给美麒麟的一条（字段名和美麒麟 /integrations/gbc/applications 对齐） */
+/** 推给美麒麟的一条（字段名和美麒麟 /integrations/recruit/applications 对齐） */
 export async function payloadFor(applicationId, q) {
   const a = await one('SELECT * FROM applications WHERE id=$1', [applicationId], q);
   if (!a) return null;
@@ -55,7 +55,7 @@ export async function flushSync() {
         const p = await payloadFor(row.application_id);
         if (!p) { await query('UPDATE sync_outbox SET sent_at=now() WHERE id=$1', [row.id]); continue; }
         const body = JSON.stringify(p);
-        const r = await fetch(`${config.meqilin.url}/api/integrations/gbc/applications`, {
+        const r = await fetch(`${config.meqilin.url}/api/integrations/recruit/applications`, {
           method: 'POST', headers: { 'content-type': 'application/json', ...sign(body) }, body, signal: AbortSignal.timeout(15000),
         });
         const data = await r.json().catch(() => ({}));

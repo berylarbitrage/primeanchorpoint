@@ -2,7 +2,7 @@
 // 只接受数据库句柄 q，不碰 HTTP。所有写操作由调用方包在 tx() 里。
 import { nextCode } from './codes.js';
 import { one, many, query } from '../db/index.js';
-import { queueGbcPush } from './gbc-sync.js';
+import { queueRecruitPush } from './recruit-sync.js';
 import { audit } from './audit.js';
 
 export class WorkflowError extends Error {
@@ -92,7 +92,7 @@ async function setStatus(q, user, entity, id, status) {
   if (!before || before.status === status) return;
   await query(`UPDATE ${table} SET status=$2 ${status === 'Closed' ? ', closed_at=now()' : ''} WHERE id=$1`, [id, status], q);
   await audit(q, user?.id, 'status', table, id, { from: before.status, to: status });
-  if (entity === 'donor') await queueGbcPush(q, id); // 从 招募网站 进来的捐献者：状态推回 招募网站
+  if (entity === 'donor') await queueRecruitPush(q, id); // 从招募网站进来的捐献者：状态推回招募网站
 }
 
 async function applyStatusChanges(q, user, step) {

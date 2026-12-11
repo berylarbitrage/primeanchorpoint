@@ -127,12 +127,12 @@
 - `password_hash` 改成可空：管理员不再设初始密码。新建员工时生成一次性链接（`invite_token` 只存 sha256，3 天过期），发到员工邮箱；员工打开 `/join/<链接>` 设密码后直接登录。已开通的员工再发链接就是重设密码，设好后删掉他所有旧会话。
 - 改员工资料的接口不接受密码；停用账号时作废没用过的链接并踢下线。登录可以用用户名或邮箱。
 
-### 3.9 录像存档、goodbeginningsclub 对接（migration 008）
+### 3.9 录像存档、æåç½ç«对接（migration 008）
 
 - `meetings` 加 `recording_doc_id`（存档的录像文件）、`zoom_uuid`、`zoom_deleted_at`。Zoom 回调先返回，后台把 MP4（没有就 M4A）流式下载到临时文件，算 sha256，存进文件存储（`storage.putFile`，大文件不进内存）；大小和 Zoom 报的一致才调 `DELETE /meetings/{uuid}/recordings?action=trash`。
 - 手动上传：`POST /meetings/:id/recording`（multer 落临时目录，2 GB 上限，只收音视频）。
 - 和捐献者本人的通话：录像 → 她建档里没做完的 `interview` 步骤的"面试录像"，文字记录 → "面试记录"；`donorOnboarding` 模板的视频面试步骤因此要两样文件。
-- `donors` 加 `gbc_application_id`（唯一）、`gbc_status`、`gbc_synced_at`。`POST /api/integrations/gbc/applications` 不走员工登录，HMAC 签名 + 5 分钟时间窗；状态对应表在 `public/js/gbc.js`（前后端共用），只往前推，拒绝 / 退出改 Disqualified。
+- `donors` 加 `recruit_application_id`（唯一）、`recruit_status`、`recruit_synced_at`。`POST /api/integrations/recruit/applications` 不走员工登录，HMAC 签名 + 5 分钟时间窗；状态对应表在 `public/js/recruit.js`（前后端共用），只往前推，拒绝 / 退出改 Disqualified。
 - donor 门户（`req.portal === 'donor'`）的 `/dashboard`、`/calendar`、`/admin-board` 去掉一切 `case_id` 不为空的东西。
 
 ## 4. 流程引擎

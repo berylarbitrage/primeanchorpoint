@@ -1,4 +1,4 @@
-// 招募网站 全流程：预审 → 决定 → 建账号 → 完整申请 → 提交 → 批准；推给（假的）美麒麟；美麒麟推回来；权限；删除
+// 招募网站全流程：预审 → 决定 → 建账号 → 完整申请 → 提交 → 批准；推给（假的）美麒麟；美麒麟推回来；权限；删除
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbc-flow-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recruit-flow-'));
 process.env.DATA_DIR = dir;
 process.env.MEQILIN_SYNC_SECRET = 'shared-test-secret';
 process.env.MEQILIN_URL = 'http://127.0.0.1:1'; // before() 里换成本地假的美麒麟
@@ -30,13 +30,13 @@ before(async () => {
   await migrate();
   await seed();
   const m = express();
-  m.post('/api/integrations/gbc/applications', express.json({ verify: (req, _r, buf) => { req.rawBody = buf; } }), (req, res) => {
-    const ts = req.headers['x-gbc-timestamp'];
+  m.post('/api/integrations/recruit/applications', express.json({ verify: (req, _r, buf) => { req.rawBody = buf; } }), (req, res) => {
+    const ts = req.headers['x-recruit-timestamp'];
     const want = `sha256=${crypto.createHmac('sha256', 'shared-test-secret').update(`${ts}.${req.rawBody}`).digest('hex')}`;
-    if (req.headers['x-gbc-signature'] !== want) return res.status(401).json({ error: 'bad sig' });
+    if (req.headers['x-recruit-signature'] !== want) return res.status(401).json({ error: 'bad sig' });
     if (fail) return res.status(503).json({ error: 'down' });
     got.push(req.body);
-    res.json({ results: [{ gbc_id: req.body.id, id: 77, code: 'E-US-0077', status: 'Lead', created: got.length === 1 }] });
+    res.json({ results: [{ recruit_id: req.body.id, id: 77, code: 'E-US-0077', status: 'Lead', created: got.length === 1 }] });
   });
   await new Promise((r) => { fake = m.listen(0, r); });
   config.meqilin.url = `http://127.0.0.1:${fake.address().port}`;
@@ -185,17 +185,17 @@ test('美麒麟推回来：签名不对 401；状态往前走、不再推回去�
     const r = await fetch(`${base}/api/integrations/meqilin/donors`, { method: 'POST', headers: { 'content-type': 'application/json', ...(headers || sign(body)) }, body });
     return { status: r.status, body: await r.json() };
   };
-  assert.equal((await send({ gbc_application_id: publicId, gbc_status: 'active' }, sign('{}'))).status, 401);
+  assert.equal((await send({ recruit_application_id: publicId, recruit_status: 'active' }, sign('{}'))).status, 401);
   const before = got.length;
-  let r = await send({ gbc_application_id: publicId, meqilin_code: 'E-US-0077', meqilin_status: 'Candidate', gbc_status: 'active' });
-  assert.deepEqual(r.body.results[0], { gbc_application_id: publicId, status: 'active', changed: true });
-  r = await send({ gbc_application_id: publicId, meqilin_status: 'Aspirant', gbc_status: 'screening' });
+  let r = await send({ recruit_application_id: publicId, meqilin_code: 'E-US-0077', meqilin_status: 'Candidate', recruit_status: 'active' });
+  assert.deepEqual(r.body.results[0], { recruit_application_id: publicId, status: 'active', changed: true });
+  r = await send({ recruit_application_id: publicId, meqilin_status: 'Aspirant', recruit_status: 'screening' });
   assert.equal(r.body.results[0].status, 'active', '不退回');
   await settle();
   assert.equal(got.length, before, '美麒麟推来的改动不再推回去');
   const a = await one('SELECT status, meqilin_status FROM applications WHERE public_id=$1', [publicId]);
   assert.deepEqual(a, { status: 'active', meqilin_status: 'Aspirant' });
-  r = await send({ gbc_application_id: 'nope', gbc_status: 'active' });
+  r = await send({ recruit_application_id: 'nope', recruit_status: 'active' });
   assert.equal(r.body.results[0].error, 'unknown application');
 });
 
