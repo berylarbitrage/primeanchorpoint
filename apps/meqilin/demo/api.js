@@ -14,6 +14,8 @@ import { parseInstructionRules } from './med-rules.js';
 import { simulatedReply } from './demo-replies.js';
 import { readAsk, readInquiry } from './inquiry-form.js';
 import { CASE_SERVICE_KEYS, INQUIRY_STATUS } from './services.js';
+import { openSlots } from './slots.js';
+import { publicDonor } from './public-donor.js';
 
 // 演示：当作接了招募网站 donor.meiqilin.com（门户登录页、捐献者门户顶上显示回去的链接）
 const RECRUIT_URL = 'https://donor.meiqilin.com';
@@ -1273,17 +1275,65 @@ function addInquiry(x) {
   INQUIRIES.unshift(row);
   return row;
 }
+// 演示：顾问的时间按北京时间周一到周六 9–21 点、每段 30 分钟（正式环境在 .env 里配 CONSULT_*）
+const CONSULT = { tz: 'Asia/Shanghai', hours: '9-21', weekdays: '1-6', step: 30, days: 14, leadHours: 12 };
+const freeSlots = (exceptId = 0) => openSlots(CONSULT, [
+  ...MEETINGS.filter((x) => x.status === 'scheduled' && x.with_whom === 'client').map((x) => ({ start: x.starts_at, minutes: x.duration_min })),
+  ...INQUIRIES.filter((i) => i.id !== exceptId && i.slot_at && !i.meeting_id && ['new', 'contacted', 'converted'].includes(i.status)).map((i) => ({ start: i.slot_at, minutes: CONSULT.step })),
+]);
+const hex = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('');
 function publicInquiry(b) {
   if (String(b.website || '').trim()) return { ok: true, ref: newRef() };
   const { inquiry, error } = readInquiry(b);
   if (error) throw new DemoError(error, null, 400);
-  const r = addInquiry({ ...inquiry, source: 'site' });
-  pushUpdate('ivf', r.ref, { step: `客户网站来了新咨询（${inquiry.name_zh || `${inquiry.en_first} ${inquiry.en_last}`}），想约会议` });
-  return { ok: true, ref: r.ref };
+  if (inquiry.slot_at && !freeSlots().includes(inquiry.slot_at)) throw new DemoError('slot_taken', null, 409);
+  const token = hex(16);
+  const r = addInquiry({ ...inquiry, source: 'site', _token: token });
+  pushUpdate('ivf', r.ref, { step: `客户网站来了新咨询（${inquiry.name_zh || `${inquiry.en_first} ${inquiry.en_last}`}），${inquiry.slot_at ? '选好了会议时间' : '想约会议'}` });
+  if (inquiry.email) toast('演示：正式环境会给访客发一封确认邮件，里面有状态链接');
+  return { ok: true, ref: r.ref, token, slot_at: inquiry.slot_at };
+}
+const canChange = (i) => ['new', 'contacted', 'converted'].includes(i.status) && !i.meeting_id;
+function statusView(i) {
+  const m = i.meeting_id && MEETINGS.find((x) => x.id === i.meeting_id && x.status === 'scheduled');
+  return { ref: i.ref, status: i.status, lang: i.lang, services: i.services, created_at: i.created_at, slot_at: i.slot_at, meeting: i.meeting,
+    cancelled: i.status === 'closed' && Boolean(i.cancelled_by_visitor), can_change: canChange(i),
+    scheduled: m ? { starts_at: m.starts_at, duration_min: m.duration_min, timezone: m.timezone, join_url: m.join_url, passcode: m.passcode } : null };
+}
+function publicApi(method, path, body) {
+  let m;
+  if (path === '/public/inquiries' && method === 'POST') return publicInquiry(body);
+  if (path === '/public/slots') return { slots: freeSlots(), tz: CONSULT.tz, step: CONSULT.step };
+  const listed = () => DATA['/catalog'].filter((r) => DATA[`/donors/${r.id}`]?.donor.status === 'Candidate');
+  if (path === '/public/profiles') return listed().map(publicDonor);
+  if ((m = path.match(/^\/public\/profiles\/(.+)$/))) {
+    const d = listed().find((r) => r.code === decodeURIComponent(m[1]));
+    if (!d) throw new DemoError('not_found', null, 404);
+    return publicDonor(d);
+  }
+  if (path === '/public/site') {
+    const seen = new Set();
+    return { clinics: DATA['/orgs'].filter((o) => o.kind === 'clinic' && o.city).map((o) => ({ city: o.city, country: o.country })).filter((c) => !seen.has(c.city) && seen.add(c.city)), consult: CONSULT };
+  }
+  if ((m = path.match(/^\/public\/inquiries\/s\/([0-9a-f]{32})(\/(reschedule|cancel))?$/))) {
+    const i = INQUIRIES.find((x) => x._token === m[1]);
+    if (!i) throw new DemoError('not_found', null, 404);
+    if (!m[3]) return statusView(i);
+    if (!canChange(i)) throw new DemoError('locked', null, 409);
+    if (m[3] === 'reschedule') {
+      const at = new Date(body.slot_at || '');
+      if (Number.isNaN(at.getTime()) || !freeSlots(i.id).includes(at.toISOString())) throw new DemoError('slot_taken', null, 409);
+      i.slot_at = at.toISOString();
+    } else Object.assign(i, { status: 'closed', cancelled_by_visitor: true, slot_at: null, staff_note: [i.staff_note, '访客在状态页自己取消了'].filter(Boolean).join('\n') });
+    i.updated_at = nowIso();
+    return statusView(i);
+  }
+  return undefined;
 }
 function inquiriesApi(method, path, body) {
   let m;
-  const mask = (r) => (can('client.contact') ? r : { ...r, email: r.email && '***', phone: r.phone && '***', wechat: r.wechat && '***', whatsapp: r.whatsapp && '***' });
+  const mask = ({ _token, ...r }) => (can('client.contact') ? r : { ...r, email: r.email && '***', phone: r.phone && '***', wechat: r.wechat && '***', whatsapp: r.whatsapp && '***' });
+  if (path === '/inquiries/count') return { new: INQUIRIES.filter((i) => i.status === 'new').length };
   if (path === '/inquiries' && method === 'GET') {
     const counts = {};
     for (const i of INQUIRIES) counts[i.status] = (counts[i.status] || 0) + 1;
@@ -1308,7 +1358,15 @@ function inquiriesApi(method, path, body) {
       people: [{ name_zh: i.name_zh || `${i.en_first} ${i.en_last}`, sex: i.sex, en_first: i.en_first, en_last: i.en_last, email: i.email, phone: i.phone, wechat: i.wechat, whatsapp: i.whatsapp }] });
     const detail = DATA[`/cases/${c.id}`];
     Object.assign(i, { case_id: c.id, case_code: c.code, client_id: detail.case.client_id, client_code: detail.case.client_code, status: i.status === 'scheduled' ? 'scheduled' : 'converted', handled_by_name: ME.display_name });
-    return { case_id: c.id, case_code: c.code, client_id: detail.case.client_id };
+    // 访客选了顾问时段：顺手排上会议（演示没接 Zoom，会议链接之后在"视频通话"里补）
+    let meetingId = null;
+    if (body.schedule && i.slot_at && new Date(i.slot_at) > new Date()) {
+      const row = { id: nextId++, case_id: c.id, donor_id: null, donor_cycle_id: null, topic: `初次咨询 · ${i.ref}`, with_whom: 'client', starts_at: i.slot_at, duration_min: CONSULT.step,
+        timezone: i.meeting?.timezone || 'Asia/Shanghai', provider: 'manual', join_url: null, passcode: null, status: 'scheduled', by_name: ME.display_name, created_at: nowIso() };
+      MEETINGS.push(row); addMeetingEvent(row); markScheduled(c.id, row);
+      meetingId = row.id;
+    }
+    return { case_id: c.id, case_code: c.code, client_id: detail.case.client_id, meeting_id: meetingId };
   }
   return undefined;
 }
@@ -1322,7 +1380,7 @@ async function handle(method, url, body) {
   let m;
   const q = Object.fromEntries(new URLSearchParams(qs || ''));
   if (path.startsWith('/portal/')) { const hit = donorPortalApi(method, path, body); return hit !== undefined ? hit : portalApi(method, path, body); }
-  if (path === '/public/inquiries' && method === 'POST') return publicInquiry(body);
+  if (path.startsWith('/public/')) { const hit = publicApi(method, path, body); if (hit !== undefined) return hit; }
   if (path === '/login') return login(body);
   if ((m = path.match(/^\/staff-invite\/(.+)$/))) return staffJoin(method, decodeURIComponent(m[1]), body);
   if (path === '/me') return { user: ME, portal: portal(), links: { recruit: true } }; // 演示：当作接了招募网站（点了只提示）

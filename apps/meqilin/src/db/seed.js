@@ -237,13 +237,23 @@ export async function seed() {
     const d031 = await newDonor({ created: 410, name: 'Emily Ross', region: 'CA', fee: 1500000, profile: { age: 26, height_cm: 168, blood: 'O+', education: '本科 · 心理学', ethnicity: '东亚裔', amh: 4.1, eyes: '棕', hair: '黑' } });
     const d045 = await newDonor({ created: 160, name: 'Grace Lin', region: 'CA', fee: 1800000, profile: { age: 24, height_cm: 165, blood: 'A+', education: '硕士 · 计算机', ethnicity: '东亚裔', amh: 5.3, eyes: '棕', hair: '黑' } });
     const d052 = await newDonor({ created: 120, name: 'Sophia Wong', region: 'WA', fee: 1600000, profile: { age: 27, height_cm: 170, blood: 'B+', education: '本科 · 护理', ethnicity: '东亚裔', amh: 3.6, eyes: '棕', hair: '黑' } });
-    const d053 = await newDonor({ created: 120, name: 'Hannah Kim', region: 'TX', fee: 1400000, profile: { age: 25, height_cm: 162, blood: 'O+', education: '本科 · 会计', ethnicity: '东亚裔 / 白人', amh: 4.8, eyes: '褐', hair: '棕' } });
+    const d053 = await newDonor({ created: 120, name: 'Hannah Kim', region: 'TX', fee: 1400000, profile: { age: 25, height_cm: 162, blood: 'O+', education: '本科 · 会计', ethnicity: '东亚裔 / 白人', amh: 4.8, eyes: '褐', hair: '棕', bio: 'I grew up in Texas in a big, loud family and work as a staff accountant. I like hiking, baking for friends and learning Korean. I want to help another family feel the joy mine gave me.' } });
     const d054 = await newDonor({ created: 40, name: 'Mia Tran', region: 'CA', profile: { age: 23, height_cm: 166, blood: 'A-', education: '本科在读 · 生物', ethnicity: '东亚裔' } });
     const d055 = await newDonor({ created: 12, name: 'Chloe Zhou', region: 'NV', profile: { age: 29, height_cm: 160, education: '硕士 · 教育', ethnicity: '东亚裔' } });
     const d056 = await newDonor({ created: 3, name: 'Olivia Park', region: 'CA', profile: { age: 22, height_cm: 171, ethnicity: '东南亚裔' } });
     const d057 = await newDonor({ created: 200, kind: 'sperm', name: 'Daniel Ho', region: 'CA', profile: { age: 28, height_cm: 182, blood: 'O+', education: '博士 · 工程', ethnicity: '东亚裔', motility: '62%', count: '85M/mL' } });
 
-    for (const d of [d031, d045, d052, d053, d057]) await advance('donor', d.id, 'benefits');
+    // 客户网站捐卵者库里能看到的几位（示例数据：自我介绍是演示用的虚构内容）
+    const d058 = await newDonor({ created: 90, name: 'Ava Chen', region: 'CA', fee: 1700000, profile: { age: 26, height_cm: 167, blood: 'A+', education: '硕士 · 公共卫生', ethnicity: '东亚裔', eyes: '棕', hair: '黑', amh: 4.4,
+      bio: 'I work in community health and recently finished my master’s degree. Weekends are for swimming, reading and cooking with my mom. Being a donor feels like a meaningful way to give back.' } });
+    const d059 = await newDonor({ created: 85, name: 'Lily Nguyen', region: 'CA', fee: 1500000, profile: { age: 24, height_cm: 160, blood: 'O+', education: '本科 · 生物', ethnicity: '东南亚裔', eyes: '棕', hair: '黑', amh: 5.1,
+      bio: 'Biology graduate working in a research lab. I love plants, long drives and painting. Science made me curious about IVF, and I’d like to help someone start their family.' } });
+    const d060 = await newDonor({ created: 70, name: 'Rachel Wu', region: 'WA', fee: 1600000, profile: { age: 28, height_cm: 172, blood: 'B+', education: '本科 · 传媒', ethnicity: '东亚裔', eyes: '棕', hair: '深棕', amh: 3.9,
+      bio: 'I’m a marketing coordinator and a former college volleyball player. I’m calm, organized and close to my two younger sisters.' } });
+    const d061 = await newDonor({ created: 60, name: 'Nina Lee', region: 'NV', fee: 1400000, profile: { age: 23, height_cm: 164, blood: 'AB+', education: '本科在读 · 艺术', ethnicity: '东亚裔 / 白人', eyes: '褐', hair: '棕', amh: 6.0,
+      bio: 'Art student who loves ceramics, music festivals and my rescue dog. I’m healthy, upbeat and happy to answer any questions you have.' } });
+    await query('UPDATE donors SET proven=true, cycles_done=1 WHERE id=$1', [d060.id], q);
+    for (const d of [d031, d045, d052, d053, d057, d058, d059, d060, d061]) await advance('donor', d.id, 'benefits');
     await advance('donor', d054.id, 'interview');
     await advance('donor', d055.id, 'prescreen');
 
@@ -393,21 +403,24 @@ export async function seed() {
     WHERE kind = 'egg'`);
   // 客户网站上的咨询（约会议）：员工"咨询"里能看到、转成客户
   {
-    const { saveInquiry } = await import('../routes/inquiries.js');
+    const { saveInquiry, freeSlots } = await import('../routes/inquiries.js');
+    const open = await freeSlots();
+    const asked = await query(`SELECT code FROM donors WHERE listed AND status='Candidate' ORDER BY code LIMIT 1`);
     const at = (days, hourBj) => { const d = new Date(Date.now() + days * 86400_000); d.setUTCHours(hourBj - 8, 0, 0, 0); return d.toISOString(); };
     const asks = [
       { name_zh: '周雨', en_first: 'Yu', en_last: 'Zhou', sex: 'F', country: 'CN', languages: ['zh'], wechat: 'zhouyu_demo', email: 'zhouyu@example.test', services: ['donor_egg_surrogacy'],
         about: { age: 41, ivf_before: 'yes', frozen: 'none', start: '3m', note: '国内做过两次试管没成功，想了解捐卵加代孕的流程和时间。' },
-        meeting: { method: 'wechat', timezone: 'Asia/Shanghai', slots: [at(2, 20), at(3, 10)], any_time: false, topic: '捐卵 + 代孕流程和费用' } },
+        meeting: { method: 'wechat', timezone: 'Asia/Shanghai', slots: [], any_time: false, topic: '捐卵 + 代孕流程和费用' }, lang: 'zh', slot_at: open[6] || null, donor: asked.rows?.[0]?.code },
       { en_first: 'Hannah', en_last: 'Brooks', sex: 'F', country: 'US', languages: ['en'], email: 'hannah.brooks@example.test', phone: '+1 619 555 0142', services: ['freeze', 'consult'],
         about: { age: 34, ivf_before: 'no', frozen: 'none', start: '6m' },
-        meeting: { method: 'zoom', timezone: 'America/Los_Angeles', slots: [at(4, 2)], any_time: true, topic: 'Egg freezing timeline' } },
+        meeting: { method: 'zoom', timezone: 'America/Los_Angeles', slots: [at(4, 2)], any_time: true, topic: 'Egg freezing timeline' }, lang: 'en' },
       { en_first: 'Lucía', en_last: 'Ramírez', sex: 'F', country: 'MX', languages: ['es', 'en'], whatsapp: '+52 664 555 0199', services: ['own_egg_surrogacy'], status: 'contacted',
         about: { age: 37, ivf_before: 'yes', frozen: 'embryos', start: 'asap', note: 'Tengo 3 embriones congelados en Tijuana.' },
-        meeting: { method: 'phone', timezone: 'America/Tijuana', slots: [], any_time: true, topic: 'Gestación subrogada con mis embriones' } },
+        meeting: { method: 'phone', timezone: 'America/Tijuana', slots: [], any_time: true, topic: 'Gestación subrogada con mis embriones' }, lang: 'es' },
     ];
     for (const a of asks) {
-      const { status, ...x } = a;
+      const { status, donor, ...x } = a;
+      if (donor) x.about = { ...x.about, donor };
       const r = await saveInquiry(undefined, { ...x, source: 'site' });
       if (status) await query('UPDATE inquiries SET status=$2, staff_note=$3 WHERE id=$1', [r.id, status, 'WhatsApp 联系上了，等她发胚胎报告']);
     }

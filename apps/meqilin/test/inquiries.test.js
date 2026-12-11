@@ -121,3 +121,79 @@ test('客户门户：约会议（要写主题和时间），看到自己的请�
   assert.ok(Array.isArray(mine.body.meetings));
   assert.equal((await call('GET', '/api/portal/meetings')).status, 401, '没登录看不到');
 });
+
+test('选顾问时段：只能选空着的；选走后别人看不到；状态链接能看、改时间、取消；确认邮件带链接', async () => {
+  const s = await call('GET', '/api/public/slots');
+  assert.equal(s.status, 200);
+  assert.ok(s.body.slots.length > 10);
+  const [a, b, c] = [s.body.slots[3], s.body.slots[4], s.body.slots[5]];
+  assert.equal((await call('POST', '/api/public/inquiries', form({ meeting: { method: 'zoom', timezone: 'America/Los_Angeles', slot_at: '2099-01-01T00:00:00Z' } }), { ip: '198.51.100.30' })).body.error, 'slot_taken');
+  const r = await call('POST', '/api/public/inquiries', form({ lang: 'en', meeting: { method: 'zoom', timezone: 'America/Los_Angeles', slot_at: a } }), { ip: '198.51.100.31' });
+  assert.equal(r.status, 200);
+  assert.match(r.body.token, /^[0-9a-f]{32}$/);
+  assert.equal(r.body.slot_at, a);
+  // 同一时段别人约不到
+  assert.ok(!(await call('GET', '/api/public/slots')).body.slots.includes(a));
+  const dup = await call('POST', '/api/public/inquiries', form({ meeting: { method: 'zoom', timezone: 'Asia/Shanghai', slot_at: a } }), { ip: '198.51.100.32' });
+  assert.equal(dup.status, 409);
+  // 数据库只存哈希
+  const row = await one('SELECT * FROM inquiries WHERE ref=$1', [r.body.ref]);
+  assert.notEqual(row.token_hash, r.body.token);
+  assert.equal(row.lang, 'en');
+  // 确认邮件（outbox）按访客语言，带状态链接
+  const out = fs.readdirSync(path.join(dir, 'outbox')).map((f) => fs.readFileSync(path.join(dir, 'outbox', f), 'utf8')).join('\n');
+  assert.ok(out.includes(`/consult/s/${r.body.token}`));
+  assert.ok(out.includes('Hello Mei,'));
+  // 状态页
+  const st = await call('GET', `/api/public/inquiries/s/${r.body.token}`);
+  assert.equal(st.body.ref, r.body.ref);
+  assert.equal(st.body.can_change, true);
+  assert.equal(st.body.email, undefined);
+  assert.equal((await call('GET', '/api/public/inquiries/s/0123456789abcdef0123456789abcdef')).status, 404);
+  // 改时间：不能改到别人占的；改了以后原时段放出来
+  const other = await call('POST', '/api/public/inquiries', form({ meeting: { method: 'phone', timezone: 'Asia/Shanghai', slot_at: c } }), { ip: '198.51.100.33' });
+  assert.equal((await call('POST', `/api/public/inquiries/s/${r.body.token}/reschedule`, { slot_at: c })).status, 409);
+  const mv = await call('POST', `/api/public/inquiries/s/${r.body.token}/reschedule`, { slot_at: b });
+  assert.equal(mv.body.slot_at, new Date(b).toISOString());
+  assert.ok((await call('GET', '/api/public/slots')).body.slots.includes(a));
+  // 取消
+  const cx = await call('POST', `/api/public/inquiries/s/${other.body.token}/cancel`);
+  assert.equal(cx.body.cancelled, true);
+  assert.equal(cx.body.can_change, false);
+  assert.ok((await call('GET', '/api/public/slots')).body.slots.includes(c));
+  // 员工转客户时按选的时段排会议 → 咨询"已约会议"，状态页显示会议、不能再自己改
+  staff = 'admin';
+  const id = row.id;
+  const conv = await call('POST', `/api/inquiries/${id}/convert`, { schedule: true });
+  assert.ok(conv.body.meeting_id);
+  const after = await call('GET', `/api/public/inquiries/s/${r.body.token}`);
+  assert.equal(after.body.status, 'scheduled');
+  assert.equal(after.body.scheduled.starts_at && new Date(after.body.scheduled.starts_at).toISOString(), new Date(b).toISOString());
+  assert.equal(after.body.can_change, false);
+  assert.equal((await call('POST', `/api/public/inquiries/s/${r.body.token}/cancel`)).status, 409);
+  // 排好的会议也占着时段
+  assert.ok(!(await call('GET', '/api/public/slots')).body.slots.includes(new Date(b).toISOString()));
+  // 员工列表里看不到 token 哈希
+  const list = await call('GET', '/api/inquiries');
+  assert.ok(list.body.inquiries.every((i) => !('token_hash' in i)));
+  assert.ok((await call('GET', '/api/inquiries/count')).body.new >= 1);
+});
+
+test('捐卵者库：只给去身份化的几项，不给医疗数值、补偿、姓名', async () => {
+  const r = await call('GET', '/api/public/profiles');
+  assert.equal(r.status, 200);
+  assert.ok(r.body.length >= 4);
+  for (const d of r.body) {
+    assert.deepEqual(Object.keys(d).sort(), ['code', 'profile', 'proven', 'region']);
+    for (const k of Object.keys(d.profile)) assert.ok(['age', 'height_cm', 'blood', 'ethnicity', 'eyes', 'hair', 'education', 'bio'].includes(k), k);
+  }
+  assert.ok(r.body.some((d) => d.proven));
+  const one1 = await call('GET', `/api/public/profiles/${r.body[0].code}`);
+  assert.equal(one1.body.code, r.body[0].code);
+  // 没上架的（还在筛查的）看不到
+  const hidden = await one(`SELECT code FROM donors WHERE NOT listed LIMIT 1`);
+  assert.equal((await call('GET', `/api/public/profiles/${hidden.code}`)).status, 404);
+  const site = await call('GET', '/api/public/site');
+  assert.ok(site.body.clinics.length >= 2);
+  assert.ok(site.body.clinics.every((c) => Object.keys(c).join() === 'city,country'));
+});

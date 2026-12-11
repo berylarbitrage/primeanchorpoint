@@ -37,9 +37,9 @@ app.use('/api', authRoutes, inboundRouter, zoomWebhook, staffInviteRoutes, recru
 app.use('/api', requireUser, caseRoutes, donorRoutes, dashRoutes, clientRoutes, orgRoutes, staffRoutes, mailRoutes, meetingRoutes, inquiryRoutes);
 app.use('/api', (_req, res) => res.status(404).json({ error: '接口不存在' }));
 
-// 前端：同一个单页。/ 和 /consult 是给客户看的网站（服务、约会议），/ivf、/donor 是员工系统，/portal 是客户 / 捐献者门户
+// 前端：同一个单页。/、/services、/profiles、/costs、/faq、/about、/consult 是给客户看的网站，/ivf、/donor 是员工系统，/portal 是客户 / 捐献者门户
 app.use(express.static(config.publicDir, { index: false }));
-app.get(['/', '/consult', '/consult/*rest', '/ivf', '/ivf/*rest', '/donor', '/donor/*rest', '/portal', '/portal/*rest', '/join/*rest'], (_req, res) =>
+app.get(['/', '/consult', '/consult/*rest', '/services', '/services/*rest', '/profiles', '/profiles/*rest', '/costs', '/faq', '/about', '/ivf', '/ivf/*rest', '/donor', '/donor/*rest', '/portal', '/portal/*rest', '/join/*rest'], (_req, res) =>
   res.sendFile(path.join(config.publicDir, 'index.html')));
 
 // 统一错误：业务规则错误（如缺文件、关卡未过）返回 409 和中文提示

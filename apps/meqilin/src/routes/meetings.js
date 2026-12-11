@@ -39,31 +39,37 @@ router.get('/meetings/:id', async (req, res) => {
 });
 
 // 约一次视频：配了 Zoom 就直接开 Zoom 会议，否则用客服贴的链接
-router.post('/meetings', requirePerm('step.work'), async (req, res) => {
-  const b = req.body || {};
+/** 排一次会议（配了 Zoom 就自动建 Zoom 会议）。员工"视频通话"里排、咨询转客户时按访客选的时段排都用这个。返回 { meeting } 或 { error } */
+export async function createMeeting(b, user, q0 = null) {
   const o = ownerOf(b);
-  if (!hasOwner(o)) return bad(res, '缺少客户或捐献者');
+  if (!hasOwner(o)) return { error: '缺少客户或捐献者' };
   const topic = String(b.topic || '').trim();
   const at = new Date(b.starts_at);
   const duration = Math.min(Math.max(Number(b.duration_min) || 30, 10), 240);
-  if (!topic) return bad(res, '写一下这次通话的主题');
-  if (Number.isNaN(at.getTime())) return bad(res, '时间不对');
+  if (!topic) return { error: '写一下这次通话的主题' };
+  if (Number.isNaN(at.getTime())) return { error: '时间不对' };
   const tz = String(b.timezone || 'Asia/Shanghai');
   let z = { zoom_id: null, join_url: String(b.join_url || '').trim() || null, start_url: null, passcode: String(b.passcode || '').trim() || null };
-  const useZoom = config.zoom.enabled && !z.join_url;
+  const useZoom = config.zoom.enabled && !z.join_url && b.provider !== 'manual';
   if (useZoom) z = await createZoomMeeting({ topic, starts_at: at, duration_min: duration, timezone: tz });
-  if (z.join_url && !/^https:\/\//.test(z.join_url)) return bad(res, '会议链接要以 https:// 开头');
-  const row = await tx(async (q) => {
+  if (z.join_url && !/^https:\/\//.test(z.join_url)) return { error: '会议链接要以 https:// 开头' };
+  const run = async (q) => {
     const m = await one(
       `INSERT INTO meetings(case_id, donor_id, donor_cycle_id, topic, with_whom, starts_at, duration_min, timezone, provider, zoom_id, join_url, start_url, passcode, created_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
       [o.case_id, o.donor_id, o.donor_cycle_id, topic, WITH[b.with_whom] || (o.case_id ? 'client' : 'donor'), at, duration, tz, useZoom ? 'zoom' : 'manual',
-        z.zoom_id, z.join_url, z.start_url, z.passcode, req.user.id], q);
-    await audit(q, req.user.id, 'create', 'meetings', m.id, { topic, provider: m.provider });
+        z.zoom_id, z.join_url, z.start_url, z.passcode, user.id], q);
+    await audit(q, user.id, 'create', 'meetings', m.id, { topic, provider: m.provider });
     if (m.case_id && m.with_whom === 'client') await markScheduled(q, m.case_id, m.id); // 客户约过会议的，咨询变"已约会议"
     return m;
-  });
-  res.json(row);
+  };
+  return { meeting: q0 ? await run(q0) : await tx(run) };
+}
+
+router.post('/meetings', requirePerm('step.work'), async (req, res) => {
+  const r = await createMeeting(req.body || {}, req.user);
+  if (r.error) return bad(res, r.error);
+  res.json(r.meeting);
 });
 
 router.patch('/meetings/:id', requirePerm('step.work'), async (req, res) => {

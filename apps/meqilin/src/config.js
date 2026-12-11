@@ -52,6 +52,16 @@ export const config = {
   // 招募网站（捐献者招募网站）把申请推过来时带的共享密钥（HMAC 签名用）
   recruit: { secret: process.env.RECRUIT_SYNC_SECRET || '', url: process.env.RECRUIT_SITE_URL || '' },
   portalBase: process.env.PORTAL_BASE_URL || '',
+  // 客户网站上能约的顾问时间：按顾问所在时区，每天几点到几点、星期几、每段多长、往后看几天。访客选好的时段别人就看不到了
+  consult: {
+    tz: process.env.CONSULT_TZ || 'Asia/Shanghai',
+    hours: process.env.CONSULT_HOURS || '9-21',        // 9 点到 21 点（最后一段 20:30 开始）
+    weekdays: process.env.CONSULT_WEEKDAYS || '1-6',   // 1=周一 … 7=周日
+    step: Number(process.env.CONSULT_SLOT_MIN || 30),
+    days: Number(process.env.CONSULT_DAYS || 14),
+    leadHours: Number(process.env.CONSULT_LEAD_HOURS || 12), // 至少提前几小时
+    notify: (process.env.CONSULT_NOTIFY || '').split(',').map((s) => s.trim()).filter(Boolean), // 有新咨询时发邮件提醒这些员工邮箱
+  },
   staffBase: process.env.STAFF_BASE_URL || '', // 发给员工的邀请 / 重设密码链接用这个域名
   publicDir: path.join(root, 'public'),
 };

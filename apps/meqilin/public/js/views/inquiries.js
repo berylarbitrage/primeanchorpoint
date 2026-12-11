@@ -15,6 +15,8 @@ const ABOUT = {
 const PILL = { new: 'amber', contacted: '', scheduled: 'green', converted: 'gold', closed: 'grey' };
 let filter = 'open';
 
+const futureSlot = (i) => i.slot_at && !i.meeting_id && new Date(i.slot_at) > new Date();
+const LANG_ZH = { zh: '中文页', en: '英文页', es: '西语页' };
 const name = (i) => [i.name_zh, [i.en_first, i.en_last].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || '—';
 const slotText = (iso, tz) => `${fmt(iso, tz)}（${esc(tz.split('/').pop().replace(/_/g, ' '))}）${tz !== 'Asia/Shanghai' ? ` · 北京 ${fmt(iso, 'Asia/Shanghai', { week: false })}` : ''}`;
 
@@ -43,10 +45,11 @@ export async function render(view, _p, ctx) {
         const pre = i.services.find((k) => CASE_SERVICE_KEYS.includes(k)) || 'own_egg_surrogacy';
         modal({ title: `转成客户 · ${name(i)}`, submit: '建客户和案例',
           body: `<div class="stack"><div class="small muted">按咨询里的姓名、联系方式建客户和家庭成员，开一个"线索"状态的案例。之后在案例里排会议、补资料。</div>
-            <label class="field"><span>案例类型</span><select class="input" name="case_type">${CASE_SERVICE_KEYS.map((k) => `<option value="${k}" ${k === pre ? 'selected' : ''}>${esc(CASE_TYPES[k])}</option>`).join('')}</select></label></div>`,
+            <label class="field"><span>案例类型</span><select class="input" name="case_type">${CASE_SERVICE_KEYS.map((k) => `<option value="${k}" ${k === pre ? 'selected' : ''}>${esc(CASE_TYPES[k])}</option>`).join('')}</select></label>
+            ${futureSlot(i) ? `<label class="row small" style="gap:8px"><input type="checkbox" name="schedule" checked> 按客户选的时间排会议：${slotText(i.slot_at, i.meeting?.timezone || 'Asia/Shanghai')}</label>` : ''}</div>`,
           onSubmit: async (f) => {
-            const out = await api.post(`/inquiries/${i.id}/convert`, { case_type: f.case_type.value });
-            toast(`已建案例 ${out.case_code}`); openCaseTab('calls'); ctx.nav(`/ivf/cases/${out.case_id}`);
+            const out = await api.post(`/inquiries/${i.id}/convert`, { case_type: f.case_type.value, schedule: Boolean(f.schedule?.checked) });
+            toast(out.meeting_id ? `已建案例 ${out.case_code}，会议已排上` : `已建案例 ${out.case_code}`); openCaseTab('calls'); ctx.nav(`/ivf/cases/${out.case_id}`);
           } });
       }
       if (b.dataset.act === 'case') { openCaseTab('calls'); ctx.nav(`/ivf/cases/${i.case_id}`); }
@@ -68,7 +71,9 @@ function card(i) {
         ${i.country ? `<span class="muted">${esc(COUNTRY_NAMES[i.country] || i.country)}</span>` : ''}${i.languages?.length ? `<span class="muted">· ${esc(langNames(i.languages))}</span>` : ''}</div>
       ${contact.length ? `<div class="row wrap small" style="gap:14px">${contact.map(([k, v]) => `<span><span class="muted">${k}</span> ${esc(v)}</span>`).join('')}</div>` : ''}
       ${about.length || a.note ? `<div class="small">${about.map(esc).join(' · ')}${a.note ? `<div class="muted" style="white-space:pre-wrap">${esc(a.note)}</div>` : ''}</div>` : ''}
-      <div class="notice green small" style="margin:0"><b>约会议</b> · ${esc(METHOD_ZH[m.method] || m.method || '')}${m.topic ? ` · ${esc(m.topic)}` : ''}<br>
+      ${a.donor ? `<div class="small">✿ 想了解捐卵者 <span class="code">${esc(a.donor)}</span></div>` : ''}
+      <div class="notice green small" style="margin:0"><b>约会议</b> · ${esc(METHOD_ZH[m.method] || m.method || '')}${m.topic ? ` · ${esc(m.topic)}` : ''}${i.source === 'site' && i.lang ? ` · <span class="muted">${LANG_ZH[i.lang] || i.lang}提交</span>` : ''}<br>
+        ${i.slot_at ? `<b>选了顾问时段：</b>${slotText(i.slot_at, m.timezone || 'Asia/Shanghai')}${!i.meeting_id ? ' <span class="muted">（已为客户留着，别人约不到）</span>' : ''}<br>` : ''}
         ${(m.slots || []).map((s) => slotText(s, m.timezone || 'Asia/Shanghai')).join('<br>')}${m.any_time ? `${m.slots?.length ? '<br>' : ''}什么时候都行（时区 ${esc(m.timezone || '')}）` : ''}
         ${i.meeting_at ? `<br><b>已排：</b>${slotText(i.meeting_at, m.timezone || 'Asia/Shanghai')}` : ''}</div>
       ${i.staff_note ? `<div class="small"><span class="muted">备注${i.handled_by_name ? `（${esc(i.handled_by_name)}）` : ''}：</span>${esc(i.staff_note)}</div>` : ''}

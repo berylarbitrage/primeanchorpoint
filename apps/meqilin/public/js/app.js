@@ -14,6 +14,8 @@ import * as inquiries from './views/inquiries.js';
 import { setMe } from './session.js';
 import { ROLES } from './categories.js';
 
+const SITE_PATH = /^\/((consult|services|profiles|costs|faq|about)(\/.*)?)?$/;
+
 const NAV = {
   ivf: [
     ['', '◈', '工作台'], ['inquiries', '✉', '咨询'], ['cases', '▤', '案例看板'], ['clients', '☷', '全部客户'], ['catalog', '❖', '捐献者目录'], ['calendar', '▦', '日历'],
@@ -92,6 +94,10 @@ function shell() {
       <main class="content" id="view"></main>
     </div>
   </div>`;
+  if (p === 'ivf') api.get('/inquiries/count').then((r) => { // 侧栏"咨询"后面标新咨询数
+    const a = document.querySelector('.nav a[href="/ivf/inquiries"]');
+    if (a && r.new) a.insertAdjacentHTML('beforeend', `<span class="nav-badge">${r.new}</span>`);
+  }).catch(() => {});
   document.getElementById('logout').onclick = async () => { await api.post('/logout'); me = null; setMe(null); route(); };
   tick();
 }
@@ -175,8 +181,8 @@ export async function route() {
   if (currentPath().startsWith('/portal')) {
     try { return await (await import('./views/portal.js')).render(); } catch (err) { document.getElementById('root').innerHTML = `<div class="notice red" style="margin:40px">${esc(err.message)}</div>`; return; }
   }
-  // 给客户看的网站：/ 服务介绍、/consult 填信息约会议
-  if (/^\/(consult(\/.*)?)?$/.test(currentPath())) return (await import('./views/site.js')).render();
+  // 给客户看的网站：首页、服务详情、捐卵者库、费用、常见问题、关于我们、约会议和状态页
+  if (SITE_PATH.test(currentPath())) return (await import('./views/site.js')).render();
   // 员工邀请 / 重设密码链接：/join/<链接>
   const j = currentPath().match(/^\/join\/(.+)$/);
   if (j) return joinPage(window.MQ_DEMO ? j[1].replaceAll('/', '-') : j[1]);
