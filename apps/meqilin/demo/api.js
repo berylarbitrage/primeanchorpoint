@@ -1,5 +1,6 @@
-// 在线演示版的 api.js：没有服务器，数据来自 data.json（从真实系统导出的快照），
-// 写操作在浏览器内存里模拟同样的规则：缺文件不能完成、关卡没过不能完成、上传自动命名归档。
+// 在线演示版的 api.js：没有服务器，数据来自 data.json（从真实系统导出的快照 + 流程模板），
+// 写操作在浏览器内存里按和后端 src/domain/workflow.js 同样的规则模拟：
+// 缺文件不能完成、关卡没过不能完成、上传自动命名归档、按模板新建案例、选捐献者自动新建周期并两边联动。
 // 刷新页面恢复原样。由 scripts/build-demo.mjs 复制到 demo-dist/js/api.js。
 import { portal } from './router.js';
 import { toast } from './ui.js';
@@ -7,7 +8,9 @@ import { ALL_CATEGORIES } from './categories.js';
 
 const DATA = await (await fetch('./data.json')).json();
 const ME = DATA['/me'].user;
+const TEMPLATES = Object.fromEntries(DATA.templates.map((t) => [t.key, t]));
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+const nowIso = () => new Date().toISOString();
 const uploadedToday = [];
 let nextId = 900000;
 
@@ -15,10 +18,10 @@ class DemoError extends Error {
   constructor(message, detail) { super(message); this.status = 409; this.detail = detail; }
 }
 
-// 所有详情页里的步骤，按 id 索引
-const details = Object.entries(DATA).filter(([k]) => /^\/(cases|donors|cycles)\/\d+$/.test(k)).map(([, v]) => v);
+// ───────── 索引与小工具 ─────────
+const allDetails = () => Object.entries(DATA).filter(([k]) => /^\/(cases|donors|cycles)\/\d+$/.test(k)).map(([, v]) => v);
 const findStep = (id) => {
-  for (const d of details) {
+  for (const d of allDetails()) {
     const s = d.steps.find((x) => x.id === Number(id));
     if (s) return { s, d };
   }
@@ -26,14 +29,54 @@ const findStep = (id) => {
 };
 const codeOf = (d) => d.case?.code || d.donor?.code || d.cycle?.donor_code;
 const dashboards = () => [DATA['/dashboard@ivf'], DATA['/dashboard@donor']];
+const maxNum = (codes) => Math.max(0, ...codes.map((c) => Number(String(c).replace(/\D/g, '')) || 0));
+const pad = (n, w) => String(n).padStart(w, '0');
+const nextKey = (prefix) => maxNum(Object.keys(DATA).filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length))) + 1;
+const applies = (def, settings) => !def.when || Object.entries(def.when).every(([k, v]) => settings?.[k] === v);
+const FUNNEL_AFTER = { prescreen: 'application', application: 'interview', interview: 'aspirant', benefits: 'candidate' };
 
+/** 按模板生成步骤（和后端 instantiate 一样：条件不满足的步骤不生成） */
+function buildSteps(templateKey, settings) {
+  const t = TEMPLATES[templateKey];
+  return t.definition.steps.map((def, i) => ({ def, seq: i + 1 })).filter(({ def }) => applies(def, settings)).map(({ def, seq }) => ({
+    id: nextId++, key: def.key, seq, stage: def.stage, name: def.name, status: 'todo', role: def.role,
+    required: def.docs || [], docs: [], missing: def.docs || [], gates: [...(def.gate || [])],
+    outcome: def.outcome || null, attempt_no: null, due_at: null, done_at: null, done_by: null, na_reason: null,
+    gate_override: null, note: null, shared: def.shared || null, sets: def.sets || null, clears: def.clears || null,
+    funds: Boolean(def.funds), list: Boolean(def.list), mirror_of: null, mirror: null,
+  }));
+}
+const progressOf = (steps) => {
+  const next = steps.find((s) => s.status === 'todo');
+  return { total: steps.length, done: steps.filter((s) => s.status !== 'todo').length, missing_docs: 0, next_step: next ? next.name : null };
+};
+
+function pushUpdate(portalName, ref, detail, action = 'sync') {
+  DATA[`/dashboard@${portalName}`].updates.unshift({ action, detail, ref, at: nowIso(), by_name: ME.display_name });
+}
+
+/** 详情变了以后，把列表、看板、漏斗、目录上的同一行也更新 */
 function refreshSummary(d) {
+  d.progress = { ...d.progress, ...progressOf(d.steps) };
   const next = d.steps.find((s) => s.status === 'todo');
-  d.progress.done = d.steps.filter((s) => s.status !== 'todo').length;
-  d.progress.next_step = next ? next.name : null;
   if (d.case) {
     const row = DATA['/cases'].find((r) => r.id === d.case.id);
-    if (row) Object.assign(row, { status: d.case.status, done: d.progress.done, next_step: d.progress.next_step, current_stage: next?.stage || 'closing' });
+    if (row) Object.assign(row, { status: d.case.status, done: d.progress.done, total: d.progress.total, next_step: d.progress.next_step, current_stage: next?.stage || 'closing' });
+  }
+  if (d.cycle) {
+    for (const x of allDetails()) for (const y of x.cycles || []) if (y.id === d.cycle.id) Object.assign(y, { status: d.cycle.status, next_step: d.progress.next_step });
+  }
+  if (d.donor) {
+    for (const list of [DATA['/donors'], DATA['/funnel']]) {
+      const row = list.find((r) => r.id === d.donor.id);
+      if (row) Object.assign(row, { status: d.donor.status, funnel_stage: d.donor.funnel_stage, listed: d.donor.listed, next_step: d.progress.next_step });
+    }
+    const inCatalog = DATA['/catalog'].some((r) => r.id === d.donor.id);
+    if (d.donor.listed && d.donor.kind === 'egg' && d.donor.status === 'Candidate' && !inCatalog) {
+      const { id, code, kind, profile, proven, cycles_done, region, fee_cents } = d.donor;
+      DATA['/catalog'].push({ id, code, kind, profile, proven, cycles_done, region, fee_cents });
+    }
+    if (inCatalog && d.donor.status !== 'Candidate') DATA['/catalog'] = DATA['/catalog'].filter((r) => r.id !== d.donor.id);
   }
 }
 
@@ -44,34 +87,72 @@ function dropFromDashboards(stepId) {
   }
 }
 
+const donorDetailOf = (cycleDetail) => DATA[`/donors/${cycleDetail.cycle.donor_id}`];
+
+/** 一步完成后的连锁：改状态、解除关卡、漏斗、上架、周期结清（和后端 applyStatusChanges 一样） */
+function afterDone(s, d) {
+  const sets = s.sets || {};
+  if (sets.case && d.case) d.case.status = sets.case;
+  if (sets.cycle && d.cycle) d.cycle.status = sets.cycle;
+  const donorD = d.donor ? d : d.cycle ? donorDetailOf(d) : null;
+  if (sets.donor && donorD) { donorD.donor.status = sets.donor; refreshSummary(donorD); }
+  if (sets.cycle === 'Closed' && donorD) {
+    Object.assign(donorD.donor, { status: 'Candidate', proven: true, cycles_done: donorD.donor.cycles_done + 1 });
+    refreshSummary(donorD);
+  }
+  if (d.donor && FUNNEL_AFTER[s.key]) d.donor.funnel_stage = FUNNEL_AFTER[s.key];
+  if (d.donor && s.list) d.donor.listed = true;
+  for (const g of [...(s.clears || []), ...(s.funds ? ['funded'] : [])]) for (const x of d.steps) x.gates = x.gates.filter((y) => y !== g);
+  // 关联了 IP 案例的周期：关键进展推到 ivf 工作台
+  if (d.cycle?.case_code && (s.clears || s.sets) && !s.shared) pushUpdate('ivf', d.cycle.case_code, { step: `捐献者 ${d.cycle.donor_code}：${s.name}完成`, from: 'donor' });
+  dropFromDashboards(s.id);
+  refreshSummary(d);
+  syncMirrors(s);
+}
+
+/** 主步骤完成 → 另一边的镜像步骤自动完成 */
+function syncMirrors(master) {
+  for (const d of allDetails()) {
+    for (const m of d.steps.filter((x) => x.mirror_of === master.id && x.status === 'todo')) {
+      Object.assign(m, { status: 'done', done_at: nowIso(), done_by: ME.display_name });
+      pushUpdate(d.case ? 'ivf' : 'donor', d.case?.code || d.cycle?.code, { step: m.name, from: d.case ? 'donor' : 'ivf' });
+      afterDone(m, d);
+    }
+  }
+}
+
+// ───────── 文件 ─────────
 function upload(form) {
   const file = form.get('file');
   const stepId = form.get('step_id');
   const ext = (file.name.match(/\.[a-z0-9]+$/i) || ['.pdf'])[0].toLowerCase();
   if (!stepId) {
     const d = DATA[`/cases/${form.get('case_id')}`];
-    const doc = { id: nextId++, category: 'unfiled', label: file.name, file_name: `${d.case.code}_待归档_${file.name.replace(/\s+/g, '').replace(/\.[^.]+$/, '')}_${today}${ext}`, uploaded_at: new Date().toISOString(), case_code: d.case.code };
+    const doc = { id: nextId++, category: 'unfiled', label: file.name, file_name: `${d.case.code}_待归档_${file.name.replace(/\s+/g, '').replace(/\.[^.]+$/, '')}_${today}${ext}`, uploaded_at: nowIso(), case_code: d.case.code };
     d.docs.unshift(doc);
     DATA['/documents/unfiled'].unshift(doc);
     uploadedToday.push(doc.file_name);
     return doc;
   }
   const { s, d } = findStep(stepId);
+  if (s.mirror_of) throw new DemoError('共享步骤的文件请在另一边上传');
   const label = form.get('label');
   const req = s.required.find((r) => r.label === label);
-  const doc = { id: nextId++, step_id: s.id, category: req?.cat || 'unfiled', label, sensitive: false, uploaded_at: new Date().toISOString(),
+  const doc = { id: nextId++, step_id: s.id, category: req?.cat || 'unfiled', label, sensitive: false, uploaded_at: nowIso(),
     file_name: `${codeOf(d)}_${ALL_CATEGORIES[req?.cat] || '待归档'}_${label.replace(/\s+/g, '')}_${today}${ext}`, step_name: s.name };
   s.docs.push(doc);
   s.missing = s.missing.filter((m) => m.label !== label);
   if (d.docs) d.docs.unshift(doc);
   for (const db of dashboards()) for (const t of [...db.todo.overdue, ...db.todo.today, ...db.uploads]) if (t.id === s.id) t.missing = s.missing.map((m) => m.label);
   uploadedToday.push(doc.file_name);
+  pushUpdate(d.case ? 'ivf' : 'donor', codeOf(d), { file_name: doc.file_name }, 'upload');
   return doc;
 }
 
+// ───────── 步骤 ─────────
 function complete(id, body) {
   const { s, d } = findStep(id);
-  if (s.mirror) throw new DemoError('这是另一边的共享步骤，只读；由对方完成后自动同步');
+  if (s.mirror_of) throw new DemoError('这是另一边的共享步骤，只读；由对方完成后自动同步');
   if (s.status !== 'todo') throw new DemoError('这一步已经处理过了');
   if (s.missing.length) throw new DemoError(`还缺 ${s.missing.length} 个必传文件：${s.missing.map((m) => m.label).join('、')}`, { missing: s.missing });
   if (s.gates.length) {
@@ -79,13 +160,7 @@ function complete(id, body) {
     if (ME.role !== 'admin') throw new DemoError('只有管理员可以强制放行');
   }
   if (s.outcome === 'beta' && !['positive', 'negative'].includes(body.outcome)) throw new DemoError('请选择验孕结果：阳性或阴性');
-  Object.assign(s, { status: 'done', done_at: new Date().toISOString(), done_by: ME.display_name });
-
-  // 状态推进、关卡解除（和后端 workflow.js 同样的规则）
-  if (s.sets?.case && d.case) d.case.status = s.sets.case;
-  if (s.sets?.cycle && d.cycle) d.cycle.status = s.sets.cycle;
-  if (s.sets?.donor && d.donor) d.donor.status = s.sets.donor;
-  for (const g of [...(s.clears || []), ...(s.funds ? ['funded'] : [])]) for (const x of d.steps) x.gates = x.gates.filter((y) => y !== g);
+  Object.assign(s, { status: 'done', done_at: nowIso(), done_by: ME.display_name });
   if (s.outcome === 'beta') {
     if (body.outcome === 'positive') d.case.status = 'Pregnant';
     else {
@@ -97,11 +172,104 @@ function complete(id, body) {
       d.attempts?.push({ attempt_no: n - 1, beta_result: 'negative' });
     }
   }
-  dropFromDashboards(s.id);
-  refreshSummary(d);
+  afterDone(s, d);
   return s;
 }
 
+// ───────── 新建案例（按模板生成步骤） ─────────
+const CASE_TEMPLATE_NAME = { freeze: '冻卵', own_egg_surrogacy: '自卵 + 代孕', donor_egg_surrogacy: '捐卵 + 代孕' };
+function createCase(b) {
+  if (!b.name_zh?.trim() || !TEMPLATES[b.case_type]) throw new DemoError('客户姓名和案例类型必填');
+  const id = nextKey('/cases/');
+  const code = `C${pad(maxNum(DATA['/cases'].map((r) => r.code)) + 1, 4)}`;
+  const clientCode = `K${pad(maxNum(allDetails().filter((d) => d.case).map((d) => d.case.client_code)) + 1, 4)}`;
+  const clinic = DATA['/orgs'].find((o) => o.id === Number(b.clinic_id));
+  const t = TEMPLATES[b.case_type];
+  const steps = buildSteps(b.case_type, b.settings);
+  const c = {
+    id, code, client_code: clientCode, name_zh: b.name_zh.trim(), wechat: b.wechat || '', source: b.source, case_type: b.case_type,
+    settings: b.settings, status: 'Lead', current_stage: 'consult', clinic: clinic?.name, clinic_tz: clinic?.timezone || 'America/Los_Angeles',
+    owner: ME.display_name, template_name: t.name, template_version: 1, key_dates: {}, opened_at: nowIso(),
+  };
+  DATA[`/cases/${id}`] = { case: c, stages: t.definition.stages, settingsDef: t.definition.settings, steps, progress: progressOf(steps),
+    docs: [], comms: [], payments: [], trust: [], balance: 0, cycles: [], surrogates: [], batches: [], attempts: [], appts: [], clearances: [] };
+  DATA['/cases'].push({ id, code, case_type: b.case_type, status: 'Lead', current_stage: 'consult', settings: b.settings, key_dates: {},
+    client_name: c.name_zh, clinic: c.clinic, owner: c.owner, done: 0, total: steps.length, next_due: null, next_step: steps[0]?.name });
+  pushUpdate('ivf', code, { from: '', to: 'Lead' }, 'status');
+  void CASE_TEMPLATE_NAME;
+  return { id, code };
+}
+
+// ───────── 选定 / 更换捐献者 → 新建捐卵周期，两边联动 ─────────
+function pickDonor(caseId, donorId) {
+  const cd = DATA[`/cases/${caseId}`];
+  const dd = DATA[`/donors/${donorId}`];
+  if (!dd || dd.donor.kind !== 'egg') throw new DemoError('只能选捐卵捐献者');
+  if (dd.donor.status !== 'Candidate') throw new DemoError(`捐献者当前状态是 ${dd.donor.status}，不能接新周期`);
+
+  // 换人：旧周期记"已取消"，客户案例上的镜像断开，记录保留
+  for (const old of cd.cycles.filter((y) => !['Closed', 'Cancelled'].includes(y.status))) {
+    old.status = 'Cancelled';
+    const od = DATA[`/cycles/${old.id}`];
+    if (od) {
+      od.cycle.status = 'Cancelled';
+      od.cycle.cancelled_reason = '客户换捐献者';
+      const oldIds = new Set(od.steps.map((x) => x.id));
+      for (const s of cd.steps) if (s.mirror_of && oldIds.has(s.mirror_of)) Object.assign(s, { mirror_of: null, mirror: null, missing: [] });
+      const oldDonor = DATA[`/donors/${od.cycle.donor_id}`];
+      if (oldDonor) for (const y of oldDonor.cycles) if (y.id === old.id) y.status = 'Cancelled';
+    }
+    pushUpdate('donor', old.code, { from: '', to: 'Cancelled' }, 'status');
+  }
+
+  const id = nextKey('/cycles/');
+  const code = `Y${pad(maxNum(allDetails().filter((d) => d.cycle).map((d) => d.cycle.code)) + 1, 4)}`;
+  const settings = { match_target: 'ip', travel: 'yes' };
+  const steps = buildSteps('egg_cycle', settings);
+  const rec = steps.find((s) => s.key === 'recommend');
+  if (rec) Object.assign(rec, { status: 'done', done_at: nowIso(), done_by: ME.display_name, note: '客户在 ivf 门户选定', missing: [] });
+
+  // 两边联动：shared.key 相同的步骤，owner 那边是主，另一边是只读镜像
+  for (const c of cd.steps.filter((s) => s.shared)) {
+    const y = steps.find((s) => s.shared?.key === c.shared.key);
+    if (!y) continue;
+    const [master, mirror, side, sideCode] = c.shared.owner === 'ivf' ? [c, y, 'ivf', cd.case.code] : [y, c, 'donor', code];
+    Object.assign(mirror, { mirror_of: master.id, mirror: { side, code: sideCode }, missing: [] });
+    if (master.status !== 'todo') Object.assign(mirror, { status: 'done', done_at: master.done_at, done_by: master.done_by });
+  }
+
+  const t = TEMPLATES.egg_cycle;
+  const cycle = { id, code, donor_id: dd.donor.id, donor_code: dd.donor.code, kind: 'egg', match_target: 'ip', case_id: cd.case.id, case_code: cd.case.code,
+    ip_coordinator: cd.case.owner, clinic: cd.case.clinic, settings, status: 'Proposed', key_dates: {}, opened_at: nowIso() };
+  DATA[`/cycles/${id}`] = { cycle, stages: t.definition.stages, steps, progress: progressOf(steps), appts: [], payments: [], lots: [] };
+  const brief = { id, code, status: 'Proposed', key_dates: {}, donor_code: dd.donor.code, profile: dd.donor.profile, proven: dd.donor.proven,
+    cycles_done: dd.donor.cycles_done, next_step: progressOf(steps).next_step, case_code: cd.case.code, match_target: 'ip', opened_at: cycle.opened_at };
+  cd.cycles.unshift(brief);
+  dd.cycles.unshift({ ...brief });
+  for (const row of DATA['/donors']) if (row.id === dd.donor.id) row.active_cycle = code;
+  refreshSummary(cd);
+  pushUpdate('donor', code, { step: `客户 ${cd.case.code} 已选定 ${dd.donor.code}，自动新建周期`, from: 'ivf' });
+  return { id, code };
+}
+
+// ───────── 新线索（捐献者） ─────────
+function createDonor(b) {
+  if (!b.legal_name?.trim()) throw new DemoError('姓名必填');
+  const id = nextKey('/donors/');
+  const code = `D${pad(maxNum(DATA['/donors'].map((r) => r.code)) + 1, 3)}`;
+  const steps = buildSteps('donor_onboarding', {});
+  const donor = { id, code, kind: b.kind, status: 'Lead', listed: false, profile: b.profile || {}, proven: false, cycles_done: 0,
+    region: b.region || '', fee_cents: null, funnel_stage: 'lead', created_at: nowIso() };
+  DATA[`/donors/${id}`] = { donor, identity: { legal_name: b.legal_name.trim(), phone: b.phone || '', email: '' }, steps, progress: progressOf(steps), cycles: [], docs: [], comms: [] };
+  const row = { id, code, kind: b.kind, status: 'Lead', funnel_stage: 'lead', listed: false, profile: donor.profile, proven: false, cycles_done: 0,
+    region: donor.region, fee_cents: null, legal_name: b.legal_name.trim(), active_cycle: null, next_step: steps[0]?.name, created_at: donor.created_at };
+  DATA['/donors'].push(row);
+  DATA['/funnel'].unshift({ ...row });
+  pushUpdate('donor', code, { from: '', to: 'Lead' }, 'status');
+  return { id, code };
+}
+
+// ───────── 路由 ─────────
 function filterList(rows, q, fields) {
   return rows.filter((r) => Object.entries(q).every(([k, v]) => {
     if (!v) return true;
@@ -116,9 +284,13 @@ async function handle(method, url, body) {
   const [path, qs] = url.split('?');
   const q = Object.fromEntries(new URLSearchParams(qs || ''));
   if (method === 'GET') {
-    if (path === '/dashboard') return DATA[`/dashboard@${portal()}`];
+    if (path === '/dashboard') {
+      const db = DATA[`/dashboard@${portal()}`];
+      return { ...db, updates: db.updates.slice(0, 15) };
+    }
     if (path === '/cases') return filterList(DATA['/cases'], q, [(r) => r.code, (r) => r.client_name]);
     if (path === '/donors') return filterList(DATA['/donors'], q, [(r) => r.code, (r) => r.profile]);
+    if (path === '/catalog') return DATA['/catalog'].filter((r) => DATA[`/donors/${r.id}`]?.donor.status === 'Candidate');
     if (path === '/calendar') {
       const from = new Date(q.from), to = new Date(q.to);
       const inRange = (t) => new Date(t) >= from && new Date(t) < to;
@@ -130,34 +302,35 @@ async function handle(method, url, body) {
   let m;
   if (path === '/logout') { toast('在线演示版不用登录'); return { ok: true }; }
   if (path === '/documents') return upload(body);
+  if (path === '/cases') return createCase(body);
+  if (path === '/donors') return createDonor(body);
+  if ((m = path.match(/^\/cases\/(\d+)\/donor$/))) return pickDonor(Number(m[1]), Number(body.donor_id));
   if ((m = path.match(/^\/steps\/(\d+)\/complete$/))) return complete(m[1], body);
   if ((m = path.match(/^\/steps\/(\d+)\/na$/))) {
     if (!body.reason?.trim()) throw new DemoError('标"不适用"必须写原因');
     const { s, d } = findStep(m[1]);
-    Object.assign(s, { status: 'na', na_reason: body.reason.trim(), done_at: new Date().toISOString() });
-    dropFromDashboards(s.id); refreshSummary(d);
+    if (s.mirror_of) throw new DemoError('共享步骤只读');
+    Object.assign(s, { status: 'na', na_reason: body.reason.trim(), done_at: nowIso(), done_by: ME.display_name });
+    dropFromDashboards(s.id); refreshSummary(d); syncMirrors(s);
     return { ok: true };
   }
   if (path === '/communications') {
     const d = DATA[`/cases/${body.case_id}`];
     const step = body.step_id ? d.steps.find((s) => s.id === Number(body.step_id)) : null;
-    d.comms.unshift({ ...body, id: nextId++, occurred_at: new Date().toISOString(), by_name: ME.display_name, step_name: step?.name });
+    d.comms.unshift({ ...body, id: nextId++, occurred_at: nowIso(), by_name: ME.display_name, step_name: step?.name });
     return { ok: true };
   }
   if ((m = path.match(/^\/payments\/(\d+)\/paid$/))) {
-    for (const d of details) for (const p of d.payments || []) if (p.id === Number(m[1])) p.paid_on = today;
+    for (const d of allDetails()) for (const p of d.payments || []) if (p.id === Number(m[1])) p.paid_on = today;
     for (const db of dashboards()) db.payments = db.payments.filter((p) => p.id !== Number(m[1]));
     return { ok: true };
   }
   if (path === '/closeout') {
-    const db = DATA[`/dashboard@${portal()}`];
     const missing = [...DATA['/dashboard@ivf'].uploads].filter((u) => u.missing.length).map((u) => `${u.ref} ${u.name}：${u.missing.join('、')}`);
-    const summary = { uploaded: uploadedToday, missing, tomorrow: DATA.tomorrow || [] };
-    for (const x of dashboards()) x.closeout = { closed_at: new Date().toISOString() };
-    void db;
-    return summary;
+    for (const x of dashboards()) x.closeout = { closed_at: nowIso() };
+    return { uploaded: uploadedToday, missing, tomorrow: [] };
   }
-  throw new DemoError('在线演示版不能新建、换人或退出（数据是导出的快照）。完整功能请在本地运行：npm start');
+  throw new DemoError('在线演示版不支持这个操作。完整功能请在本地运行：npm start');
 }
 
 async function request(method, url, body) {

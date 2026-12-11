@@ -34,7 +34,7 @@ export async function loadSteps(subject, id) {
       outcome: s.def.outcome || null, attempt_no: s.attempt_no,
       due_at: s.due_at, done_at: s.done_at, done_by: s.done_by_name, na_reason: s.na_reason,
       gate_override: s.gate_override, note: s.note,
-      shared: s.def.shared || null, sets: s.def.sets || null, clears: s.def.clears || null, funds: Boolean(s.def.funds),
+      shared: s.def.shared || null, sets: s.def.sets || null, clears: s.def.clears || null, funds: Boolean(s.def.funds), list: Boolean(s.def.list), mirror_of: s.mirror_of || null,
       mirror: s.mirror_of ? { side: s.master_case_id ? 'ivf' : 'donor', code: s.master_case_code || s.master_cycle_code } : null,
     };
   });

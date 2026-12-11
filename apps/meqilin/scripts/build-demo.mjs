@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { TEMPLATES } from '../src/templates/index.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'demo-dist');
@@ -32,6 +33,8 @@ for (const d of data['/donors']) {
   x.cycles.forEach((y) => cycleIds.add(y.id));
 }
 for (const id of cycleIds) data[`/cycles/${id}`] = await get(`/cycles/${id}`, 'donor');
+// 在线版新建案例 / 周期时按同样的模板生成步骤
+data.templates = TEMPLATES;
 
 fs.rmSync(out, { recursive: true, force: true });
 fs.cpSync(path.join(root, 'public'), out, { recursive: true });
