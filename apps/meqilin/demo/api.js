@@ -13,7 +13,7 @@ import { looksLikeInstruction } from './mail-templates.js';
 import { parseInstructionRules } from './med-rules.js';
 import { simulatedReply } from './demo-replies.js';
 import { readAsk, readInquiry } from './inquiry-form.js';
-import { CASE_SERVICE_KEYS, INQUIRY_STATUS } from './services.js';
+import { CASE_SERVICE_KEYS, INQUIRY_STATUS, caseFromServices } from './services.js';
 import { openSlots } from './slots.js';
 import { libraryDonor } from './public-donor.js';
 
@@ -1309,8 +1309,8 @@ function demoPortalAsk(body, { topic, services, about = {} }) {
   pushUpdate('ivf', r.ref, { step: `客户 ${client.code} 在门户${about.donor ? `请顾问介绍捐卵者 ${about.donor}` : '约会议'}${slotAt ? '，选好了时间' : ''}` });
   return { id: r.id, ref: r.ref, status: r.status, slot_at: slotAt };
 }
-// 演示：顾问的时间按北京时间周一到周六 9–21 点、每段 30 分钟（正式环境在 .env 里配 CONSULT_*）
-const CONSULT = { tz: 'Asia/Shanghai', hours: '9-21', weekdays: '1-6', step: 30, days: 14, leadHours: 12 };
+// 演示：顾问的时间按北京时间周一到周六 7–23 点、每段 30 分钟（正式环境在 .env 里配 CONSULT_*）
+const CONSULT = { tz: 'Asia/Shanghai', hours: '7-23', weekdays: '1-6', step: 30, days: 14, leadHours: 12 };
 const freeSlots = (exceptId = 0) => openSlots(CONSULT, [
   ...MEETINGS.filter((x) => x.status === 'scheduled' && x.with_whom === 'client').map((x) => ({ start: x.starts_at, minutes: x.duration_min })),
   ...INQUIRIES.filter((i) => i.id !== exceptId && i.slot_at && !i.meeting_id && ['new', 'contacted', 'converted'].includes(i.status)).map((i) => ({ start: i.slot_at, minutes: CONSULT.step })),
@@ -1380,9 +1380,11 @@ function inquiriesApi(method, path, body) {
   if (m[2] && method === 'POST') {
     need('client.edit');
     if (i.case_id) throw new DemoError('已经有案例了', null, 409);
-    const caseType = CASE_SERVICE_KEYS.includes(body.case_type) ? body.case_type : i.services.find((k) => CASE_SERVICE_KEYS.includes(k));
+    const guess = caseFromServices(i.services);
+    const caseType = CASE_SERVICE_KEYS.includes(body.case_type) ? body.case_type : guess?.case_type;
+    const settings = guess && guess.case_type === caseType ? guess.settings : {};
     if (!caseType) throw new DemoError('请选案例类型', null, 400);
-    const c = createCase({ case_type: caseType, settings: {}, source: '官网咨询', country: i.country || 'CN', language: i.languages[0] || 'zh', client_id: i.client_id || undefined,
+    const c = createCase({ case_type: caseType, settings, source: '官网咨询', country: i.country || 'CN', language: i.languages[0] || 'zh', client_id: i.client_id || undefined,
       people: [{ name_zh: i.name_zh || `${i.en_first} ${i.en_last}`, sex: i.sex, en_first: i.en_first, en_last: i.en_last, email: i.email, phone: i.phone, wechat: i.wechat, whatsapp: i.whatsapp }] });
     const detail = DATA[`/cases/${c.id}`];
     Object.assign(i, { case_id: c.id, case_code: c.code, client_id: detail.case.client_id, client_code: detail.case.client_code, status: i.status === 'scheduled' ? 'scheduled' : 'converted', handled_by_name: ME.display_name });

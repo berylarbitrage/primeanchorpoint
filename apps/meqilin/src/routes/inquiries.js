@@ -6,7 +6,7 @@ import { one, many, query, tx } from '../db/index.js';
 import { audit } from '../domain/audit.js';
 import { can } from '../auth.js';
 import { createCase } from './cases.js';
-import { CASE_SERVICE_KEYS, INQUIRY_STATUS } from '../../public/js/services.js';
+import { CASE_SERVICE_KEYS, INQUIRY_STATUS, caseFromServices } from '../../public/js/services.js';
 import { readAsk, readInquiry } from '../../public/js/inquiry-form.js';
 import { openSlots } from '../../public/js/slots.js';
 import { SERVICE } from '../../public/js/services.js';
@@ -210,12 +210,14 @@ router.post('/inquiries/:id/convert', async (req, res) => {
   const i = await one('SELECT * FROM inquiries WHERE id=$1', [Number(req.params.id)]);
   if (!i) return bad(res, '不存在', 404);
   if (i.case_id) return bad(res, '已经有案例了', 409);
-  const caseType = CASE_SERVICE_KEYS.includes(req.body?.case_type) ? req.body.case_type
-    : i.services.find((k) => CASE_SERVICE_KEYS.includes(k));
+  const guess = caseFromServices(i.services);
+  const caseType = CASE_SERVICE_KEYS.includes(req.body?.case_type) ? req.body.case_type : guess?.case_type;
+  // 捐精 + 代孕：自卵 + 代孕案例，精子来源默认"捐精"（员工改了案例类型就不带）
+  const settings = guess && guess.case_type === caseType ? guess.settings : {};
   if (!caseType) return bad(res, '请选案例类型');
   const out = await tx(async (q) => {
     const body = {
-      case_type: caseType, source: '官网咨询', country: i.country || 'CN', languages: i.languages.length ? i.languages : ['zh'], client_id: i.client_id || undefined,
+      case_type: caseType, settings, source: '官网咨询', country: i.country || 'CN', languages: i.languages.length ? i.languages : ['zh'], client_id: i.client_id || undefined,
       people: [{ name_zh: i.name_zh || [i.en_first, i.en_last].filter(Boolean).join(' '), sex: i.sex || undefined, en_first: i.en_first, en_last: i.en_last,
         email: i.email, phone: i.phone, wechat: i.wechat, whatsapp: i.whatsapp, languages: i.languages.length ? i.languages : undefined,
         notes: [i.about?.note, `官网咨询 ${i.ref}`].filter(Boolean).join('\n') }],

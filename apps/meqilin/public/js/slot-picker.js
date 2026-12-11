@@ -15,9 +15,9 @@ const PARTS = {
 const ADVISOR = { zh: (x) => `（顾问那边是北京时间 ${x}）`, en: (x) => ` (${x} for your advisor in Beijing)`, es: (x) => ` (${x} para su asesora en Pekín)` };
 const CHOSEN = { zh: '已选', en: 'Selected', es: 'Elegido' };
 const NIGHT = {
-  zh: '顾问在北京上班，换到您的时区大多是凌晨或清早。都不方便的话，点下面告诉我们您方便的时间，顾问会另外安排。',
-  en: 'Our advisors work Beijing hours, so most times fall early in your morning. If none suit you, tell us when you’re free below and we’ll arrange it.',
-  es: 'Nuestras asesoras trabajan en horario de Pekín, así que casi todos los horarios caen de madrugada para usted. Si ninguno le conviene, díganos abajo cuándo puede.',
+  zh: '顾问在北京，换到您的时区有些时段在深夜或凌晨，傍晚和早上的时段通常更方便。都不合适的话，点下面告诉我们您方便的时间。',
+  en: 'Our advisors are in Beijing, so some times fall late at night for you — evening and morning slots are usually easier. If none suit you, tell us when you’re free below.',
+  es: 'Nuestras asesoras están en Pekín, así que algunos horarios caen de noche para usted; los de la tarde y la mañana suelen ser más cómodos. Si ninguno le conviene, díganos abajo cuándo puede.',
 };
 const HINT = { zh: '点一个时间', en: 'Tap a time to choose it', es: 'Toque un horario para elegirlo' };
 

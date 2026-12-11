@@ -75,7 +75,7 @@ export const DETAIL = {
   own_egg_surrogacy: {
     zh: {
       lead: '准妈妈本人促排取卵，和伴侣（或捐精）的精子做成胚胎，再由经过筛查的代母完成移植和怀孕。我们协调诊所、代母、律师、信托和医院，每一步您在门户里都看得到。',
-      who: ['想用自己的卵子，但因为身体原因不适合自己怀孕', '已经有冻好的卵子或胚胎，想安排代孕', '同性伴侣、单身准爸爸（需要捐卵的请看"捐卵 + 代孕"）'],
+      who: ['想用自己的卵子，但因为身体原因不适合自己怀孕', '已经有冻好的卵子或胚胎，想安排代孕', '单身女性、两位女性伴侣（需要捐精的请看"捐精 + 代孕"；两位男性或单身准爸爸请看"捐卵 + 代孕"）'],
       total: '从签约到宝宝出生，常见 1.5–2 年左右，主要取决于代母匹配和移植次数',
       steps: [
         ['咨询和方案', '2–4 周', '了解您的情况和打算，推荐诊所和方案，说明流程、时间和费用组成，签约后开通客户门户。'],
@@ -99,7 +99,7 @@ export const DETAIL = {
     },
     en: {
       lead: 'The intended mother’s eggs are retrieved and fertilized with a partner’s (or donor) sperm, and a screened gestational surrogate carries the pregnancy. We coordinate the clinic, surrogate, attorneys, escrow and hospital — and every step is visible in your portal.',
-      who: ['You want to use your own eggs but cannot or should not carry a pregnancy', 'You already have frozen eggs or embryos and want to arrange surrogacy', 'Same-sex couples and single intended fathers (if you need an egg donor, see “Donor eggs + surrogacy”)'],
+      who: ['You want to use your own eggs but cannot or should not carry a pregnancy', 'You already have frozen eggs or embryos and want to arrange surrogacy', 'Single women and two-mom families (if you need donor sperm, see “Donor sperm + surrogacy”; two dads or single fathers, see “Donor eggs + surrogacy”)'],
       total: 'Commonly about 1.5–2 years from signing to birth, depending mostly on surrogate matching and the number of transfers',
       steps: [
         ['Consult & plan', '2–4 weeks', 'We learn your situation, recommend a clinic and plan, explain the process, timeline and cost components, and open your client portal after signing.'],
@@ -123,7 +123,7 @@ export const DETAIL = {
     },
     es: {
       lead: 'Se extraen los óvulos de la madre de intención y se fecundan con esperma de la pareja (o de donante); una gestante evaluada lleva el embarazo. Coordinamos clínica, gestante, abogados, fideicomiso y hospital, y cada paso es visible en su portal.',
-      who: ['Quiere usar sus propios óvulos pero no puede o no debe llevar un embarazo', 'Ya tiene óvulos o embriones congelados y quiere gestación subrogada', 'Parejas del mismo sexo y padres solos (si necesita donante, vea “Óvulos donados + gestación subrogada”)'],
+      who: ['Quiere usar sus propios óvulos pero no puede o no debe llevar un embarazo', 'Ya tiene óvulos o embriones congelados y quiere gestación subrogada', 'Mujeres solteras y parejas de dos mujeres (si necesita esperma de donante, vea “Esperma donado + gestación subrogada”; dos padres o padres solos, vea “Óvulos donados + gestación subrogada”)'],
       total: 'Suele tomar alrededor de 1.5–2 años desde la firma hasta el nacimiento, según el match con la gestante y el número de transferencias',
       steps: [
         ['Consulta y plan', '2–4 semanas', 'Conocemos su situación, recomendamos clínica y plan, explicamos proceso, tiempos y componentes del costo, y abrimos su portal tras la firma.'],
@@ -150,7 +150,7 @@ export const DETAIL = {
   donor_egg_surrogacy: {
     zh: {
       lead: '从我们的捐卵者库里选择一位捐卵者，捐卵周期在合作诊所完成，和准爸爸（或捐精）的精子做成胚胎，由代母孕育。捐卵者的身份信息不公开，您看到的是去身份化档案。',
-      who: ['自己的卵子不适合使用，或卵巢储备很低', '同性伴侣、单身准爸爸', '多次试管未成功，医生建议考虑捐卵'],
+      who: ['自己的卵子不适合使用，或卵巢储备很低', '两位男性伴侣、单身准爸爸', '多次试管未成功，医生建议考虑捐卵'],
       total: '从签约到宝宝出生，常见 1.5–2 年左右；捐卵周期本身通常 2–3 个月',
       steps: [
         ['咨询和方案', '2–4 周', '了解您的情况，说明捐卵和代孕的流程、时间和费用组成，签约后开通客户门户。'],
@@ -173,7 +173,7 @@ export const DETAIL = {
     },
     en: {
       lead: 'Choose an egg donor from our library; the donation cycle takes place at a partner clinic, embryos are created with the intended father’s (or donor) sperm, and a gestational surrogate carries the pregnancy. Donor identities are not public — you see de-identified profiles.',
-      who: ['Your own eggs aren’t an option or your ovarian reserve is very low', 'Same-sex couples and single intended fathers', 'Several unsuccessful IVF cycles and your physician suggests donor eggs'],
+      who: ['Your own eggs aren’t an option or your ovarian reserve is very low', 'Two-dad families and single intended fathers', 'Several unsuccessful IVF cycles and your physician suggests donor eggs'],
       total: 'Commonly about 1.5–2 years from signing to birth; the donation cycle itself usually takes 2–3 months',
       steps: [
         ['Consult & plan', '2–4 weeks', 'We learn your situation, explain the donor and surrogacy process, timeline and cost components, and open your portal after signing.'],
@@ -196,7 +196,7 @@ export const DETAIL = {
     },
     es: {
       lead: 'Elija una donante de nuestra biblioteca; el ciclo de donación se realiza en una clínica asociada, los embriones se crean con esperma del padre de intención (o de donante) y una gestante lleva el embarazo. La identidad de las donantes no es pública: usted ve perfiles anónimos.',
-      who: ['Sus propios óvulos no son una opción o su reserva ovárica es muy baja', 'Parejas del mismo sexo y padres solos', 'Varios ciclos de FIV sin éxito y su médico sugiere óvulos donados'],
+      who: ['Sus propios óvulos no son una opción o su reserva ovárica es muy baja', 'Parejas de dos hombres y padres solos', 'Varios ciclos de FIV sin éxito y su médico sugiere óvulos donados'],
       total: 'Suele tomar alrededor de 1.5–2 años desde la firma hasta el nacimiento; el ciclo de donación en sí suele durar 2–3 meses',
       steps: [
         ['Consulta y plan', '2–4 semanas', 'Conocemos su situación, explicamos el proceso, tiempos y componentes del costo, y abrimos su portal tras la firma.'],
@@ -278,6 +278,49 @@ export const DETAIL = {
 };
 
 // 全站常见问题：分类 → [问, 答]
+// 捐精 + 代孕：内部是"自卵 + 代孕"案例，精子来源设为"捐精"。流程和自卵 + 代孕大体一样，多了挑选捐精者这一步
+{
+  const base = DETAIL.own_egg_surrogacy;
+  DETAIL.donor_sperm_surrogacy = {
+    zh: { ...base.zh,
+      lead: '准妈妈（或伴侣中的一方）促排取卵，和捐精者的精子做成胚胎，再由经过筛查的代母完成移植和怀孕。我们协助挑选捐精者，并协调诊所、代母、律师、信托和医院，每一步您在门户里都看得到。',
+      who: ['单身女性，想用自己的卵子要孩子，但不适合自己怀孕', '两位女性伴侣，一方提供卵子，由代母孕育', '男方无法提供可用的精子，医生建议考虑捐精'],
+      steps: [base.zh.steps[0], ['挑选捐精者', '2–6 周', '看捐精者的去身份化资料（血型、身高、学历、病史、族裔等），选定后办好购买和运送到诊所的手续。'], ...base.zh.steps.slice(1)],
+      included: ['挑选捐精者的协助，资料和购买确认都放在门户里', ...base.zh.included],
+      prepare: ['想要的捐精者条件（血型、族裔、学历等），没有也没关系', ...base.zh.prepare],
+      costs: ['捐精者的精子费用和运送到诊所的费用', ...base.zh.costs],
+      faq: [
+        ['捐精者从哪里来？', '一般来自美国有资质的精子库，捐精者经过体检、传染病和遗传筛查。会议里顾问会介绍可以选择的来源。'],
+        ['能知道捐精者是谁吗？', '通常只提供去身份化的资料。有些精子库提供孩子成年后可以联系的选项（"开放身份"），选不选由您决定。'],
+        ...base.zh.faq,
+      ] },
+    en: { ...base.en,
+      lead: 'The intended mother (or one partner) has her eggs retrieved and fertilized with donor sperm, and a screened gestational surrogate carries the pregnancy. We help you choose a sperm donor and coordinate the clinic, surrogate, attorneys, escrow and hospital — every step is visible in your portal.',
+      who: ['Single women who want to use their own eggs but cannot or should not carry', 'Two-mom families: one partner provides the eggs and a surrogate carries', 'Couples where the male partner cannot provide usable sperm and the physician suggests a donor'],
+      steps: [base.en.steps[0], ['Choosing a sperm donor', '2–6 weeks', 'Review de-identified donor information (blood type, height, education, medical history, ethnicity), then complete the purchase and shipping to the clinic.'], ...base.en.steps.slice(1)],
+      included: ['Help choosing a sperm donor, with profiles and purchase confirmations in your portal', ...base.en.included],
+      prepare: ['Any donor preferences (blood type, ethnicity, education) — none is fine too', ...base.en.prepare],
+      costs: ['Donor sperm and shipping to the clinic', ...base.en.costs],
+      faq: [
+        ['Where do sperm donors come from?', 'Usually from licensed U.S. sperm banks; donors pass medical, infectious-disease and genetic screening. Your advisor will walk you through the options.'],
+        ['Will I know who the donor is?', 'Usually only de-identified information is shared. Some banks offer “open identity” donors your child may contact as an adult — that choice is yours.'],
+        ...base.en.faq,
+      ] },
+    es: { ...base.es,
+      lead: 'Se extraen los óvulos de la madre de intención (o de una de las dos) y se fecundan con esperma de donante; una gestante evaluada lleva el embarazo. Le ayudamos a elegir al donante y coordinamos clínica, gestante, abogados, fideicomiso y hospital; cada paso es visible en su portal.',
+      who: ['Mujeres solteras que quieren usar sus óvulos pero no pueden o no deben llevar el embarazo', 'Parejas de dos mujeres: una aporta los óvulos y una gestante lleva el embarazo', 'Parejas en las que el hombre no puede aportar esperma utilizable y el médico sugiere un donante'],
+      steps: [base.es.steps[0], ['Elegir al donante de esperma', '2–6 semanas', 'Revise información anónima de donantes (tipo de sangre, estatura, estudios, historial médico, origen) y complete la compra y el envío a la clínica.'], ...base.es.steps.slice(1)],
+      included: ['Ayuda para elegir donante de esperma, con perfiles y confirmaciones de compra en su portal', ...base.es.included],
+      prepare: ['Preferencias sobre el donante (tipo de sangre, origen, estudios), si las tiene', ...base.es.prepare],
+      costs: ['Esperma de donante y envío a la clínica', ...base.es.costs],
+      faq: [
+        ['¿De dónde vienen los donantes de esperma?', 'Normalmente de bancos de esperma autorizados en EE. UU.; los donantes pasan evaluaciones médicas, infecciosas y genéticas. Su asesora le explicará las opciones.'],
+        ['¿Sabré quién es el donante?', 'Por lo general solo se comparte información anónima. Algunos bancos ofrecen donantes de “identidad abierta” a quienes su hijo podrá contactar de adulto; usted decide.'],
+        ...base.es.faq,
+      ] },
+  };
+}
+
 export const FAQ = {
   zh: [
     ['流程和时间', [

@@ -836,3 +836,9 @@ textarea, pre, .mbody, .wx-text, pre.transcript, .call-summary { white-space: pr
 }
 .input.tz-show { display: flex; align-items: center; background: var(--ivory); color: var(--ink-2); }
 .slot-night { font-size: 13px; color: #6d5228; background: var(--gold-100); padding: 8px 12px; margin-bottom: 12px; line-height: 1.6; }
+/* 五项服务：上面三张、下面两张加宽，不留孤零零的一张 */
+@media (min-width: 1000px) {
+  .svc-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .svc-grid > .svc { grid-column: span 2; }
+  .svc-grid > .svc:nth-child(4), .svc-grid > .svc:nth-child(5) { grid-column: span 3; }
+}

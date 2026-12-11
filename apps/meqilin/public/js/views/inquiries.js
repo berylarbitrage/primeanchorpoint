@@ -3,7 +3,7 @@
 import { api } from '../api.js';
 import { esc, toast, fmt, modal, ago } from '../ui.js';
 import { can } from '../session.js';
-import { SERVICE, CASE_SERVICE_KEYS, INQUIRY_STATUS, METHOD_ZH } from '../services.js';
+import { SERVICE, CASE_SERVICE_KEYS, INQUIRY_STATUS, METHOD_ZH, caseFromServices } from '../services.js';
 import { CASE_TYPES } from '../categories.js';
 import { COUNTRY_NAMES, langNames } from '../intl.js';
 import { openCaseTab } from './cases.js';
@@ -42,10 +42,10 @@ export async function render(view, _p, ctx) {
           onSubmit: async (f) => { await api.patch(`/inquiries/${i.id}`, { staff_note: f.note.value }); toast('已保存'); again(); } });
       }
       if (b.dataset.act === 'convert') {
-        const pre = i.services.find((k) => CASE_SERVICE_KEYS.includes(k)) || 'own_egg_surrogacy';
+        const pre = caseFromServices(i.services)?.case_type || 'own_egg_surrogacy';
         modal({ title: `转成客户 · ${name(i)}`, submit: '建客户和案例',
           body: `<div class="stack"><div class="small muted">按咨询里的姓名、联系方式建客户和家庭成员，开一个"线索"状态的案例。之后在案例里排会议、补资料。</div>
-            <label class="field"><span>案例类型</span><select class="input" name="case_type">${CASE_SERVICE_KEYS.map((k) => `<option value="${k}" ${k === pre ? 'selected' : ''}>${esc(CASE_TYPES[k])}</option>`).join('')}</select></label>
+            <label class="field"><span>案例类型</span><select class="input" name="case_type">${CASE_SERVICE_KEYS.map((k) => `<option value="${k}" ${k === pre ? 'selected' : ''}>${esc(CASE_TYPES[k])}</option>`).join('')}</select></label>${caseFromServices(i.services)?.settings?.sperm_source === 'donor' ? '<div class="small muted">客户选的是"捐精 + 代孕"：建成自卵 + 代孕案例，精子来源设为"捐精"</div>' : ''}
             ${futureSlot(i) ? `<label class="row small" style="gap:8px"><input type="checkbox" name="schedule" checked> 按客户选的时间排会议：${slotText(i.slot_at, i.meeting?.timezone || 'Asia/Shanghai')}</label>` : ''}</div>`,
           onSubmit: async (f) => {
             const out = await api.post(`/inquiries/${i.id}/convert`, { case_type: f.case_type.value, schedule: Boolean(f.schedule?.checked) });

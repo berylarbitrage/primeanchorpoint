@@ -55,7 +55,7 @@ export const config = {
   // 客户网站上能约的顾问时间：按顾问所在时区，每天几点到几点、星期几、每段多长、往后看几天。访客选好的时段别人就看不到了
   consult: {
     tz: process.env.CONSULT_TZ || 'Asia/Shanghai',
-    hours: process.env.CONSULT_HOURS || '9-21',        // 9 点到 21 点（最后一段 20:30 开始）
+    hours: process.env.CONSULT_HOURS || '7-23',        // 北京时间 7 点到 23 点（最后一段 22:30 开始），美国客户也能约到傍晚和早上
     weekdays: process.env.CONSULT_WEEKDAYS || '1-6',   // 1=周一 … 7=周日
     step: Number(process.env.CONSULT_SLOT_MIN || 30),
     days: Number(process.env.CONSULT_DAYS || 14),

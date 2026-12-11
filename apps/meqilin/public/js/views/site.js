@@ -434,8 +434,11 @@ async function libraryGate(el, t, lang) {
 /** 方案自测：按回答给出建议的服务和原因（只是方向，以医生意见为准） */
 export function planAdvice(a) {
   const r = planAdvice0(a);
-  if (r && a.goal === 'child' && a.who === 'couple_ff') r.why.push('women2');
-  if (r && a.goal === 'child' && a.who === 'single_f') r.why.push('singleF');
+  const noMan = a.who === 'couple_ff' || a.who === 'single_f';
+  if (!r || !noMan || a.goal !== 'child' || a.frozen === 'embryos') return r;
+  // 没有男伴侣：用自己卵子的方案换成"捐精 + 代孕"，并说明需要捐精
+  r.keys = r.keys.map((k) => (k === 'own_egg_surrogacy' ? 'donor_sperm_surrogacy' : k));
+  r.why.push(a.who === 'couple_ff' ? 'women2' : 'singleF');
   return r;
 }
 function planAdvice0(a) {

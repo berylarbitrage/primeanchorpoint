@@ -22,7 +22,7 @@ const range = (s, lo, hi) => {
 
 /**
  * 空闲时段（ISO 字符串，按时间排）。
- * cfg: { tz, hours: '9-21', weekdays: '1-6', step: 30, days: 14, leadHours: 12 }
+ * cfg: { tz, hours: '7-23', weekdays: '1-6', step: 30, days: 14, leadHours: 12 }
  * busy: [{ start: Date|iso, minutes }] 已排的会议、访客选走的时段
  */
 export function openSlots(cfg, busy = [], now = new Date()) {

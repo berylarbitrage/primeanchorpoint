@@ -226,3 +226,13 @@ test('捐卵者库不公开：公开网站只给人数；客户登录后才能�
   assert.equal((await call('POST', '/api/portal/meeting-request', { method: 'zoom', topic: 'x', slot_at: slots[8] }, { jar })).status, 409, '同一时段不能再约');
   assert.equal((await call('GET', `/api/portal/donors/${code}`, null, { jar })).body.fav, true, '请顾问介绍后自动收藏');
 });
+
+test('捐精 + 代孕：转客户时建自卵 + 代孕案例，精子来源是捐精', async () => {
+  const r = await call('POST', '/api/public/inquiries', form({ services: ['donor_sperm_surrogacy'], name_zh: '捐精测试', wechat: 'sperm_case_wx' }), { ip: '198.51.100.77' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const i = await one('SELECT id FROM inquiries WHERE ref=$1', [r.body.ref]);
+  const conv = await call('POST', `/api/inquiries/${i.id}/convert`, {});
+  assert.equal(conv.status, 200, JSON.stringify(conv.body));
+  const c = await one('SELECT case_type, settings FROM cases WHERE id=$1', [conv.body.case_id]);
+  assert.deepEqual([c.case_type, c.settings.sperm_source], ['own_egg_surrogacy', 'donor']);
+});
