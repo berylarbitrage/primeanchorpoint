@@ -1,5 +1,6 @@
 // donor 门户：招募漏斗、捐献者库、捐献者档案、周期详情；ivf 门户：捐献者目录（去身份化）。
 import { api } from '../api.js';
+import { can } from '../session.js';
 import { esc, dual, fmt, fmtDate, money, toast, modal, opts } from '../ui.js';
 import { DONOR_STATUS, CYCLE_STATUS, ALL_CATEGORIES } from '../categories.js';
 import { renderSteps, bindSteps } from './steps.js';
@@ -27,7 +28,7 @@ export async function renderFunnel(view, _p, ctx) {
   ctx.crumbs('donor.meqilin', '招募漏斗');
   const rows = await api.get('/funnel');
   view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Recruiting</div><h1>招募漏斗</h1><div class="sub">线索 → 预审 → 完整申请 → 视频面试 → Aspirant → Candidate。捐卵和捐精共用一个漏斗。</div></div>
-    <div class="actions"><button class="btn" id="new-donor">＋ 新线索</button></div></div>
+    <div class="actions">${can('donor.create') ? '<button class="btn" id="new-donor">＋ 新线索</button>' : ''}</div></div>
     <div class="board">${FUNNEL_COLS.map(([k, name]) => {
       const list = rows.filter((r) => r.funnel_stage === k || (k === 'lead' && r.funnel_stage === 'prescreen'));
       return `<div class="col"><h3>${name}<span class="n">${list.length}</span></h3>${list.map((r) => `<div class="kcard" data-href="/donor/donors/${r.id}">
@@ -36,7 +37,8 @@ export async function renderFunnel(view, _p, ctx) {
         <div class="nx">${r.next_step ? `下一步：${esc(r.next_step)}` : '<span class="muted">建档完成</span>'}</div></div>`).join('')}</div>`;
     }).join('')}</div>`;
   view.addEventListener('click', (e) => { const h = e.target.closest('[data-href]'); if (h) ctx.nav(h.dataset.href); });
-  view.querySelector('#new-donor').onclick = () => modal({ title: '新线索', submit: '建档',
+  const nb = view.querySelector('#new-donor');
+  if (nb) nb.onclick = () => modal({ title: '新线索', submit: '建档',
     body: `<div class="stack"><div class="grid g2"><label class="field"><span>类型</span><select class="input" name="kind">${opts({ egg: '捐卵', sperm: '捐精' })}</select></label>
       <label class="field"><span>地区（州）</span><input class="input" name="region" placeholder="CA"></label></div>
       <label class="field"><span>姓名（真实身份只有捐献者团队能看）</span><input class="input" name="legal_name" required></label>

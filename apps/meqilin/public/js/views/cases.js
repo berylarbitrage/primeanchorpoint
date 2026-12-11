@@ -2,14 +2,21 @@
 import { api } from '../api.js';
 import { takeStepTarget } from '../router.js';
 import { esc, dual, fmt, fmtDate, money, toast, modal, opts, pickFile } from '../ui.js';
-import { CASE_TYPES, CASE_STATUS, CLIENT_CATEGORIES, CHANNELS, COUNTERPARTIES, CYCLE_STATUS } from '../categories.js';
+import { CLIENT_SOURCES, CASE_TYPES, CASE_STATUS, CLIENT_CATEGORIES, CHANNELS, COUNTERPARTIES, CYCLE_STATUS } from '../categories.js';
 import { renderSteps, bindSteps } from './steps.js';
+import { can } from '../session.js';
 
 const STAGE_COLS = [
   ['consult', '咨询签约'], ['testing', '检查'], ['retrieval', '取卵周期'], ['donor_egg', '捐卵'], ['freezing', '冻卵'], ['embryo', '胚胎'],
   ['surrogacy', '代孕'], ['transfer', '移植怀孕'], ['birth', '出生回家'], ['closing', '结案'],
 ];
 const statusPill = (s) => `<span class="pill ${s === 'Lead' ? 'grey' : s === 'Pregnant' ? 'gold' : ['On Hold', 'Withdrawn'].includes(s) ? 'red' : ''}">${esc(CASE_STATUS[s] || s)}</span>`;
+
+/** 诊所的主联系人：一行小字，案例页上直接能看到找谁 */
+const primary = (contacts) => {
+  const p = (contacts || []).find((x) => x.primary) || contacts?.[0];
+  return p ? `<div class="small muted" title="${esc(p.title || '')}">${esc(p.name)}${p.phone ? ` · ${esc(p.phone)}` : ''}</div>` : '';
+};
 
 // ───────── 看板 ─────────
 export async function renderBoard(view, _p, ctx) {
@@ -35,7 +42,7 @@ export async function renderBoard(view, _p, ctx) {
     <div class="nx">下一步：${esc(r.next_step || '—')}${r.next_due ? `<br><span class="${new Date(r.next_due) < new Date() ? 'pill red' : 'muted'}">${fmt(r.next_due)}</span>` : ''}</div></div>`;
 
   view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Cases</div><h1>案例看板</h1><div class="sub">按阶段分列；点卡片进案例详情</div></div>
-    <div class="actions"><button class="btn" id="new-case">＋ 新建案例</button></div></div>
+    <div class="actions">${can('client.edit') ? '<button class="btn" id="new-case">＋ 新建案例</button>' : ''}</div></div>
     <div class="filters"><div class="seg" id="mode"><button data-m="board" class="on">看板</button><button data-m="list">列表</button></div>
       <select class="input" id="f-type"><option value="">全部类型</option>${opts(CASE_TYPES)}</select>
       <input class="input" id="f-q" placeholder="搜编号或客户名" style="width:200px"></div>
@@ -44,16 +51,17 @@ export async function renderBoard(view, _p, ctx) {
   view.querySelector('#f-type').onchange = (e) => { state.type = e.target.value; draw(); };
   view.querySelector('#f-q').oninput = (e) => { state.q = e.target.value.trim(); clearTimeout(state.t); state.t = setTimeout(draw, 250); };
   view.addEventListener('click', (e) => { const h = e.target.closest('[data-href]'); if (h) ctx.nav(h.dataset.href); });
-  view.querySelector('#new-case').onclick = () => newCaseModal(ctx);
+  const nb = view.querySelector('#new-case'); if (nb) nb.onclick = () => newCaseModal(ctx);
   await draw();
 }
 
-async function newCaseModal(ctx) {
-  const orgs = (await api.get('/orgs')).filter((o) => o.kind === 'clinic');
+export async function newCaseModal(ctx) {
+  const orgs = (await api.get('/orgs?kind=clinic')).filter((o) => o.active !== false);
   modal({ title: '新建案例', submit: '建档并生成流程',
     body: `<div class="stack">
       <label class="field"><span>客户（准父母）</span><input class="input" name="name_zh" required placeholder="如：王女士 / 张先生 & 李女士"></label>
-      <div class="grid g2"><label class="field"><span>微信</span><input class="input" name="wechat"></label><label class="field"><span>来源</span><select class="input" name="source">${opts({ 网站: '网站', 社交媒体: '社交媒体', 转介: '转介', 合作机构: '合作机构' })}</select></label></div>
+      <div class="grid g2"><label class="field"><span>微信</span><input class="input" name="wechat"></label><label class="field"><span>电话</span><input class="input" name="phone"></label></div>
+      <div class="grid g2"><label class="field"><span>邮箱</span><input class="input" name="email" type="email"></label><label class="field"><span>来源</span><select class="input" name="source">${opts(CLIENT_SOURCES)}</select></label></div>
       <label class="field"><span>案例类型（决定用哪个流程模板）</span><select class="input" name="case_type">${opts(CASE_TYPES)}</select></label>
       <div class="grid g2"><label class="field"><span>精子来源</span><select class="input" name="sperm_source">${opts({ partner: '伴侣', donor: '捐精' })}</select></label>
         <label class="field"><span>国家</span><select class="input" name="country">${opts({ US: '美国', MX: '墨西哥' })}</select></label></div>
@@ -61,7 +69,7 @@ async function newCaseModal(ctx) {
       <div class="muted small">系统按模板生成步骤清单：不适用的步骤（比如选了"伴侣"就没有"选用捐精"）不会出现。</div></div>`,
     onSubmit: async (f) => {
       const settings = { country: f.country.value, ...(f.case_type.value !== 'freeze' && { sperm_source: f.sperm_source.value }) };
-      const c = await api.post('/cases', { name_zh: f.name_zh.value, wechat: f.wechat.value, source: f.source.value, case_type: f.case_type.value, settings, clinic_id: Number(f.clinic_id.value) });
+      const c = await api.post('/cases', { name_zh: f.name_zh.value, wechat: f.wechat.value, phone: f.phone.value, email: f.email.value, source: f.source.value, case_type: f.case_type.value, settings, clinic_id: Number(f.clinic_id.value) });
       toast(`已建档 ${c.code}`);
       ctx.nav(`/ivf/cases/${c.id}`);
     } });
@@ -93,10 +101,10 @@ export async function renderDetail(view, [id], ctx, keep = {}) {
   <div class="card" style="margin-bottom:18px">
     <div class="summary">
       <div class="who"><div class="eyebrow">${esc(CASE_TYPES[c.case_type])}</div><div class="code">${esc(c.code)}</div><div class="name">${esc(c.name_zh)}</div>
-        <div class="small muted">${esc(c.client_code)} · 微信 ${esc(c.wechat || '—')} · 来源 ${esc(c.source || '—')}</div></div>
+        <div class="small muted"><a href="/ivf/clients/${c.client_id}" title="看客户资料">${esc(c.client_code)}</a> · 微信 ${esc(c.wechat || '—')} · 来源 ${esc(c.source || '—')}</div></div>
       <div><div class="k">状态</div><div class="v">${statusPill(c.status)}</div><div class="k" style="margin-top:10px">设置</div>
         <div class="v small">${c.settings.sperm_source ? `精子：${c.settings.sperm_source === 'donor' ? '捐精' : '伴侣'} · ` : ''}${c.settings.country === 'MX' ? '墨西哥' : '美国'}</div></div>
-      <div><div class="k">诊所</div><div class="v small">${esc(c.clinic || '—')}</div><div class="k" style="margin-top:10px">负责人</div><div class="v small">${esc(c.owner || '—')}</div></div>
+      <div><div class="k">诊所</div><div class="v small">${c.clinic_id ? `<a href="/ivf/clinics/${c.clinic_id}">${esc(c.clinic)}</a>` : '—'}</div>${primary(c.clinic_contacts)}<div class="k" style="margin-top:10px">负责人</div><div class="v small">${esc(c.owner || '—')}</div></div>
       <div><div class="k">下一步</div><div class="v">${next ? esc(next.name) : '已全部完成'}</div>
         ${next?.due_at ? `<div class="small">${dual(next.due_at, c.clinic_tz)}</div>` : ''}</div>
       <div><div class="k">关键日期</div><div class="v">${keyDate ? `${{ retrieval: '取卵', beta: '验孕', transfer: '移植', due_date: '预产期' }[keyDate[0]] || keyDate[0]} ${fmtDate(keyDate[1])}` : '—'}</div>
@@ -138,7 +146,7 @@ const TABS = {
   files: (d) => {
     const groups = Object.entries(CLIENT_CATEGORIES).map(([k, name]) => [k, name, d.docs.filter((x) => x.category === k)]);
     return `<div class="row" style="margin-bottom:12px"><span class="muted small">每个文件按 <span class="mono">编号_类别_说明_日期</span> 自动改名。不确定放哪的先上传到"待归档"。</span>
-      <button class="btn ghost sm" data-unfiled style="margin-left:auto">＋ 上传到待归档</button></div>
+      ${can('step.work') ? '<button class="btn ghost sm" data-unfiled style="margin-left:auto">＋ 上传到待归档</button>' : ''}</div>
     <div class="grid g2">${groups.map(([, name, list]) => `<div class="card"><div class="hd"><h3>${esc(name)}</h3><span class="muted small">${list.length}</span></div>
       <div class="list">${list.length ? list.map((x) => `<a class="item click" href="/api/documents/${x.id}/download" target="_blank"><span class="mono grow">${esc(x.file_name)}</span>
         ${x.sensitive ? '<span title="敏感：查看下载留痕">🔒</span>' : ''}<span class="small muted nowrap">${esc(x.step_name || '')}</span></a>`).join('') : '<div class="empty">暂无</div>'}</div></div>`).join('')}</div>`;
@@ -148,21 +156,21 @@ const TABS = {
     ${d.comms.length ? d.comms.map((m) => `<div class="item"><div style="min-width:86px"><span class="pill outline">${esc(CHANNELS[m.channel])}</span><div class="small muted" style="margin-top:4px">${esc(COUNTERPARTIES[m.counterparty])}</div></div>
       <div class="grow"><div>${esc(m.summary_zh)}</div><div class="small muted">${fmt(m.occurred_at)} · ${esc(m.by_name || '')}${m.step_name ? ` · 关联：${esc(m.step_name)}` : ''}</div></div>
       ${m.needs_followup ? `<span class="pill amber">跟进 ${fmtDate(m.followup_on)}</span>` : ''}</div>`).join('') : '<div class="empty">还没有沟通记录</div>'}</div></div>
-    <form class="card" id="comm-form"><div class="hd"><h2>记一笔</h2></div><div class="bd stack">
+    ${can('step.work') ? `<form class="card" id="comm-form"><div class="hd"><h2>记一笔</h2></div><div class="bd stack">
       <div class="grid g2"><label class="field"><span>渠道</span><select class="input" name="channel">${opts(CHANNELS)}</select></label>
         <label class="field"><span>对方</span><select class="input" name="counterparty">${opts(COUNTERPARTIES)}</select></label></div>
       <label class="field"><span>中文摘要</span><textarea class="input" name="summary_zh" rows="4" required placeholder="说了什么、定了什么"></textarea></label>
       <label class="field"><span>关联到哪一步（可选）</span><select class="input" name="step_id"><option value="">—</option>${d.steps.filter((s) => s.status === 'todo' && !s.mirror).map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
       <div class="row"><label class="row small"><input type="checkbox" name="needs_followup"> 需要跟进</label><input class="input" type="date" name="followup_on" style="width:auto"></div>
       <div class="muted small">截图或邮件附件：在"文件"里上传到"沟通记录"类别。</div>
-      <button class="btn">保存</button></div></form></div>`,
+      <button class="btn">保存</button></div></form>` : ''}</div>`,
 
   money: (d) => {
     const fmtRow = (t) => `<tr><td>${fmtDate(t.entry_on)}</td><td>${esc(t.memo)}</td><td class="num" style="color:${t.kind === 'deposit' ? 'var(--pay)' : 'var(--red)'}">${t.kind === 'deposit' ? '+' : '−'}${money(t.amount_cents)}</td></tr>`;
     return `<div class="grid g2"><div class="card"><div class="hd"><h2>分期计划</h2><span class="muted small">按"项目 + 期数"命名</span></div>
       <table class="tbl"><thead><tr><th>款项</th><th>到期</th><th class="num">金额</th><th>状态</th></tr></thead><tbody>
       ${d.payments.length ? d.payments.map((p) => `<tr><td>${esc(p.label)}</td><td>${fmtDate(p.due_on)}</td><td class="num">${money(p.amount_cents)}</td>
-        <td>${p.paid_on ? `<span class="pill">已到账 ${fmtDate(p.paid_on)}</span>` : `<span class="pill ${new Date(p.due_on) < new Date() ? 'red' : 'amber'}">未到账</span> <button class="btn sm ghost" data-paid="${p.id}">登记到账</button>`}</td></tr>`).join('') : '<tr><td colspan="4" class="empty">暂无</td></tr>'}</tbody></table></div>
+        <td>${p.paid_on ? `<span class="pill">已到账 ${fmtDate(p.paid_on)}</span>` : `<span class="pill ${new Date(p.due_on) < new Date() ? 'red' : 'amber'}">未到账</span>${can('payment') ? ` <button class="btn sm ghost" data-paid="${p.id}">登记到账</button>` : ''}`}</td></tr>`).join('') : '<tr><td colspan="4" class="empty">暂无</td></tr>'}</tbody></table></div>
     <div class="card"><div class="hd"><h2>信托账</h2><span class="more"><b class="code" style="font-size:18px">${money(d.balance)}</b> <span class="muted small">余额</span></span></div>
       <table class="tbl"><thead><tr><th>日期</th><th>摘要</th><th class="num">金额</th></tr></thead><tbody>
       ${d.trust.length ? d.trust.map(fmtRow).join('') : '<tr><td colspan="3" class="empty">还没开信托（建议在"代孕匹配确认"时开）</td></tr>'}</tbody></table>
@@ -171,7 +179,7 @@ const TABS = {
 
   match: (d) => {
     const canPick = d.case.case_type === 'donor_egg_surrogacy';
-    return `<div class="grid g2"><div class="card"><div class="hd"><h2>捐献者</h2>${canPick ? '<button class="btn sm more" data-pick-donor>选择 / 更换捐献者</button>' : ''}</div>
+    return `<div class="grid g2"><div class="card"><div class="hd"><h2>捐献者</h2>${canPick && can('match') ? '<button class="btn sm more" data-pick-donor>选择 / 更换捐献者</button>' : ''}</div>
       <div class="list">${d.cycles.length ? d.cycles.map((y) => `<a class="item click" href="/donor/cycles/${y.id}">
         <div style="min-width:64px"><div class="code" style="font-size:18px">${esc(y.donor_code)}</div><div class="small muted">周期 ${esc(y.code)}</div></div>
         <div class="grow"><div>${esc(y.profile.age || '')} 岁 · ${esc(y.profile.height_cm || '')} cm · ${esc(y.profile.education || '')}</div>

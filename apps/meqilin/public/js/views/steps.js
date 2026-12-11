@@ -1,6 +1,7 @@
 // 流程步骤清单：按阶段折叠；每步显示必传文件（缺的点一下就上传）、关卡、共享标记；完成 / 不适用。
 // 案例、捐献者建档、捐献周期三处共用。
 import { api } from '../api.js';
+import { can } from '../session.js';
 import { esc, dual, fmt, toast, modal, pickFile, daysLate } from '../ui.js';
 import { GATES, ALL_CATEGORIES } from '../categories.js';
 
@@ -32,7 +33,7 @@ function stepRow(s, isCurrent, tz, me) {
     : s.status === 'done' && s.gate_override ? `<span class="gate" title="${esc(s.gate_override)}">管理员强制放行</span>` : '';
   const docs = s.mirror ? '' : [
     ...s.docs.map((d) => `<a class="doc have" href="/api/documents/${d.id}/download" target="_blank" title="${esc(d.file_name)}"><span class="ic">▣</span>${esc(d.label)}${d.sensitive ? ' <span title="敏感文件，查看留痕">🔒</span>' : ''}</a>`),
-    ...(s.status === 'todo' ? s.missing.map((m) => `<button class="doc miss" data-upload="${s.id}" data-label="${esc(m.label)}" title="放到：${esc(ALL_CATEGORIES[m.cat])}"><span class="ic">＋</span>${esc(m.label)}</button>`) : []),
+    ...(s.status === 'todo' && can('step.work') ? s.missing.map((m) => `<button class="doc miss" data-upload="${s.id}" data-label="${esc(m.label)}" title="放到：${esc(ALL_CATEGORIES[m.cat])}"><span class="ic">＋</span>${esc(m.label)}</button>`) : []),
   ].join('');
   const meta = [
     s.status === 'todo' && s.due_at ? `<span class="${late ? 'pill red' : ''}">截止 ${dual(s.due_at, tz)}${late ? ` · 逾期 ${daysLate(s.due_at) || '<1'} 天` : ''}</span>` : '',
@@ -41,7 +42,8 @@ function stepRow(s, isCurrent, tz, me) {
     s.note ? `<span>${esc(s.note)}</span>` : '',
     s.status === 'todo' && s.missing.length ? `<span style="color:var(--red)">缺 ${s.missing.length} 个文件</span>` : '',
   ].filter(Boolean).join('');
-  const acts = s.status === 'todo' && !s.mirror
+  const acts = s.status === 'todo' && !s.mirror && !can('step.work') ? '<span class="small muted">没有推进权限</span>'
+    : s.status === 'todo' && !s.mirror
     ? `<button class="btn sm ${s.missing.length || s.gates.length ? 'ghost' : ''}" data-complete="${s.id}" data-outcome="${s.outcome || ''}" data-missing="${s.missing.length}" data-gates="${s.gates.join(',')}">完成</button>
        <button class="btn link sm" data-na="${s.id}" title="标为不适用（要写原因）">不适用</button>`
     : s.mirror && s.status === 'todo' ? '<span class="small muted">等另一边完成</span>' : '';

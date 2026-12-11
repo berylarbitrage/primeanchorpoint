@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import { config } from './config.js';
 import { one, query } from './db/index.js';
+import { PERMISSION_KEYS } from '../public/js/categories.js';
 
 export function hashPassword(pw) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -32,8 +33,9 @@ export async function loadUser(req, _res, next) {
     const token = cookie(req, 'mq_session');
     if (token) {
       req.user = await one(
-        `SELECT u.id, u.username, u.display_name, u.role, u.portals FROM sessions s JOIN users u ON u.id = s.user_id
+        `SELECT u.id, u.username, u.display_name, u.role, u.portals, u.permissions FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.token=$1 AND s.expires_at > now() AND u.active`, [token]);
+      if (req.user) req.user.perms = effectivePerms(req.user);
       req.sessionToken = token;
     }
     next();
@@ -55,13 +57,18 @@ export function requireUser(req, res, next) {
   next();
 }
 
-/** 能编辑：管理员、国内客服；以后加的角色按设计文档的权限表细分。 */
-export function requireEditor(req, res, next) {
-  if (!['admin', 'cs', 'ip_coord', 'donor_coord', 'finance'].includes(req.user?.role)) {
-    return res.status(403).json({ error: '只读账号不能修改' });
-  }
+/** 管理员拥有全部权限；其他人按管理员勾选的 users.permissions。 */
+export const effectivePerms = (user) => (user.role === 'admin' ? [...PERMISSION_KEYS] : (user.permissions || []).filter((k) => PERMISSION_KEYS.includes(k)));
+export const can = (user, key) => Boolean(user?.perms?.includes(key));
+
+export function requirePerm(key) {
+  return (req, res, next) => (can(req.user, key) ? next() : res.status(403).json({ error: '没有这项权限，请找管理员开通', perm: key }));
+}
+
+export function requireAdmin(req, res, next) {
+  if (req.user?.role !== 'admin') return res.status(403).json({ error: '只有管理员可以操作' });
   next();
 }
 
-/** 捐献者真实身份：只有捐献者团队和管理员能看（第一期国内客服两边都管，也能看）。 */
-export const canSeeDonorIdentity = (user) => ['admin', 'cs', 'donor_coord'].includes(user.role);
+/** 捐献者真实身份：管理员勾了"看捐献者真实身份"的人才能看 */
+export const canSeeDonorIdentity = (user) => can(user, 'donor.identity');

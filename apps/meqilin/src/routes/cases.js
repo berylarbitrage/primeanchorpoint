@@ -2,12 +2,13 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { one, many, tx, query } from '../db/index.js';
-import { requireEditor } from '../auth.js';
+import { requirePerm, can } from '../auth.js';
 import { completeStep, markNA, instantiate, latestTemplate, createCycleForCase, WorkflowError } from '../domain/workflow.js';
 import { loadSteps, summarize } from '../domain/steps-view.js';
 import { saveDocument, storage, logAccess } from '../domain/documents.js';
 import { audit } from '../domain/audit.js';
 import { CASE_TYPES } from '../../public/js/categories.js';
+import { maskContact } from './clients.js';
 
 export const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
@@ -31,14 +32,14 @@ router.get('/cases', async (req, res) => {
 });
 
 // ───────── 新建客户 + 案例 ─────────
-router.post('/cases', requireEditor, async (req, res) => {
-  const { name_zh, wechat, phone, source, case_type, settings = {}, clinic_id } = req.body || {};
+router.post('/cases', requirePerm('client.edit'), async (req, res) => {
+  const { name_zh, wechat, phone, email, source, case_type, settings = {}, clinic_id } = req.body || {};
   if (!name_zh || !CASE_TYPES[case_type]) return res.status(400).json({ error: '客户姓名和案例类型必填' });
   const c = await tx(async (q) => {
     const n = (await one(`SELECT nextval('client_code_seq') AS n`, [], q)).n;
     const client = await one(
-      `INSERT INTO clients(code, name_zh, wechat, phone, source, owner_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [`K${String(n).padStart(4, '0')}`, name_zh, wechat || null, phone || null, source || null, req.user.id], q);
+      `INSERT INTO clients(code, name_zh, wechat, phone, email, source, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [`K${String(n).padStart(4, '0')}`, name_zh, wechat || null, phone || null, email || null, source || null, req.user.id], q);
     const template = await latestTemplate(case_type, q);
     const cn = (await one(`SELECT nextval('case_code_seq') AS n`, [], q)).n;
     const created = await one(
@@ -57,10 +58,11 @@ router.get('/cases/:id', async (req, res) => {
   const id = Number(req.params.id);
   const c = await one(
     `SELECT c.*, cl.code AS client_code, cl.name_zh, cl.name_en, cl.wechat, cl.phone, cl.email, cl.source,
-            o.name AS clinic, o.timezone AS clinic_tz, u.display_name AS owner, t.name AS template_name, t.version AS template_version
+            o.name AS clinic, o.timezone AS clinic_tz, o.contacts AS clinic_contacts, u.display_name AS owner, t.name AS template_name, t.version AS template_version
      FROM cases c JOIN clients cl ON cl.id=c.client_id LEFT JOIN organizations o ON o.id=c.clinic_id
      LEFT JOIN users u ON u.id=c.owner_id JOIN workflow_templates t ON t.id=c.template_id WHERE c.id=$1`, [id]);
   if (!c) return res.status(404).json({ error: '案例不存在' });
+  if (!can(req.user, 'client.contact')) Object.assign(c, maskContact(c));
   const template = await one('SELECT definition FROM workflow_templates WHERE id=$1', [c.template_id]);
   const steps = await loadSteps('case', id);
   const [docs, comms, payments, trust, cycles, surrogates, batches, attempts, appts, clearances] = await Promise.all([
@@ -86,26 +88,26 @@ router.get('/cases/:id', async (req, res) => {
 });
 
 // ───────── 选定捐献者 → 新建捐卵周期，两边联动 ─────────
-router.post('/cases/:id/donor', requireEditor, async (req, res) => {
+router.post('/cases/:id/donor', requirePerm('match'), async (req, res) => {
   const cycle = await tx((q) => createCycleForCase(q, req.user, Number(req.params.id), Number(req.body.donor_id)));
   res.json(cycle);
 });
 
 // ───────── 步骤 ─────────
-router.post('/steps/:id/complete', requireEditor, async (req, res) => {
+router.post('/steps/:id/complete', requirePerm('step.work'), async (req, res) => {
   const { outcome, override } = req.body || {};
   const step = await tx((q) => completeStep(q, req.user, Number(req.params.id), { outcome, override }));
   res.json(step);
 });
 
-router.post('/steps/:id/na', requireEditor, async (req, res) => {
+router.post('/steps/:id/na', requirePerm('step.work'), async (req, res) => {
   await tx((q) => markNA(q, req.user, Number(req.params.id), req.body?.reason));
   res.json({ ok: true });
 });
 
 // ───────── 文件 ─────────
 // 传 step_id：归到这一步（类别默认取必传清单里的类别）；不传：按 case_id / donor_id / donor_cycle_id 挂到档案
-router.post('/documents', requireEditor, upload.single('file'), async (req, res) => {
+router.post('/documents', requirePerm('step.work'), upload.single('file'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: '没有文件' });
   req.file.originalname = Buffer.from(req.file.originalname, 'latin1').toString('utf8'); // multer 中文文件名
   const b = req.body;
@@ -135,6 +137,7 @@ router.get('/documents/unfiled', async (_req, res) => {
 router.get('/documents/:id/download', async (req, res) => {
   const d = await one('SELECT * FROM documents WHERE id=$1', [Number(req.params.id)]);
   if (!d) return res.status(404).end();
+  if (d.sensitive && !can(req.user, 'doc.sensitive')) return res.status(403).json({ error: '敏感文件需要"打开敏感文件"权限，请找管理员开通' });
   if (d.sensitive) await logAccess(d.id, req.user.id, 'download'); // 敏感文件每次下载留痕（水印在第一期上线前加）
   res.setHeader('Content-Type', d.mime || 'application/octet-stream');
   res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(d.file_name)}`);
@@ -142,7 +145,7 @@ router.get('/documents/:id/download', async (req, res) => {
 });
 
 // ───────── 沟通记录 ─────────
-router.post('/communications', requireEditor, async (req, res) => {
+router.post('/communications', requirePerm('step.work'), async (req, res) => {
   const b = req.body || {};
   if (!b.summary_zh?.trim()) return res.status(400).json({ error: '中文摘要必填' });
   const row = await one(
@@ -161,10 +164,8 @@ router.get('/catalog', async (_req, res) => {
      WHERE listed AND status='Candidate' AND kind='egg' ORDER BY proven DESC, code`));
 });
 
-router.get('/orgs', async (_req, res) => res.json(await many('SELECT * FROM organizations ORDER BY kind, name')));
-
 // 付款登记到账
-router.post('/payments/:id/paid', requireEditor, async (req, res) => {
+router.post('/payments/:id/paid', requirePerm('payment'), async (req, res) => {
   await query(`UPDATE payments SET paid_on=COALESCE($2::date, current_date) WHERE id=$1`, [Number(req.params.id), req.body?.paid_on || null]);
   await audit(null, req.user.id, 'paid', 'payments', Number(req.params.id));
   res.json({ ok: true });

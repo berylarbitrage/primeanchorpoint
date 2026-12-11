@@ -4,10 +4,15 @@
 // 刷新页面恢复原样。由 scripts/build-demo.mjs 复制到 demo-dist/js/api.js。
 import { portal } from './router.js';
 import { toast } from './ui.js';
-import { ALL_CATEGORIES } from './categories.js';
+import { ALL_CATEGORIES, PERMISSION_KEYS } from './categories.js';
+import { normalizeOrg } from './validate.js';
 
 const DATA = await (await fetch('./data.json')).json();
-const ME = DATA['/me'].user;
+// 演示账号：admin / cs / cs2，密码都是 meqilin2026。权限在"员工与权限"页由管理员勾选，和正式系统一样生效。
+const withPerms = (u) => ({ ...u, perms: u.role === 'admin' ? [...PERMISSION_KEYS] : (u.permissions || []).filter((k) => PERMISSION_KEYS.includes(k)) });
+let ME = withPerms(DATA['/users'].find((u) => u.username === 'admin'));
+const can = (k) => Boolean(ME?.perms.includes(k));
+const need = (k) => { if (!can(k)) throw new DemoError('没有这项权限，请找管理员开通', { perm: k }, 403); };
 const TEMPLATES = Object.fromEntries(DATA.templates.map((t) => [t.key, t]));
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
 const nowIso = () => new Date().toISOString();
@@ -15,7 +20,7 @@ const uploadedToday = [];
 let nextId = 900000;
 
 class DemoError extends Error {
-  constructor(message, detail) { super(message); this.status = 409; this.detail = detail; }
+  constructor(message, detail, status = 409) { super(message); this.status = status; this.detail = detail; }
 }
 
 // ───────── 索引与小工具 ─────────
@@ -61,6 +66,7 @@ function refreshSummary(d) {
   const next = d.steps.find((s) => s.status === 'todo');
   if (d.case) {
     const row = DATA['/cases'].find((r) => r.id === d.case.id);
+    for (const cl of DATA['/clients']) for (const x of cl.cases) if (x.id === d.case.id) x.status = d.case.status;
     if (row) Object.assign(row, { status: d.case.status, done: d.progress.done, total: d.progress.total, next_step: d.progress.next_step, current_stage: next?.stage || 'closing' });
   }
   if (d.cycle) {
@@ -187,14 +193,18 @@ function createCase(b) {
   const t = TEMPLATES[b.case_type];
   const steps = buildSteps(b.case_type, b.settings);
   const c = {
-    id, code, client_code: clientCode, name_zh: b.name_zh.trim(), wechat: b.wechat || '', source: b.source, case_type: b.case_type,
-    settings: b.settings, status: 'Lead', current_stage: 'consult', clinic: clinic?.name, clinic_tz: clinic?.timezone || 'America/Los_Angeles',
+    id, code, client_id: nextId++, client_code: clientCode, name_zh: b.name_zh.trim(), wechat: b.wechat || '', phone: b.phone || '', email: b.email || '',
+    source: b.source, case_type: b.case_type, settings: b.settings, status: 'Lead', current_stage: 'consult',
+    clinic_id: clinic?.id || null, clinic: clinic?.name, clinic_tz: clinic?.timezone || 'America/Los_Angeles', clinic_contacts: clinic?.contacts || [],
     owner: ME.display_name, template_name: t.name, template_version: 1, key_dates: {}, opened_at: nowIso(),
   };
   DATA[`/cases/${id}`] = { case: c, stages: t.definition.stages, settingsDef: t.definition.settings, steps, progress: progressOf(steps),
     docs: [], comms: [], payments: [], trust: [], balance: 0, cycles: [], surrogates: [], batches: [], attempts: [], appts: [], clearances: [] };
   DATA['/cases'].push({ id, code, case_type: b.case_type, status: 'Lead', current_stage: 'consult', settings: b.settings, key_dates: {},
     client_name: c.name_zh, clinic: c.clinic, owner: c.owner, done: 0, total: steps.length, next_due: null, next_step: steps[0]?.name });
+  DATA['/clients'].unshift({ id: c.client_id, code: clientCode, name_zh: c.name_zh, name_en: null, country: 'CN', language: 'zh', wechat: c.wechat || null,
+    phone: c.phone || null, email: c.email || null, source: b.source, notes: null, created_at: c.opened_at, owner: ME.display_name, last_contact: null,
+    cases: [{ id, code, case_type: b.case_type, status: 'Lead', clinic: clinic?.name || null }] });
   pushUpdate('ivf', code, { from: '', to: 'Lead' }, 'status');
   void CASE_TEMPLATE_NAME;
   return { id, code };
@@ -240,7 +250,7 @@ function pickDonor(caseId, donorId) {
 
   const t = TEMPLATES.egg_cycle;
   const cycle = { id, code, donor_id: dd.donor.id, donor_code: dd.donor.code, kind: 'egg', match_target: 'ip', case_id: cd.case.id, case_code: cd.case.code,
-    ip_coordinator: cd.case.owner, clinic: cd.case.clinic, settings, status: 'Proposed', key_dates: {}, opened_at: nowIso() };
+    ip_coordinator: cd.case.owner, clinic_id: cd.case.clinic_id, clinic: cd.case.clinic, settings, status: 'Proposed', key_dates: {}, opened_at: nowIso() };
   DATA[`/cycles/${id}`] = { cycle, stages: t.definition.stages, steps, progress: progressOf(steps), appts: [], payments: [], lots: [] };
   const brief = { id, code, status: 'Proposed', key_dates: {}, donor_code: dd.donor.code, profile: dd.donor.profile, proven: dd.donor.proven,
     cycles_done: dd.donor.cycles_done, next_step: progressOf(steps).next_step, case_code: cd.case.code, match_target: 'ip', opened_at: cycle.opened_at };
@@ -269,6 +279,112 @@ function createDonor(b) {
   return { id, code };
 }
 
+// ───────── 登录 / 员工与权限 ─────────
+const PW = 'meqilin2026';
+const passwords = {};
+function login(b) {
+  const u = DATA['/users'].find((x) => x.username === String(b.username || '').trim().toLowerCase() && x.active);
+  if (!u || (passwords[u.id] || PW) !== b.password) throw new DemoError('用户名或密码不对', null, 401);
+  ME = withPerms(u);
+  return { ok: true };
+}
+const PORTALS = ['ivf', 'donor'];
+const logStaff = (action, target, detail) => DATA['/staff-log'].unshift({ id: nextId++, action, detail, at: nowIso(), by_name: ME.display_name, target: target.display_name });
+function adminOnly() { if (ME.role !== 'admin') throw new DemoError('只有管理员可以操作', null, 403); }
+function createUser(b) {
+  adminOnly();
+  const username = String(b.username || '').trim().toLowerCase();
+  if (!/^[a-z0-9._-]{2,32}$/.test(username)) throw new DemoError('用户名用 2–32 位小写字母、数字、点、横线', null, 400);
+  if (!String(b.display_name || '').trim()) throw new DemoError('姓名必填', null, 400);
+  if (String(b.password || '').length < 8) throw new DemoError('初始密码至少 8 位', null, 400);
+  if (DATA['/users'].some((u) => u.username === username)) throw new DemoError('用户名已存在');
+  const portals = PORTALS.filter((p) => (b.portals || PORTALS).includes(p));
+  if (!portals.length) throw new DemoError('至少开通一个门户', null, 400);
+  const u = { id: nextId++, username, display_name: b.display_name.trim(), role: b.role, portals, active: true, created_at: nowIso(), last_login: null,
+    permissions: b.role === 'admin' ? [] : (b.permissions || []).filter((k) => PERMISSION_KEYS.includes(k)) };
+  DATA['/users'].push(u);
+  passwords[u.id] = String(b.password);
+  logStaff('create', u, { role: u.role, permissions: u.permissions, portals });
+  return u;
+}
+function patchUser(id, b) {
+  adminOnly();
+  const u = DATA['/users'].find((x) => x.id === id);
+  if (!u) throw new DemoError('员工不存在', null, 404);
+  const self = id === ME.id;
+  if (self && ((b.role && b.role !== 'admin') || b.active === false)) throw new DemoError('不能停用自己或取消自己的管理员身份', null, 400);
+  const next = {
+    display_name: b.display_name !== undefined ? String(b.display_name).trim() || u.display_name : u.display_name,
+    role: b.role || u.role,
+    portals: b.portals !== undefined ? PORTALS.filter((p) => b.portals.includes(p)) : u.portals,
+    permissions: b.permissions !== undefined ? [...new Set(b.permissions.filter((k) => PERMISSION_KEYS.includes(k)))] : u.permissions,
+    active: b.active !== undefined ? Boolean(b.active) : u.active,
+  };
+  if (!next.portals.length) throw new DemoError('至少开通一个门户', null, 400);
+  if (u.role === 'admin' && (next.role !== 'admin' || !next.active) && !DATA['/users'].some((x) => x.id !== id && x.role === 'admin' && x.active)) {
+    throw new DemoError('系统里至少要留一位在用的管理员', null, 400);
+  }
+  if (b.password !== undefined && String(b.password).length < 8) throw new DemoError('新密码至少 8 位', null, 400);
+  const changed = Object.keys(next).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(u[k]));
+  const detail = { changed: b.password !== undefined ? [...changed, 'password'] : changed,
+    ...(changed.includes('permissions') ? { from: u.permissions, to: next.permissions } : {}) };
+  Object.assign(u, next);
+  if (b.password !== undefined) passwords[u.id] = String(b.password);
+  logStaff('update', u, detail);
+  return { id, ...next };
+}
+
+// ───────── 客户 ─────────
+const CONTACT = ['wechat', 'phone', 'email'];
+const hide = (row) => Object.fromEntries(CONTACT.filter((k) => k in row).map((k) => [k, row[k] ? '***' : row[k]]));
+const masked = (rows) => (can('client.contact') ? rows : rows.map((r) => ({ ...r, ...hide(r) })));
+function patchClient(id, b) {
+  const row = DATA['/clients'].find((r) => r.id === id);
+  if (!row) throw new DemoError('客户不存在', null, 404);
+  if ('name_zh' in b && !String(b.name_zh).trim()) throw new DemoError('客户姓名不能为空', null, 400);
+  const fields = ['name_zh', 'name_en', 'country', 'language', 'wechat', 'phone', 'email', 'source', 'notes']
+    .filter((k) => k in b && !(CONTACT.includes(k) && (!can('client.contact') || b[k] === '***')));
+  if (b.email && fields.includes('email') && !/^\S+@\S+\.\S+$/.test(b.email)) throw new DemoError('邮箱格式不对', null, 400);
+  for (const k of fields) row[k] = String(b[k] ?? '').trim() || null;
+  // 案例页上显示的客户信息也跟着改
+  for (const c of row.cases) {
+    const d = DATA[`/cases/${c.id}`];
+    if (d) for (const k of fields) if (k in d.case) d.case[k] = row[k];
+    if (fields.includes('name_zh')) for (const r of DATA['/cases']) if (r.id === c.id) r.client_name = row.name_zh;
+  }
+  return { id, code: row.code };
+}
+
+// ───────── 对接诊所 ─────────
+const LIVE = (s) => !['Closed', 'Cancelled', 'Withdrawn'].includes(s);
+function orgCounts(o) {
+  const cases = allDetails().filter((d) => d.case?.clinic_id === o.id);
+  const cycles = allDetails().filter((d) => d.cycle?.clinic_id === o.id);
+  return { ...o, total_cases: cases.length, active_cases: cases.filter((d) => LIVE(d.case.status)).length, active_cycles: cycles.filter((d) => LIVE(d.cycle.status)).length };
+}
+function orgDetail(id) {
+  const org = DATA['/orgs'].find((o) => o.id === id);
+  if (!org) throw new DemoError('机构不存在', null, 404);
+  const cases = allDetails().filter((d) => d.case?.clinic_id === id).map((d) => ({ id: d.case.id, code: d.case.code, case_type: d.case.case_type, status: d.case.status, client_name: d.case.name_zh }));
+  const cycles = allDetails().filter((d) => d.cycle && (d.cycle.clinic_id === id || d.cycle.bank_org_id === id)).map((d) => ({ id: d.cycle.id, code: d.cycle.code, status: d.cycle.status, donor_code: d.cycle.donor_code }));
+  return { org, cases: cases.sort((a, b) => b.code.localeCompare(a.code)), cycles };
+}
+function saveOrg(id, b) {
+  const cur = id ? DATA['/orgs'].find((o) => o.id === id) : null;
+  if (id && !cur) throw new DemoError('机构不存在', null, 404);
+  const { org, error } = normalizeOrg({ ...(cur || {}), ...b });
+  if (error) throw new DemoError(error, null, 400);
+  if (cur) Object.assign(cur, org, { updated_at: nowIso() });
+  else DATA['/orgs'].push({ id: nextId++, ...org, created_at: nowIso(), updated_at: nowIso() });
+  // 案例 / 周期上显示的诊所名和联系人一起更新
+  const row = cur || DATA['/orgs'].at(-1);
+  for (const d of allDetails()) {
+    if (d.case?.clinic_id === row.id) Object.assign(d.case, { clinic: row.name, clinic_tz: row.timezone, clinic_contacts: row.contacts });
+    if (d.cycle?.clinic_id === row.id) d.cycle.clinic = row.name;
+  }
+  return row;
+}
+
 // ───────── 路由 ─────────
 function filterList(rows, q, fields) {
   return rows.filter((r) => Object.entries(q).every(([k, v]) => {
@@ -282,8 +398,22 @@ function filterList(rows, q, fields) {
 
 async function handle(method, url, body) {
   const [path, qs] = url.split('?');
+  let m;
   const q = Object.fromEntries(new URLSearchParams(qs || ''));
+  if (path === '/login') return login(body);
+  if (path === '/me') return { user: ME, portal: portal() };
+  if (!ME) throw new DemoError('请先登录', null, 401);
   if (method === 'GET') {
+    if (path === '/clients') return masked(filterList(DATA['/clients'], { q: q.q }, [(r) => r.code, (r) => r.name_zh, (r) => r.name_en, (r) => r.cases.map((c) => c.code)]));
+    if (path === '/orgs') {
+      return DATA['/orgs'].filter((o) => !q.kind || o.kind === q.kind).map(orgCounts)
+        .sort((a, b) => a.kind.localeCompare(b.kind) || (a.active === false) - (b.active === false) || a.name.localeCompare(b.name));
+    }
+    if ((m = path.match(/^\/orgs\/(\d+)$/))) return orgDetail(Number(m[1]));
+    if (path === '/users' || path === '/staff-log') { if (ME.role !== 'admin') throw new DemoError('只有管理员可以操作', null, 403); return DATA[path]; }
+    if (path === '/funnel' || path === '/donors') return (path === '/donors' ? filterList(DATA['/donors'], q, [(r) => r.code, (r) => r.profile]) : DATA['/funnel']).map((r) => (can('donor.identity') ? r : { ...r, legal_name: null }));
+    if ((m = path.match(/^\/donors\/(\d+)$/)) && DATA[path]) return can('donor.identity') ? DATA[path] : { ...DATA[path], identity: null };
+    if ((m = path.match(/^\/cases\/(\d+)$/)) && DATA[path] && !can('client.contact')) { const d = DATA[path]; return { ...d, case: { ...d.case, ...hide(d.case) } }; }
     if (path === '/dashboard') {
       const db = DATA[`/dashboard@${portal()}`];
       return { ...db, updates: db.updates.slice(0, 15) };
@@ -299,14 +429,21 @@ async function handle(method, url, body) {
     if (DATA[path]) return DATA[path];
     throw new DemoError('演示数据里没有这一页');
   }
-  let m;
-  if (path === '/logout') { toast('在线演示版不用登录'); return { ok: true }; }
-  if (path === '/documents') return upload(body);
-  if (path === '/cases') return createCase(body);
-  if (path === '/donors') return createDonor(body);
-  if ((m = path.match(/^\/cases\/(\d+)\/donor$/))) return pickDonor(Number(m[1]), Number(body.donor_id));
-  if ((m = path.match(/^\/steps\/(\d+)\/complete$/))) return complete(m[1], body);
+  if (path === '/logout') { ME = null; return { ok: true }; }
+  if (method === 'PATCH') {
+    if ((m = path.match(/^\/clients\/(\d+)$/))) { need('client.edit'); return patchClient(Number(m[1]), body); }
+    if ((m = path.match(/^\/orgs\/(\d+)$/))) { need('clinic.edit'); return saveOrg(Number(m[1]), body); }
+    if ((m = path.match(/^\/users\/(\d+)$/))) return patchUser(Number(m[1]), body);
+  }
+  if (path === '/orgs') { need('clinic.edit'); return saveOrg(null, body); }
+  if (path === '/users') return createUser(body);
+  if (path === '/documents') { need('step.work'); return upload(body); }
+  if (path === '/cases') { need('client.edit'); return createCase(body); }
+  if (path === '/donors') { need('donor.create'); return createDonor(body); }
+  if ((m = path.match(/^\/cases\/(\d+)\/donor$/))) { need('match'); return pickDonor(Number(m[1]), Number(body.donor_id)); }
+  if ((m = path.match(/^\/steps\/(\d+)\/complete$/))) { need('step.work'); return complete(m[1], body); }
   if ((m = path.match(/^\/steps\/(\d+)\/na$/))) {
+    need('step.work');
     if (!body.reason?.trim()) throw new DemoError('标"不适用"必须写原因');
     const { s, d } = findStep(m[1]);
     if (s.mirror_of) throw new DemoError('共享步骤只读');
@@ -315,12 +452,14 @@ async function handle(method, url, body) {
     return { ok: true };
   }
   if (path === '/communications') {
+    need('step.work');
     const d = DATA[`/cases/${body.case_id}`];
     const step = body.step_id ? d.steps.find((s) => s.id === Number(body.step_id)) : null;
     d.comms.unshift({ ...body, id: nextId++, occurred_at: nowIso(), by_name: ME.display_name, step_name: step?.name });
     return { ok: true };
   }
   if ((m = path.match(/^\/payments\/(\d+)\/paid$/))) {
+    need('payment');
     for (const d of allDetails()) for (const p of d.payments || []) if (p.id === Number(m[1])) p.paid_on = today;
     for (const db of dashboards()) db.payments = db.payments.filter((p) => p.id !== Number(m[1]));
     return { ok: true };
@@ -345,6 +484,7 @@ async function request(method, url, body) {
 export const api = {
   get: (u) => request('GET', u),
   post: (u, b = {}) => request('POST', u, b),
+  patch: (u, b = {}) => request('PATCH', u, b),
   upload: (u, form) => request('POST', u, form),
 };
 

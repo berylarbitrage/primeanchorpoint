@@ -328,3 +328,27 @@ table.tbl { width: 100%; border-collapse: collapse; }
   .tbl th, .tbl td { padding: 8px 10px; }
   .card:has(> .tbl), .card > .tbl { overflow-x: auto; display: block; }
 }
+
+/* ───────── 员工与权限 ───────── */
+.perm-matrix th.grp { text-align: center; border-bottom: 1px solid var(--line); color: var(--gold); letter-spacing: .1em; }
+.perm-matrix th.pc { text-align: center; white-space: normal; min-width: 64px; max-width: 84px; line-height: 1.3; font-size: 11.5px; vertical-align: bottom; cursor: help; }
+.perm-matrix td.pc { text-align: center; vertical-align: middle; }
+.perm-matrix input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--green-900); cursor: pointer; }
+.perm-matrix input:disabled { cursor: not-allowed; opacity: .55; }
+.perm-matrix tr.off td { opacity: .5; }
+.perm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
+
+/* ───────── 对接诊所 ───────── */
+.card.org.off { opacity: .6; }
+.card.org .hd { align-items: flex-start; }
+.tbl.contacts td, .tbl.contacts th { padding: 8px 16px; }
+.contact-row { display: grid; grid-template-columns: 1.1fr 1.3fr 1fr 1.4fr .9fr auto auto; gap: 6px; align-items: center; }
+.contact-row .input { padding: 6px 8px; font-size: 13px; }
+@media (max-width: 900px) {
+  .contact-row { grid-template-columns: 1fr 1fr; padding-bottom: 8px; border-bottom: 1px dashed var(--line); }
+  .perm-grid { grid-template-columns: 1fr; }
+}
+
+/* ───────── 全部客户 ───────── */
+.tbl.clients td { vertical-align: middle; }
+.tbl.clients a.pill { text-decoration: none; }

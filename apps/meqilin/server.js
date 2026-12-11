@@ -9,6 +9,9 @@ import { router as authRoutes } from './src/routes/auth.js';
 import { router as caseRoutes } from './src/routes/cases.js';
 import { router as donorRoutes } from './src/routes/donors.js';
 import { router as dashRoutes } from './src/routes/dashboard.js';
+import { router as clientRoutes } from './src/routes/clients.js';
+import { router as orgRoutes } from './src/routes/orgs.js';
+import { router as staffRoutes } from './src/routes/staff.js';
 import { seed } from './src/db/seed.js';
 
 const app = express();
@@ -18,7 +21,7 @@ app.use(express.json({ limit: '1mb' }));
 app.use(detectPortal, loadUser);
 
 app.use('/api', authRoutes);
-app.use('/api', requireUser, caseRoutes, donorRoutes, dashRoutes);
+app.use('/api', requireUser, caseRoutes, donorRoutes, dashRoutes, clientRoutes, orgRoutes, staffRoutes);
 app.use('/api', (_req, res) => res.status(404).json({ error: '接口不存在' }));
 
 // 前端：同一个单页，按门户显示不同菜单

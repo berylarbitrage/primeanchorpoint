@@ -59,3 +59,34 @@ export const GATES = { medical: '医疗', psych: '心理', legal: '法律', back
 
 export const CHANNELS = { wechat: '微信', whatsapp: 'WhatsApp', email: '邮件', phone: '电话', meeting: '会议', sms: '短信' };
 export const COUNTERPARTIES = { client: '客户', clinic: '诊所', lawyer: '律师', surrogate_side: '代母方', donor: '捐献者', bank: '精卵库', other: '其他' };
+
+// ───────── 员工角色与权限 ─────────
+// 管理员永远拥有全部权限；其他人的权限由管理员在"员工与权限"页逐项勾选（存在 users.permissions）。
+export const CLIENT_SOURCES = { 网站: '网站', 社交媒体: '社交媒体', 转介: '转介', 合作机构: '合作机构', 其他: '其他' };
+
+export const ROLES = { admin: '管理员', cs: '国内客服', ip_coord: 'IP 协调员', donor_coord: '捐献者协调员', finance: '财务', readonly: '只读' };
+
+export const PERMISSIONS = [
+  { key: 'client.contact', group: '客户', label: '看客户联系方式', hint: '微信、电话、邮箱。没有这项只显示 ***' },
+  { key: 'client.edit', group: '客户', label: '新建 / 修改客户', hint: '建客户档案和案例，改基本信息' },
+  { key: 'step.work', group: '流程', label: '推进步骤', hint: '勾完成、上传文件、记沟通' },
+  { key: 'match', group: '流程', label: '选 / 换捐献者', hint: '给客户选定捐献者，自动开周期' },
+  { key: 'payment', group: '流程', label: '标记付款', hint: '把应付款标为已付' },
+  { key: 'donor.create', group: '捐献者', label: '新建捐献者线索', hint: '招募漏斗里加人' },
+  { key: 'donor.identity', group: '捐献者', label: '看捐献者真实身份', hint: '姓名、电话；没有这项只看到编号' },
+  { key: 'doc.sensitive', group: '文件', label: '打开敏感文件', hint: '身份证件、体检、心理评估；每次打开留痕' },
+  { key: 'clinic.edit', group: '机构', label: '维护对接诊所', hint: '新增诊所、改联系人' },
+];
+export const PERMISSION_KEYS = PERMISSIONS.map((p) => p.key);
+
+/** 新建员工时按角色预勾的权限，管理员之后可以逐项改 */
+export const ROLE_DEFAULTS = {
+  cs: ['client.contact', 'client.edit', 'step.work', 'match', 'donor.create', 'donor.identity', 'doc.sensitive'],
+  ip_coord: ['step.work', 'doc.sensitive'],
+  donor_coord: ['step.work', 'donor.create', 'donor.identity', 'doc.sensitive'],
+  finance: ['payment', 'client.contact'],
+  readonly: [],
+};
+
+export const ORG_KINDS = { clinic: '诊所', law: '律所', sperm_bank: '精子库', egg_bank: '卵子库', hospital: '医院', insurance: '保险', surrogacy_agency: '代孕机构', other: '其他' };
+export const COUNTRIES = { US: '美国', MX: '墨西哥', CN: '中国', other: '其他' };

@@ -7,15 +7,20 @@ import * as cases from './views/cases.js';
 import * as donors from './views/donors.js';
 import * as calendar from './views/calendar.js';
 import * as admin from './views/admin.js';
+import * as clients from './views/clients.js';
+import * as clinics from './views/clinics.js';
+import * as staff from './views/staff.js';
+import { setMe } from './session.js';
+import { ROLES } from './categories.js';
 
 const NAV = {
   ivf: [
-    ['', '◈', '工作台'], ['cases', '▤', '案例看板'], ['catalog', '❖', '捐献者目录'], ['calendar', '▦', '日历'],
-    ['sep', '', '管理'], ['unfiled', '⊡', '待归档'], ['board', '◎', '缺件看板'],
+    ['', '◈', '工作台'], ['cases', '▤', '案例看板'], ['clients', '☷', '全部客户'], ['catalog', '❖', '捐献者目录'], ['calendar', '▦', '日历'],
+    ['sep', '', '管理'], ['clinics', '✚', '对接诊所'], ['unfiled', '⊡', '待归档'], ['board', '◎', '缺件看板'], ['staff', '⚿', '员工与权限', 'admin'],
   ],
   donor: [
     ['', '◈', '工作台'], ['funnel', '⋮', '招募漏斗'], ['donors', '❖', '捐献者库'], ['calendar', '▦', '日历'],
-    ['sep', '', '管理'], ['board', '◎', '缺件看板'],
+    ['sep', '', '管理'], ['clinics', '✚', '对接诊所'], ['board', '◎', '缺件看板'], ['staff', '⚿', '员工与权限', 'admin'],
   ],
 };
 
@@ -31,6 +36,11 @@ const ROUTES = [
   [/^calendar$/, calendar.render],
   [/^unfiled$/, admin.renderUnfiled],
   [/^board$/, admin.renderBoard],
+  [/^clients$/, clients.render],
+  [/^clients\/(\d+)$/, clients.render],
+  [/^clinics$/, clinics.renderList],
+  [/^clinics\/(\d+)$/, clinics.renderDetail],
+  [/^staff$/, staff.render],
 ];
 
 let me = null;
@@ -56,7 +66,7 @@ const logo = `<svg class="logo" viewBox="0 0 40 40"><circle cx="20" cy="20" r="1
 function shell() {
   const p = portal();
   const cur = sub().split('/')[0];
-  const items = NAV[p].map(([k, ico, label]) => (k === 'sep'
+  const items = NAV[p].filter(([, , , only]) => !only || me.role === only).map(([k, ico, label]) => (k === 'sep'
     ? `<div class="sep">${label}</div>`
     : `<a href="/${p}/${k}" class="${cur === k || (k === 'cases' && cur === 'cases') || (k === 'donors' && ['donors', 'cycles'].includes(cur)) ? 'on' : ''}"><span class="ico">${ico}</span>${label}</a>`)).join('');
   document.getElementById('root').innerHTML = `
@@ -66,7 +76,7 @@ function shell() {
       <div class="portal-switch"><a href="/ivf" class="${p === 'ivf' ? 'on' : ''}">IVF 客户</a><a href="/donor" class="${p === 'donor' ? 'on' : ''}">DONOR 捐献</a></div>
       <div class="portal-host">${p}.meqilin.com</div>
       <nav class="nav">${items}</nav>
-      <div class="me"><div class="avatar">${esc(me.display_name.slice(0, 1))}</div><div><div>${esc(me.display_name)}</div><div class="small" style="opacity:.55">${{ admin: '管理员', cs: '国内客服', ip_coord: 'IP 协调员' }[me.role] || me.role}</div></div><button id="logout">退出</button></div>
+      <div class="me"><div class="avatar">${esc(me.display_name.slice(0, 1))}</div><div><div>${esc(me.display_name)}</div><div class="small" style="opacity:.55">${ROLES[me.role] || me.role}</div></div><button id="logout">退出</button></div>
     </aside>
     <div class="main">
       <header class="topbar"><div class="crumbs" id="crumbs"></div>
@@ -75,7 +85,7 @@ function shell() {
       <main class="content" id="view"></main>
     </div>
   </div>`;
-  document.getElementById('logout').onclick = async () => { await api.post('/logout'); me = null; route(); };
+  document.getElementById('logout').onclick = async () => { await api.post('/logout'); me = null; setMe(null); route(); };
   tick();
 }
 
@@ -103,7 +113,7 @@ function loginPage() {
       <div class="small" style="opacity:.5">内部系统 · 仅限员工使用</div>
     </div>
     <form id="login-form" class="stack">
-      <div><div class="eyebrow">Staff Sign-in</div><h2>员工登录</h2><div class="muted small">演示账号：cs / meqilin2026（国内客服）</div></div>
+      <div><div class="eyebrow">Staff Sign-in</div><h2>员工登录</h2><div class="muted small">演示账号（密码都是 meqilin2026）：admin 管理员 · cs 国内客服 · cs2 新客服（权限少）</div></div>
       <label class="field"><span>用户名</span><input class="input" name="username" value="cs" autocomplete="username"></label>
       <label class="field"><span>密码</span><input class="input" name="password" type="password" value="meqilin2026" autocomplete="current-password"></label>
       <button class="btn" style="width:100%;justify-content:center;padding:10px">登录</button>
@@ -121,8 +131,9 @@ function loginPage() {
 }
 
 export async function route() {
+  document.querySelectorAll('.modal-bg').forEach((m) => m.remove()); // 换页时关掉没关的弹窗
   if (!currentPath().match(/^\/(ivf|donor)/)) replace('/ivf');
-  if (!me) me = (await api.get('/me')).user;
+  if (!me) { me = (await api.get('/me')).user; setMe(me); }
   if (!me) return loginPage();
   shell();
   const path = sub();

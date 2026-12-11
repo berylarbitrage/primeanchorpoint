@@ -9,7 +9,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'demo-dist');
 const base = process.env.DEMO_SOURCE || 'http://localhost:4100';
 
-const login = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'cs', password: 'meqilin2026' }) });
+const login = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'meqilin2026' }) });
 if (!login.ok) throw new Error(`登录失败：${login.status}（先 npm run seed && npm start）`);
 const cookie = login.headers.get('set-cookie').split(';')[0];
 const get = async (url, portal = 'ivf') => {
@@ -22,7 +22,8 @@ const data = {};
 data['/me'] = await get('/me');
 data['/dashboard@ivf'] = await get('/dashboard', 'ivf');
 data['/dashboard@donor'] = await get('/dashboard', 'donor');
-for (const u of ['/cases', '/catalog', '/orgs', '/donors', '/funnel', '/admin-board', '/documents/unfiled']) data[u] = await get(u);
+// 用管理员导出（能看到全部字段）；在线版按当前登录账号的权限再遮挡联系方式和捐献者身份
+for (const u of ['/cases', '/catalog', '/orgs', '/donors', '/funnel', '/admin-board', '/documents/unfiled', '/clients', '/users', '/staff-log']) data[u] = await get(u);
 const now = Date.now();
 data['/calendar'] = await get(`/calendar?from=${new Date(now - 35 * 864e5).toISOString()}&to=${new Date(now + 56 * 864e5).toISOString()}`);
 for (const c of data['/cases']) data[`/cases/${c.id}`] = await get(`/cases/${c.id}`);
@@ -44,7 +45,7 @@ fs.writeFileSync(path.join(out, 'data.json'), JSON.stringify(data));
 let html = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
 html = html
   .replace('<title>美麒麟 · 内部门户</title>', `<title>美麒麟内部门户 · 在线演示</title>
-<meta name="claude:search" content="美麒麟内部门户的可操作原型：ivf 客户档案门户和 donor 捐献者门户。可以看工作台、案例看板、案例流程、捐献者库、捐卵周期和日历，上传文件、勾完成步骤。深墨绿配香槟金的后台管理界面，类似 CRM 和案例管理系统。">
+<meta name="claude:search" content="美麒麟内部门户的可操作原型：ivf 客户档案门户和 donor 捐献者门户。可以看工作台、案例看板、全部客户、对接诊所、员工与权限、案例流程、捐献者库、捐卵周期和日历，上传文件、勾完成步骤，管理员给客服勾选权限。深墨绿配香槟金的后台管理界面，类似 CRM 和案例管理系统。">
 <script>window.MQ_DEMO = true;</script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@500;600;700&family=Noto+Sans+SC:wght@300;400;500;700&display=swap">`)

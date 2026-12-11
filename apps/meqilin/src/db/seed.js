@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { config } from '../config.js';
 import { migrate, one, many, query, tx, close } from './index.js';
 import { TEMPLATES } from '../templates/index.js';
+import { ROLE_DEFAULTS } from '../../public/js/categories.js';
 import { hashPassword } from '../auth.js';
 import { instantiate, latestTemplate, completeStep, createCycleForCase } from '../domain/workflow.js';
 import { storage, standardName } from '../domain/documents.js';
@@ -15,19 +16,44 @@ const PLACEHOLDER = Buffer.from('%PDF-1.4\n% MeQilin demo placeholder\n1 0 obj<<
 const day = (n, hh = 18) => new Date(beijingDayRange()[0].getTime() + n * 864e5 + hh * 36e5);
 const dateOnly = (n) => day(n, 12).toISOString().slice(0, 10);
 
+const CLIENT_INFO = {
+  '陈先生 & 刘先生': { en: 'Chen & Liu', phone: '+86 138-0555-0177', source: '转介', notes: '两位爸爸，偏好有过成功周期的捐献者' },
+  '张先生 & 李女士': { en: 'Zhang & Li', phone: '+86 139-0555-0123', source: '网站' },
+  '王女士': { en: 'Ms. Wang', phone: '+86 137-0555-0168', source: '社交媒体', notes: '只冻卵，暂不考虑代孕' },
+  '赵女士 & 周先生': { en: 'Zhao & Zhou', phone: '+86 136-0555-0145', source: '合作机构' },
+  '孙女士': { en: 'Ms. Sun', country: 'CN', phone: '+86 135-0555-0101', source: '网站', notes: '在墨西哥做，用精子库' },
+  '吴先生 & 郑女士': { en: 'Wu & Zheng', phone: '+86 186-0555-0190', source: '转介' },
+};
+
 export async function seed() {
   await tx(async (q) => {
     // ───── 员工 ─────
-    const admin = await one(`INSERT INTO users(username, display_name, role, password_hash) VALUES ('admin','管理员 Beryl','admin',$1) RETURNING *`, [hashPassword('meqilin2026')], q);
-    const cs = await one(`INSERT INTO users(username, display_name, role, password_hash) VALUES ('cs','林小美','cs',$1) RETURNING *`, [hashPassword('meqilin2026')], q);
-    await one(`INSERT INTO users(username, display_name, role, password_hash) VALUES ('us','Amy Chen','ip_coord',$1) RETURNING id`, [hashPassword('meqilin2026')], q);
+    const user = (username, name, role, perms = ROLE_DEFAULTS[role] || []) =>
+      one(`INSERT INTO users(username, display_name, role, permissions, password_hash) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+        [username, name, role, perms, hashPassword('meqilin2026')], q);
+    const admin = await user('admin', '管理员 Beryl', 'admin', []);
+    const cs = await user('cs', '林小美', 'cs');
+    await user('cs2', '王晓雨', 'cs', ['step.work', 'client.edit']); // 新来的客服：只开了推进步骤和建客户
+    await user('us', 'Amy Chen', 'ip_coord');
 
     // ───── 机构（演示名称） ─────
-    const org = async (kind, name, city, country = 'US', tz = 'America/Los_Angeles') =>
-      one(`INSERT INTO organizations(kind, name, city, country, timezone, contacts) VALUES ($1,$2,$3,$4,$5,'[]') RETURNING *`, [kind, name, city, country, tz], q);
-    const sd = await org('clinic', 'Coastal Fertility Center', 'San Diego');
-    const la = await org('clinic', 'Pacific Reproductive Clinic', 'Irvine');
-    const tj = await org('clinic', 'Clínica Frontera Fertilidad', 'Tijuana', 'MX', 'America/Tijuana');
+    const org = async (kind, name, city, country = 'US', tz = 'America/Los_Angeles', extra = {}) =>
+      one(`INSERT INTO organizations(kind, name, city, country, timezone, contacts, address, website) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+        [kind, name, city, country, tz, JSON.stringify(extra.contacts || []), extra.address || null, extra.website || null], q);
+    // 联系人全部是虚构的演示数据（555 号段、example 域名）
+    const contact = (name, title, phone, email, wechat = '', primary = false) => ({ name, title, phone, email, wechat, primary });
+    const sd = await org('clinic', 'Coastal Fertility Center', 'San Diego', 'US', 'America/Los_Angeles', {
+      address: '1200 Harbor View Dr, Suite 300, San Diego, CA', website: 'coastalfertility.example.com',
+      contacts: [contact('Jessica Moore', 'IVF 协调护士', '+1 619-555-0142', 'jmoore@coastalfertility.example.com', '', true),
+        contact('Dr. Daniel Park', '主治医生', '+1 619-555-0100', 'dpark@coastalfertility.example.com'),
+        contact('Linda Wu', '国际病人部（会中文）', '+1 619-555-0187', 'intl@coastalfertility.example.com', 'linda_cfc')] });
+    const la = await org('clinic', 'Pacific Reproductive Clinic', 'Irvine', 'US', 'America/Los_Angeles', {
+      address: '45 Spectrum Center Dr, Irvine, CA', website: 'pacificrepro.example.com',
+      contacts: [contact('Rachel Kim', '病人协调员', '+1 949-555-0123', 'rkim@pacificrepro.example.com', '', true),
+        contact('Billing Office', '财务', '+1 949-555-0160', 'billing@pacificrepro.example.com')] });
+    const tj = await org('clinic', 'Clínica Frontera Fertilidad', 'Tijuana', 'MX', 'America/Tijuana', {
+      address: 'Blvd. Agua Caliente 10535, Tijuana, B.C.', website: 'fronterafertilidad.example.com',
+      contacts: [contact('María González', '协调员', '+52 664-555-0110', 'mgonzalez@fronterafertilidad.example.com', '', true)] });
     await org('law', 'Harbor Family Law', 'San Diego');
     await org('sperm_bank', 'West Coast Sperm Bank', 'Los Angeles');
     const eggBank = await org('egg_bank', 'Golden State Egg Bank', 'Sacramento');
@@ -72,8 +98,12 @@ export async function seed() {
     };
     const newCase = async ({ name, type, settings, clinic, owner = cs }) => {
       const n = (await one(`SELECT nextval('client_code_seq') AS n`, [], q)).n;
-      const client = await one(`INSERT INTO clients(code, name_zh, wechat, source, owner_id) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-        [`K${String(n).padStart(4, '0')}`, name, `wx_${n}`, '网站', owner.id], q);
+      // 联系方式都是虚构的（手机号 555 段、example 邮箱）
+      const info = CLIENT_INFO[name] || {};
+      const client = await one(`INSERT INTO clients(code, name_zh, name_en, country, wechat, phone, email, source, notes, owner_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+        [`K${String(n).padStart(4, '0')}`, name, info.en || null, info.country || 'CN', `wx_${n}`, info.phone || null, info.email || null,
+          info.source || '网站', info.notes || null, owner.id], q);
       const t = await latestTemplate(type, q);
       const cn = (await one(`SELECT nextval('case_code_seq') AS n`, [], q)).n;
       const c = await one(`INSERT INTO cases(code, client_id, case_type, template_id, settings, clinic_id, owner_id, current_stage)

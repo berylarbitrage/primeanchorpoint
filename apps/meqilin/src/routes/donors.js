@@ -1,7 +1,7 @@
 // donor 门户：招募漏斗、捐献者库、档案、周期。
 import { Router } from 'express';
 import { one, many, tx } from '../db/index.js';
-import { requireEditor, canSeeDonorIdentity } from '../auth.js';
+import { requirePerm, canSeeDonorIdentity } from '../auth.js';
 import { instantiate, latestTemplate } from '../domain/workflow.js';
 import { loadSteps, summarize } from '../domain/steps-view.js';
 import { audit } from '../domain/audit.js';
@@ -23,7 +23,7 @@ router.get('/donors', async (req, res) => {
 });
 
 // 新线索（网站表单第二期自动进来）
-router.post('/donors', requireEditor, async (req, res) => {
+router.post('/donors', requirePerm('donor.create'), async (req, res) => {
   const { kind = 'egg', legal_name, phone, email, region, profile = {} } = req.body || {};
   if (!legal_name) return res.status(400).json({ error: '姓名必填' });
   const d = await tx(async (q) => {
@@ -78,9 +78,10 @@ router.get('/cycles/:id', async (req, res) => {
 });
 
 // 招募漏斗
-router.get('/funnel', async (_req, res) => {
+router.get('/funnel', async (req, res) => {
   res.json(await many(
-    `SELECT d.id, d.code, d.kind, d.status, d.funnel_stage, d.region, d.profile, i.legal_name, d.created_at,
+    `SELECT d.id, d.code, d.kind, d.status, d.funnel_stage, d.region, d.profile,
+            ${canSeeDonorIdentity(req.user) ? 'i.legal_name' : 'NULL'} AS legal_name, d.created_at,
             (SELECT s.name FROM steps s WHERE s.donor_id=d.id AND s.status='todo' ORDER BY s.seq LIMIT 1) AS next_step
      FROM donors d LEFT JOIN donor_identities i ON i.donor_id=d.id
      WHERE d.status NOT IN ('Disqualified','Retired') ORDER BY d.created_at DESC`));
