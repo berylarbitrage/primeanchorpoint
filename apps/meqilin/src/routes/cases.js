@@ -155,6 +155,11 @@ router.post('/documents', requirePerm('step.work'), upload.single('file'), async
       category ||= (s.def.docs || []).find((d) => d.label === b.label)?.cat;
       person = await stepPerson(q, s);
     }
+    // 没挂步骤、但指明了是哪位家庭成员（比如日历里上传某个人的监测报告）
+    if (!person && b.person_id && owner.case_id) {
+      const ok = await one('SELECT 1 FROM client_people p JOIN cases c ON c.client_id=p.client_id WHERE p.id=$1 AND c.id=$2', [Number(b.person_id), owner.case_id], q);
+      if (ok) person = await stepPerson(q, { person_id: Number(b.person_id) });
+    }
     const code = owner.case_id ? (await one('SELECT code FROM cases WHERE id=$1', [owner.case_id], q)).code
       : owner.donor_cycle_id ? (await one('SELECT d.code FROM donor_cycles y JOIN donors d ON d.id=y.donor_id WHERE y.id=$1', [owner.donor_cycle_id], q)).code
       : owner.donor_id ? (await one('SELECT code FROM donors WHERE id=$1', [owner.donor_id], q)).code : null;

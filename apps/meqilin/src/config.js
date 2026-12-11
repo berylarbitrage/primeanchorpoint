@@ -48,5 +48,6 @@ export const config = {
   },
   // 客户门户邀请链接的域名（发给客户的链接）。不设就用请求的域名
   portalBase: process.env.PORTAL_BASE_URL || '',
+  staffBase: process.env.STAFF_BASE_URL || '', // 发给员工的邀请 / 重设密码链接用这个域名
   publicDir: path.join(root, 'public'),
 };

@@ -17,7 +17,7 @@ import { parseInstruction, importParse } from '../domain/instructions.js';
 import { draftMail } from '../../public/js/mail-templates.js';
 import { simulatedReply } from '../../public/js/demo-replies.js';
 import { nextCode } from '../domain/codes.js';
-import { normalizePhone, splitNameEn, surnameFromTitle, formatAddress } from '../../public/js/intl.js';
+import { displayName, normalizePhone, splitNameEn, surnameFromTitle, formatAddress } from '../../public/js/intl.js';
 
 const PLACEHOLDER = Buffer.from('%PDF-1.4\n% MeQilin demo placeholder\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
 const day = (n, hh = 18) => new Date(beijingDayRange()[0].getTime() + n * 864e5 + hh * 36e5);
@@ -109,13 +109,15 @@ async function seedClinicMail() {
 export async function seed() {
   await tx(async (q) => {
     // ───── 员工 ─────
-    const user = (username, name, role, perms = ROLE_DEFAULTS[role] || []) =>
-      one(`INSERT INTO users(username, display_name, role, permissions, password_hash) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-        [username, name, role, perms, hashPassword('meqilin2026')], q);
-    const admin = await user('admin', '管理员 Beryl', 'admin', []);
-    const cs = await user('cs', '林小美', 'cs');
-    await user('cs2', '王晓雨', 'cs', ['step.work', 'client.edit']); // 新来的客服：只开了推进步骤和建客户
-    await user('us', 'Amy Chen', 'ip_coord');
+    // 演示账号直接带密码（已开通）；正式环境新员工走邀请链接自己设密码
+    const user = (username, [first, last], role, perms = ROLE_DEFAULTS[role] || []) =>
+      one(`INSERT INTO users(username, display_name, first_name, last_name, email, role, permissions, password_hash, activated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now()) RETURNING *`,
+        [username, displayName(first, last), first, last, `${username}@staff.example.com`, role, perms, hashPassword('meqilin2026')], q);
+    const admin = await user('admin', ['Beryl', 'Admin'], 'admin', []);
+    const cs = await user('cs', ['小美', '林'], 'cs');
+    await user('cs2', ['晓雨', '王'], 'cs', ['step.work', 'client.edit']); // 新来的客服：只开了推进步骤和建客户
+    await user('us', ['Amy', 'Chen'], 'ip_coord');
 
     // ───── 机构（演示名称） ─────
     // since：合作开始日（编号里的日期）

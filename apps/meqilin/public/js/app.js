@@ -114,10 +114,10 @@ function loginPage() {
     </div>
     <form id="login-form" class="stack">
       <div><div class="eyebrow">Staff Sign-in</div><h2>员工登录</h2><div class="muted small">演示账号（密码都是 meqilin2026）：admin 管理员 · cs 国内客服 · cs2 新客服（权限少）</div></div>
-      <label class="field"><span>用户名</span><input class="input" name="username" value="cs" autocomplete="username"></label>
+      <label class="field"><span>用户名或邮箱</span><input class="input" name="username" value="cs" autocomplete="username"></label>
       <label class="field"><span>密码</span><input class="input" name="password" type="password" value="meqilin2026" autocomplete="current-password"></label>
       <button class="btn" style="width:100%;justify-content:center;padding:10px">登录</button>
-      <div class="muted small">第一期上线前加两步验证（TOTP）。不使用 Google 登录，国内可直接打开。</div>
+      <div class="muted small">新员工用管理员发的邀请链接设密码；忘记密码请找管理员发重设链接。第一期上线前加两步验证（TOTP）。</div>
     </form>
   </div>`;
   document.getElementById('login-form').onsubmit = async (e) => {
@@ -130,12 +130,42 @@ function loginPage() {
   };
 }
 
+async function joinPage(token) {
+  const root = document.getElementById('root');
+  let info;
+  try { info = await api.get(`/staff-invite/${encodeURIComponent(token)}`); } catch (err) {
+    root.innerHTML = `<div class="login"><div class="stack" style="max-width:420px;margin:80px auto"><h2>链接不能用</h2><div class="notice red">${esc(err.message)}</div><a href="/ivf">去登录</a></div></div>`;
+    return;
+  }
+  root.innerHTML = `<div class="portal-shell"><div class="portal-top"><b>美麒麟</b><span class="small" style="opacity:.7">员工系统</span></div>
+    <form class="portal-auth card" id="jf"><div class="bd stack">
+      <div><div class="eyebrow">${info.reset ? 'Reset password' : 'Welcome'}</div><h2>${info.reset ? '重新设置密码' : '开通员工账号'}</h2>
+        <div class="small muted">${esc(info.name)}您好。登录名 <b class="mono">${esc(info.username)}</b>（也可以用邮箱 ${esc(info.email || '')} 登录）。${info.reset ? '设好后旧密码作废，其他设备上的登录会退出。' : ''}</div></div>
+      <label class="field"><span>密码（至少 8 位，要有字母和数字）</span><input class="input" type="password" name="password" autocomplete="new-password" required></label>
+      <label class="field"><span>再输一次</span><input class="input" type="password" name="password2" autocomplete="new-password" required></label>
+      <button class="btn" style="justify-content:center">${info.reset ? '保存新密码' : '开通并登录'}</button></div></form></div>`;
+  root.querySelector('#jf').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (f.password.value !== f.password2.value) return toast('两次密码不一样', true);
+    try {
+      const r = await api.post(`/staff-invite/${encodeURIComponent(token)}`, { password: f.password.value });
+      toast(info.reset ? '密码已更新' : '开通成功');
+      me = null; root.innerHTML = '';
+      if (go(`/${r.portal || 'ivf'}`)) route();
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
 export async function route() {
   document.querySelectorAll('.modal-bg').forEach((m) => m.remove()); // 换页时关掉没关的弹窗
   // 客户门户：不走员工登录
   if (currentPath().startsWith('/portal')) {
     try { return await (await import('./views/portal.js')).render(); } catch (err) { document.getElementById('root').innerHTML = `<div class="notice red" style="margin:40px">${esc(err.message)}</div>`; return; }
   }
+  // 员工邀请 / 重设密码链接：/join/<链接>
+  const j = currentPath().match(/^\/join\/(.+)$/);
+  if (j) return joinPage(window.MQ_DEMO ? j[1].replaceAll('/', '-') : j[1]);
   if (!currentPath().match(/^\/(ivf|donor)/)) replace('/ivf');
   if (!me) { me = (await api.get('/me')).user; setMe(me); }
   if (!me) return loginPage();

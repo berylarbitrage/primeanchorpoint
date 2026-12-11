@@ -173,6 +173,8 @@ export const fullNameEn = (first, last) => [clean(first), clean(last)].filter(Bo
 /** 中文姓名：姓 + 名 */
 export const fullNameZh = (last, first) => `${clean(last)}${clean(first)}`;
 /** 只有一整串名字时拆开（英文：最后一个词是姓；"Dr." 当称谓） */
+/** 员工等只有一组姓名的人：中文姓在前不加空格，其他 First Last */
+export const displayName = (first, last) => (/[\u3400-\u9fff]/.test(`${last}${first}`) ? fullNameZh(last, first) : fullNameEn(first, last));
 export function splitNameEn(full) {
   let t = clean(full);
   let prefix = '';

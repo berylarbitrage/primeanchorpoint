@@ -7,8 +7,9 @@ export const router = Router();
 
 router.post('/login', async (req, res) => {
   const { username, password } = req.body || {};
-  const user = await one('SELECT * FROM users WHERE username=$1 AND active', [String(username || '').trim()]);
-  if (!user || !verifyPassword(String(password || ''), user.password_hash)) {
+  const login = String(username || '').trim().toLowerCase();
+  const user = await one('SELECT * FROM users WHERE (username=$1 OR lower(email)=$1) AND active', [login]);
+  if (!user || !user.password_hash || !verifyPassword(String(password || ''), user.password_hash)) {
     return res.status(401).json({ error: '用户名或密码不对' });
   }
   // TODO 第一期上线前：TOTP 两步验证（users.totp_secret）

@@ -7,12 +7,14 @@ import { can } from '../session.js';
 import { esc, fmt, dateStr, TZ_NAME, toast, pickFile } from '../ui.js';
 import { groupDosesByDay, dayCopyText } from '../med-text.js';
 import { copy } from './people-form.js';
+import { composeFor } from './mail.js';
 
 const WD = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 export const LANES = [
   ['client', '客户日程', 'B 超、取卵、移植、验孕、产检'],
   ['donor', '捐献者日程', '捐献者的预约'],
   ['med', '打针用药', '按人按天；可复制、上传凭证'],
+  ['monitor', '监测 / 抽血 / B 超', '诊所监测；可问诊所要结果、上传报告'],
   ['call', '视频通话', 'Zoom；结束后文字记录自动存档'],
   ['payment', '付款', '到期的款项'],
   ['deadline', '上传 / 文件截止', '步骤到期要传的文件、证件过期'],
@@ -31,7 +33,8 @@ export async function render(view, _p, ctx) {
   const days = [...Array(7)].map((_, i) => dateStr(new Date(monday.getTime() + i * 864e5)));
   const data = await api.get(`/calendar?from=${monday.toISOString()}&to=${new Date(monday.getTime() + 7 * 864e5).toISOString()}`);
   // 待上传的步骤也当作"上传 / 文件截止"这一类
-  const all = [...data.events, ...data.due.map((s) => ({ ...s, id: `due-${s.id}`, color: 'deadline', at: s.due_at, title: `待上传：${s.name}`, upload: true, timezone: 'Asia/Shanghai' }))];
+  // 用药说明里的"到诊所监测 / 抽血 / B 超"单独一栏，和打针分开
+  const all = [...data.events.map((e) => (e.color === 'med' && e.dose_kind === 'appointment' ? { ...e, color: 'monitor' } : e)), ...data.due.map((s) => ({ ...s, id: `due-${s.id}`, color: 'deadline', at: s.due_at, title: `待上传：${s.name}`, upload: true, timezone: 'Asia/Shanghai' }))];
   const clinics = [...new Map(all.filter((e) => e.clinic_id).map((e) => [e.clinic_id, e.clinic])).entries()].filter(([, n]) => n);
   const owners = [...new Set(all.map((e) => e.owner).filter(Boolean))];
   const doseState = (e) => (e.proof_count ? 'proof' : e.dose_status);
@@ -57,7 +60,7 @@ export async function render(view, _p, ctx) {
     if (e.upload) return '今天要传';
     if (e.color === 'call') return `${TZ_NAME[e.timezone] || '当地'} ${fmt(e.at, e.timezone, { week: false })}${e.call_status === 'transcribed' ? ' · 已存文字记录' : ''}`;
     if (e.color === 'client' || e.color === 'donor') return e.timezone === 'Asia/Shanghai' ? `北京 ${fmt(e.at, 'Asia/Shanghai', { week: false }).split(' ')[1]}` : `${TZ_NAME[e.timezone] || '当地'} ${fmt(e.at, e.timezone, { week: false })}`;
-    if (e.color === 'med') return `${TZ_NAME[e.timezone] || '当地'} ${fmt(e.at, e.timezone, { week: false }).split(' ')[1] || ''} · 北京 ${fmt(e.at, 'Asia/Shanghai', { week: false }).split(' ')[1] || ''}`;
+    if (e.color === 'med' || e.color === 'monitor') return `${TZ_NAME[e.timezone] || '当地'} ${fmt(e.at, e.timezone, { week: false }).split(' ')[1] || ''} · 北京 ${fmt(e.at, 'Asia/Shanghai', { week: false }).split(' ')[1] || ''}`;
     return { payment: '付款到期', deadline: '文件到期', travel: '出行' }[e.color] || '';
   };
   const ev = (e) => {
@@ -71,15 +74,24 @@ export async function render(view, _p, ctx) {
       const allProof = g.doses.every((d) => d.proof_count);
       const anyMissed = g.doses.some((d) => d.dose_status === 'missed');
       return `<div class="ev med ${allProof ? 'proof' : anyMissed ? 'missed' : g.doses.every((d) => d.dose_status === 'done') ? 'done' : ''}">
-        <a href="${link(e0)}"><b>${esc(e0.ref || '')} ${esc(e0.person_name || e0.client_name || '')}</b></a>
+        <a href="${link(e0)}"><b>${esc(e0.ref || '')} ${esc(e0.person_name || e0.client_name || '')}</b></a><span class="tzl">${esc(TZ_NAME[e0.timezone] || '当地')}时间</span>
         ${g.doses.map((d) => `<div class="mdose ${doseState(d) || ''}"><span>${esc(d.at_time || fmt(d.at, d.timezone, { week: false }).split(' ')[1] || '')}</span> ${esc(d.drug || d.title)} ${esc(d.dose || '')}
           ${d.proof_count ? '<i title="已上传凭证">✓📷</i>' : d.dose_status === 'done' ? '<i title="已打">✓</i>' : d.dose_status === 'missed' ? '<i title="漏打">✗</i>' : ''}
           ${can('step.work') && d.dose_id ? `<button class="btn link sm" data-up="${d.dose_id}" title="上传打针照片 / 视频">📷</button>` : ''}</div>`).join('')}
-        <div class="row" style="gap:4px;margin-top:4px"><button class="btn sm ghost" data-copy="${esc(g.key)}" title="复制这个人当天的用药">⧉ 复制</button><span class="small muted">${esc(TZ_NAME[e0.timezone] || '当地')}时间</span></div></div>`;
+        <div class="ev-actions"><button class="btn sm ghost" data-copy="${esc(g.key)}" title="复制这个人当天的用药">⧉ 复制</button></div></div>`;
     }).join('');
+  // 监测：每次一张卡；可以问诊所要结果、上传报告、勾已做
+  const monitorCard = (e) => `<div class="ev monitor ${e.dose_status === 'done' ? 'done' : ''}">
+      <a href="${link(e)}"><b>${esc(e.ref || '')} ${esc(e.person_name || e.client_name || '')}</b></a>
+      <div class="mdose ${e.dose_status || ''}"><span>${esc(e.at_time || '')}</span> ${esc(e.drug || e.title)} ${e.dose_status === 'done' ? '<i title="已做">✓</i>' : e.dose_status === 'missed' ? '<i>✗</i>' : ''}</div>
+      <span class="tzl">${esc(when(e))}${e.clinic ? ` · ${esc(e.clinic)}` : ''}</span>
+      <div class="ev-actions">${can('mail.send') ? `<button class="btn sm ghost" data-mon-mail="${esc(e.id)}" title="给诊所发邮件：问结果、要报告">✉ 诊所</button>` : ''}
+        ${can('step.work') ? `<button class="btn sm ghost" data-mon-up="${esc(e.id)}" title="上传这次监测的报告 / 结果">⬆ 报告</button>
+        ${e.dose_id && e.dose_status !== 'done' ? `<button class="btn sm ghost" data-mon-done="${e.dose_id}" title="记为已做">✓</button>` : ''}` : ''}</div></div>`;
   const cellFor = (cat, k) => {
     const list = shown.filter((e) => e.color === cat && key(e.at) === k);
     if (cat === 'med') return medCards(list);
+    if (cat === 'monitor') return list.map(monitorCard).join('');
     if (cat === 'deadline') {
       const ups = list.filter((e) => e.upload);
       const rest = list.filter((e) => !e.upload);
@@ -108,7 +120,7 @@ export async function render(view, _p, ctx) {
     </div>`
     : `<div class="cal">${days.map((k) => `<div class="day ${k === todayStr ? 'today' : ''}"><div class="dh">${dayHead(k)}</div>${lanes.map(([c]) => cellFor(c, k)).join('')}</div>`).join('')}</div>`}
   <div class="legend"><span><i style="border-color:#8db0c9;background:var(--blue-100)"></i>客户日程</span><span><i style="border-color:#e0a690;background:var(--coral-100)"></i>捐献者日程</span>
-    <span><i style="border-color:#b59ad6;background:#f3edfa"></i>打针待打</span><span><i style="border-color:#3f8f63;background:#e4f3ea"></i>打针已上传凭证</span><span><i style="border-color:#c0504d;background:#fbe9e7"></i>漏打</span>
+    <span><i style="border-color:#b59ad6;background:#f3edfa"></i>打针待打</span><span><i style="border-color:#3f8f63;background:#e4f3ea"></i>打针已上传凭证</span><span><i style="border-color:#5b9bb5;background:#e8f3f7"></i>监测 / 抽血 / B 超</span><span><i style="border-color:#c0504d;background:#fbe9e7"></i>漏打</span>
     <span><i style="border-color:#8fc4ad;background:var(--pay-100)"></i>付款</span><span><i style="border-color:#e7c36f;background:var(--amber-100)"></i>上传和文件截止</span>
     <span><i style="border-color:#7f8ea6;background:var(--navy-100)"></i>出行</span></div>`;
 
@@ -123,7 +135,32 @@ export async function render(view, _p, ctx) {
   view.onclick = async (e) => {
     const c = e.target.closest('[data-copy]');
     const u = e.target.closest('[data-up]');
+    const mon = e.target.closest('[data-mon-mail],[data-mon-up],[data-mon-done]');
     try {
+      if (mon) {
+        e.preventDefault();
+        if (mon.dataset.monDone) { await api.post(`/med-doses/${mon.dataset.monDone}`, { status: 'done' }); toast('已记为做完'); again(); return; }
+        const x = all.find((y) => y.id === (mon.dataset.monMail || mon.dataset.monUp));
+        const owner = x.case_id ? { case_id: x.case_id } : x.donor_cycle_id ? { donor_cycle_id: x.donor_cycle_id } : { donor_id: x.donor_id };
+        const day = key(x.at);
+        if (mon.dataset.monMail) {
+          await composeFor(owner, { kind: 'request_docs', person_id: x.person_id, subject: `[MeQilin {ref}] ${x.drug || x.title} results – ${day}`,
+            line: `Could you please send us the results of the ${x.drug || 'monitoring'} on ${day}?` }, again);
+        } else {
+          const file = await pickFile(); if (!file) return;
+          const form = new FormData();
+          for (const [k, v] of Object.entries(owner)) form.append(k, v);
+          form.append('file', file);
+          form.append('category', owner.case_id ? 'clinic' : 'medical');
+          form.append('label', `监测报告${day.slice(5).replace('-', '')}`);
+          if (x.person_id) form.append('person_id', x.person_id);
+          mon.textContent = '…';
+          const doc = await api.upload('/documents', form);
+          toast(`已存为 ${doc.file_name}`);
+          again();
+        }
+        return;
+      }
       if (c) {
         const meds = all.filter((x) => x.color === 'med').map((x) => ({ ...x, starts_at: x.starts_at || x.at, kind: x.dose_kind || 'injection', person_id: x.person_id || `${x.ref}`, on_date: key(x.at) }));
         const g = groupDosesByDay(meds).find((x) => x.key === c.dataset.copy);

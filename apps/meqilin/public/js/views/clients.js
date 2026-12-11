@@ -4,11 +4,20 @@ import { can } from '../session.js';
 import { esc, fmt, fmtDate, toast, modal, opts } from '../ui.js';
 import { CASE_TYPES, CASE_STATUS, CLIENT_SOURCES } from '../categories.js';
 import { newCaseModal } from './cases.js';
-import { personCard, readPeople, bindPeople, sexShort } from './people-form.js';
+import { personCard, readPeople, bindPeople, sexShort, inviteModal } from './people-form.js';
 import { COUNTRY_NAMES as COUNTRY, LANGUAGES as LANG, personNames, prettyPhone, whatsappLink, langsOf, langNames } from '../intl.js';
 import { langPick } from './fields.js';
 
 const casePill = (c) => `<a class="pill ${c.status === 'Lead' ? 'grey' : c.status === 'Pregnant' ? 'gold' : ''}" href="/ivf/cases/${c.id}" title="${esc(CASE_TYPES[c.case_type])} · ${esc(CASE_STATUS[c.status] || c.status)}">${esc(c.code)}</a>`;
+
+// 表格里每位成员的门户状态，一个小标签
+const portalChip = (p) => {
+  const a = p.portal;
+  if (!a) return '<span class="pill grey">未开通</span>';
+  if (a.active === false) return '<span class="pill red">已停用</span>';
+  if (a.activated_at) return '<span class="pill">已开通</span>';
+  return a.expires && new Date(a.expires) < new Date() ? '<span class="pill red">链接过期</span>' : '<span class="pill amber">已发链接</span>';
+};
 
 export async function render(view, [openId], ctx) {
   window.__mqctx = ctx;
@@ -25,7 +34,7 @@ export async function render(view, [openId], ctx) {
       <select class="input" id="f-country"><option value="">全部国家</option>${opts(COUNTRY)}</select>
       <select class="input" id="f-lang"><option value="">全部语言</option>${opts(LANG)}</select>
       <select class="input" id="f-portal"><option value="">客户门户：全部</option><option value="on">已开通</option><option value="invited">发了链接未开通</option><option value="none">没开通</option></select></div>
-    <div class="card"><table class="tbl clients"><thead><tr><th>客户</th><th>家庭</th><th>成员（中文 / 英文）</th><th>微信</th><th>电话 / WhatsApp</th><th>国家 · 语言</th><th>来源</th><th>负责人</th><th>案例</th><th>最近沟通</th><th>建档</th></tr></thead>
+    <div class="card table-scroll"><table class="tbl clients"><thead><tr><th>客户</th><th>家庭</th><th>成员（中文 / 英文）</th><th>客户门户</th><th>邮箱</th><th>微信</th><th>电话 / WhatsApp</th><th>国家 · 语言</th><th>来源</th><th>负责人</th><th>案例</th><th>最近沟通</th><th>建档</th></tr></thead>
     <tbody id="rows"></tbody></table></div>`;
   let rows = [];
   const draw = async () => {
@@ -43,14 +52,16 @@ export async function render(view, [openId], ctx) {
     view.querySelector('#rows').innerHTML = shown.map((r) => `<tr class="click" data-id="${r.id}">
       <td class="code">${esc(r.code)}</td>
       <td><div>${esc(r.name_zh)}</div>${r.name_en ? `<div class="small muted">${esc(r.name_en)}</div>` : ''}</td>
-      <td class="small">${r.people.map((p) => { const n = personNames(p); return `<div class="nowrap">${esc(n.zh)}${n.en ? ` <span class="muted">${esc(n.en)}</span>` : ''}${p.sex ? `<span class="muted">（${sexShort(p.sex)}）</span>` : ''}${p.remind ? ' <span title="开了打针微信提醒">⏰</span>' : ''}${p.portal?.activated_at ? ' <span class="pill" title="客户门户已开通">门户</span>' : ''}</div>`; }).join('') || '—'}</td>
+      <td class="small">${r.people.map((p) => { const n = personNames(p); return `<div class="nowrap">${esc(n.zh)}${n.en ? ` <span class="muted">${esc(n.en)}</span>` : ''}${p.sex ? `<span class="muted">（${sexShort(p.sex)}）</span>` : ''}${p.remind ? ' <span title="开了打针微信提醒">⏰</span>' : ''}</div>`; }).join('') || '—'}</td>
+      <td class="small">${r.people.map((p) => `<div class="row portal-cell">${portalChip(p)}${can('client.edit') ? `<button class="btn link sm" data-invite="${p.id}" data-email="${esc(p.email || '')}">${p.portal?.activated_at ? '重设密码' : p.portal ? '重发链接' : '邀请'}</button>` : ''}</div>`).join('') || '—'}</td>
+      <td class="small">${r.people.map((p) => `<div>${esc(p.email || '—')}</div>`).join('') || '—'}</td>
       <td class="small">${r.people.map((p) => `<div>${esc(p.wechat || '—')}</div>`).join('') || '—'}</td>
       <td class="small nowrap">${r.people.map((p) => `<div>${esc(p.phone === '***' ? '***' : prettyPhone(p.phone) || '—')}${p.whatsapp && p.whatsapp !== '***' ? ` <a href="${esc(whatsappLink(p.whatsapp))}" target="_blank" rel="noopener" title="WhatsApp ${esc(prettyPhone(p.whatsapp))}">WA</a>` : ''}</div>`).join('') || '—'}</td>
       <td class="small nowrap">${esc(COUNTRY[r.country] || r.country || '—')} · ${esc(langNames(langsOf(r), '/') || '—')}</td>
       <td class="small">${esc(r.source || '—')}</td><td class="small">${esc(r.owner || '—')}</td>
       <td><div class="row wrap" style="gap:4px">${r.cases.map(casePill).join('') || '<span class="muted small">—</span>'}</div></td>
       <td class="small nowrap">${r.last_contact ? fmt(r.last_contact) : '—'}</td><td class="small nowrap">${fmtDate(r.created_at.slice(0, 10))}</td></tr>`).join('')
-      || '<tr><td colspan="11" class="empty">没有找到客户</td></tr>';
+      || '<tr><td colspan="13" class="empty">没有找到客户</td></tr>';
   };
   let t;
   view.querySelector('#f-q').oninput = (e) => { clearTimeout(t); t = setTimeout(() => { state.q = e.target.value.trim(); draw(); }, 250); };
@@ -59,6 +70,8 @@ export async function render(view, [openId], ctx) {
   view.querySelector('#new-client')?.addEventListener('click', () => newCaseModal(ctx));
   view.addEventListener('click', (e) => {
     if (e.target.closest('a')) return;
+    const inv = e.target.closest('[data-invite]');
+    if (inv) { inviteModal(Number(inv.dataset.invite), inv.dataset.email, draw); return; }
     const tr = e.target.closest('tr[data-id]');
     if (tr) detail(rows.find((r) => r.id === Number(tr.dataset.id)), draw, reopen);
   });

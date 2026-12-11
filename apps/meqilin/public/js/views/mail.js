@@ -142,7 +142,7 @@ function draftDirect(kind, { ref, to, donor, sender, docs, files }) {
     : { subject: `[MeQilin ${ref}] ${title || 'MeQilin'}`, body: `Hi ${name},\n\n${line}\n\nBest,\n${sender}\nMeQilin ${donor ? 'Donor Team' : 'Care Team'}` };
 }
 
-async function compose(owner, ctx, replyTo, done, orgId = null) {
+async function compose(owner, ctx, replyTo, done, orgId = null, preset = null) {
   const all = (await api.get('/orgs')).filter((o) => o.active !== false);
   const related = ctx.orgs || [];
   const others = all.filter((o) => !related.some((r) => r.id === o.id));
@@ -264,6 +264,22 @@ async function compose(owner, ctx, replyTo, done, orgId = null) {
   });
   showReq();
   fill();
+  // 从日历等地方直接打开：预选类型、关于谁，正文里加一句
+  if (preset) {
+    if (preset.kind) el.querySelectorAll('#kind button').forEach((x) => x.classList.toggle('on', x.dataset.k === preset.kind));
+    const sel = el.querySelector('[name=person_id]');
+    if (sel && preset.person_id && sel.querySelector(`option[value="${preset.person_id}"]`)) { sel.value = String(preset.person_id); showReq(); }
+    fill();
+    if (preset.subject) el.querySelector('[name=subject]').value = preset.subject.replace('{ref}', ctx.ref || '');
+    if (preset.line) { const b = el.querySelector('[name=body]'); b.value = b.value.replace(/\n\n/, `\n\n${preset.line}\n\n`); }
+  }
+}
+
+/** 在别的页面（比如日历）直接打开写邮件：owner = { case_id | donor_id | donor_cycle_id }，默认发给对接诊所 */
+export async function composeFor(owner, preset = {}, done = () => {}) {
+  const ctx = await api.get(`/clinic-mail/context?${ownerQS(owner)}`);
+  if (!ctx.clinic && !ctx.orgs?.length) return toast('这个案例还没设置对接诊所', true);
+  return compose(owner, ctx, null, done, ctx.clinic?.id || null, preset);
 }
 
 /** 诊所来件归档：选"哪一步的哪个必传文件"，或者只选类别 */

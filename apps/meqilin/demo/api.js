@@ -7,7 +7,7 @@ import { toast } from './ui.js';
 import { ALL_CATEGORIES, PERMISSION_KEYS } from './categories.js';
 import { normalizeOrg, normalizePerson, normalizeIdentity, langPair } from './validate.js';
 import { vttToText } from './vtt.js';
-import { makeCode, ymdBeijing, countryCode, checkAddress, LANGUAGES, splitNameEn } from './intl.js';
+import { makeCode, ymdBeijing, countryCode, checkAddress, LANGUAGES, splitNameEn, displayName } from './intl.js';
 import { reminderText, groupDosesByDay, dayReminderText } from './med-text.js';
 import { looksLikeInstruction } from './mail-templates.js';
 import { parseInstructionRules } from './med-rules.js';
@@ -159,6 +159,22 @@ function upload(form) {
   const file = form.get('file');
   const stepId = form.get('step_id');
   const ext = (file.name.match(/\.[a-z0-9]+$/i) || ['.pdf'])[0].toLowerCase();
+  if (!stepId && form.get('category')) {
+    // 指定了类别（比如日历里上传监测报告）：直接归档
+    const o = ownerOf({ case_id: form.get('case_id'), donor_id: form.get('donor_id'), donor_cycle_id: form.get('donor_cycle_id') });
+    const d = detailOf(o);
+    if (!d) throw new DemoError('请先选客户或捐献者', null, 400);
+    const cat = form.get('category');
+    const label = form.get('label') || file.name;
+    const pid = Number(form.get('person_id')) || null;
+    const who = pid && casePeople(o.case_id).length > 1 ? personById(pid)?.person.name_zh : null;
+    const doc = { id: nextId++, ...o, person_id: pid, category: cat, label, status: 'filed', sensitive: false, uploaded_at: nowIso(), mime: file.type, original_name: file.name,
+      file_name: `${codeOf(d)}_${ALL_CATEGORIES[cat] || cat}_${who ? `${who}_` : ''}${label.replace(/\s+/g, '')}_${today}${ext}` };
+    d.docs?.unshift(doc); DOCS.set(doc.id, doc);
+    uploadedToday.push(doc.file_name);
+    pushUpdate(d.case ? 'ivf' : 'donor', codeOf(d), { file_name: doc.file_name }, 'upload');
+    return doc;
+  }
   if (!stepId) {
     const d = DATA[`/cases/${form.get('case_id')}`];
     const doc = { id: nextId++, category: 'unfiled', label: file.name, file_name: `${d.case.code}_待归档_${file.name.replace(/\s+/g, '').replace(/\.[^.]+$/, '')}_${today}${ext}`, uploaded_at: nowIso(), case_code: d.case.code };
@@ -342,31 +358,54 @@ function patchIdentity(id, b) {
 
 // ───────── 登录 / 员工与权限 ─────────
 const PW = 'meqilin2026';
-const passwords = {};
+const passwords = {}; // 演示：本人通过链接设的新密码
+const STAFF_LINKS = new Map(); // token → { id, expires }
 function login(b) {
-  const u = DATA['/users'].find((x) => x.username === String(b.username || '').trim().toLowerCase() && x.active);
-  if (!u || (passwords[u.id] || PW) !== b.password) throw new DemoError('用户名或密码不对', null, 401);
+  const name = String(b.username || '').trim().toLowerCase();
+  const u = DATA['/users'].find((x) => (x.username === name || (x.email || '').toLowerCase() === name) && x.active);
+  const pw = u && (passwords[u.id] || (u.activated_at ? PW : null));
+  if (!u || !pw || pw !== b.password) throw new DemoError('用户名或密码不对', null, 401);
   ME = withPerms(u);
   return { ok: true };
 }
 const PORTALS = ['ivf', 'donor'];
 const logStaff = (action, target, detail) => DATA['/staff-log'].unshift({ id: nextId++, action, detail, at: nowIso(), by_name: ME.display_name, target: target.display_name });
 function adminOnly() { if (ME.role !== 'admin') throw new DemoError('只有管理员可以操作', null, 403); }
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function readNames(b, cur = {}) {
+  const first_name = b.first_name !== undefined ? String(b.first_name).trim() : cur.first_name || '';
+  const last_name = b.last_name !== undefined ? String(b.last_name).trim() : cur.last_name || '';
+  const email = b.email !== undefined ? String(b.email).trim().toLowerCase() : cur.email || '';
+  if (!first_name || !last_name) throw new DemoError('姓和名都要填', null, 400);
+  if (!EMAIL_RE.test(email)) throw new DemoError('请填正确的邮箱（邀请和重设密码链接发到这里）', null, 400);
+  return { first_name, last_name, email, display_name: displayName(first_name, last_name) };
+}
+function staffInvite(u, email) {
+  const t = token();
+  const expires = new Date(Date.now() + 3 * 864e5).toISOString();
+  for (const [k, v] of STAFF_LINKS) if (v.id === u.id) STAFF_LINKS.delete(k);
+  STAFF_LINKS.set(t, { id: u.id, expires });
+  Object.assign(u, { invited_at: nowIso(), invite_expires_at: expires, link_pending: true });
+  const reset = Boolean(u.activated_at);
+  const url = `${location.href.split('#')[0]}#join-${t}`;
+  const message = `${u.display_name}您好，请点链接${reset ? '重新设置您的密码' : '设置密码，开通美麒麟员工账号'}（登录名 ${u.username}）：${url}（3 天内有效，只能用一次）`;
+  logStaff('update', u, { changed: [reset ? 'reset_link' : 'invite'] });
+  return { url, expires_at: expires, reset, days: 3, message, emailed: email && u.email ? { to: u.email, mode: 'outbox', ok: true } : null };
+}
 function createUser(b) {
   adminOnly();
   const username = String(b.username || '').trim().toLowerCase();
   if (!/^[a-z0-9._-]{2,32}$/.test(username)) throw new DemoError('用户名用 2–32 位小写字母、数字、点、横线', null, 400);
-  if (!String(b.display_name || '').trim()) throw new DemoError('姓名必填', null, 400);
-  if (String(b.password || '').length < 8) throw new DemoError('初始密码至少 8 位', null, 400);
-  if (DATA['/users'].some((u) => u.username === username)) throw new DemoError('用户名已存在');
+  const n = readNames(b);
+  if (DATA['/users'].some((u) => u.username === username)) throw new DemoError('用户名已存在', null, 409);
+  if (DATA['/users'].some((u) => (u.email || '').toLowerCase() === n.email)) throw new DemoError('这个邮箱已经有员工账号了', null, 409);
   const portals = PORTALS.filter((p) => (b.portals || PORTALS).includes(p));
   if (!portals.length) throw new DemoError('至少开通一个门户', null, 400);
-  const u = { id: nextId++, username, display_name: b.display_name.trim(), role: b.role, portals, active: true, created_at: nowIso(), last_login: null,
+  const u = { id: nextId++, username, ...n, role: b.role, portals, active: true, created_at: nowIso(), last_login: null, activated_at: null,
     permissions: b.role === 'admin' ? [] : (b.permissions || []).filter((k) => PERMISSION_KEYS.includes(k)) };
   DATA['/users'].push(u);
-  passwords[u.id] = String(b.password);
   logStaff('create', u, { role: u.role, permissions: u.permissions, portals });
-  return u;
+  return { ...u, invite: staffInvite(u, b.send_email !== false) };
 }
 function patchUser(id, b) {
   adminOnly();
@@ -374,8 +413,9 @@ function patchUser(id, b) {
   if (!u) throw new DemoError('员工不存在', null, 404);
   const self = id === ME.id;
   if (self && ((b.role && b.role !== 'admin') || b.active === false)) throw new DemoError('不能停用自己或取消自己的管理员身份', null, 400);
+  const names = ['first_name', 'last_name', 'email'].some((k) => b[k] !== undefined) ? readNames(b, u) : {};
   const next = {
-    display_name: b.display_name !== undefined ? String(b.display_name).trim() || u.display_name : u.display_name,
+    display_name: names.display_name || u.display_name, first_name: names.first_name ?? u.first_name, last_name: names.last_name ?? u.last_name, email: names.email ?? u.email,
     role: b.role || u.role,
     portals: b.portals !== undefined ? PORTALS.filter((p) => b.portals.includes(p)) : u.portals,
     permissions: b.permissions !== undefined ? [...new Set(b.permissions.filter((k) => PERMISSION_KEYS.includes(k)))] : u.permissions,
@@ -385,14 +425,26 @@ function patchUser(id, b) {
   if (u.role === 'admin' && (next.role !== 'admin' || !next.active) && !DATA['/users'].some((x) => x.id !== id && x.role === 'admin' && x.active)) {
     throw new DemoError('系统里至少要留一位在用的管理员', null, 400);
   }
-  if (b.password !== undefined && String(b.password).length < 8) throw new DemoError('新密码至少 8 位', null, 400);
-  const changed = Object.keys(next).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(u[k]));
-  const detail = { changed: b.password !== undefined ? [...changed, 'password'] : changed,
-    ...(changed.includes('permissions') ? { from: u.permissions, to: next.permissions } : {}) };
+  const changed = Object.keys(next).filter((k) => JSON.stringify(next[k] ?? null) !== JSON.stringify(u[k] ?? null));
+  const detail = { changed, ...(changed.includes('permissions') ? { from: u.permissions, to: next.permissions } : {}) };
   Object.assign(u, next);
-  if (b.password !== undefined) passwords[u.id] = String(b.password);
+  if (!u.active) { for (const [k, v] of STAFF_LINKS) if (v.id === u.id) STAFF_LINKS.delete(k); u.link_pending = false; }
   logStaff('update', u, detail);
   return { id, ...next };
+}
+function staffJoin(method, tok, b) {
+  const l = STAFF_LINKS.get(tok);
+  const u = l && DATA['/users'].find((x) => x.id === l.id && x.active);
+  if (!u) throw new DemoError('链接无效，可能已经用过了。请找管理员重新发', null, 404);
+  if (new Date(l.expires) < new Date()) throw new DemoError('链接已过期，请找管理员重新发', null, 410);
+  if (method === 'GET') return { name: u.display_name, username: u.username, email: u.email, reset: Boolean(u.activated_at) };
+  const pw = String(b.password || '');
+  if (pw.length < 8 || !/\d/.test(pw) || !/[a-z]/i.test(pw)) throw new DemoError('密码至少 8 位，要有字母和数字', null, 400);
+  passwords[u.id] = pw;
+  STAFF_LINKS.delete(tok);
+  Object.assign(u, { activated_at: u.activated_at || nowIso(), link_pending: false, invite_expires_at: null });
+  ME = withPerms(u);
+  return { ok: true, portal: u.portals[0] || 'ivf' };
 }
 
 // ───────── 客户 ─────────
@@ -1138,6 +1190,7 @@ async function handle(method, url, body) {
   const q = Object.fromEntries(new URLSearchParams(qs || ''));
   if (path.startsWith('/portal/')) { const hit = donorPortalApi(method, path, body); return hit !== undefined ? hit : portalApi(method, path, body); }
   if (path === '/login') return login(body);
+  if ((m = path.match(/^\/staff-invite\/(.+)$/))) return staffJoin(method, decodeURIComponent(m[1]), body);
   if (path === '/me') return { user: ME, portal: portal() };
   if (!ME) throw new DemoError('请先登录', null, 401);
   const extraHit = await extraApi(method, path, q, body);
@@ -1199,6 +1252,13 @@ async function handle(method, url, body) {
   }
   if (path === '/orgs') { need('clinic.edit'); return saveOrg(null, body); }
   if (path === '/users') return createUser(body);
+  if ((m = path.match(/^\/users\/(\d+)\/invite$/))) {
+    adminOnly();
+    const u = DATA['/users'].find((x) => x.id === Number(m[1]));
+    if (!u) throw new DemoError('员工不存在', null, 404);
+    if (!u.active) throw new DemoError('账号已停用，先恢复再发链接', null, 400);
+    return staffInvite(u, Boolean(body.email));
+  }
   if (path === '/documents') { need('step.work'); return upload(body); }
   if (path === '/cases') { need('client.edit'); return createCase(body); }
   if (path === '/donors') { need('donor.create'); return createDonor(body); }

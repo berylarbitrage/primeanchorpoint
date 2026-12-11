@@ -121,6 +121,12 @@
 - **同步给客户**：`client_updates(case_id, source, text, document_id, donor_id, donor_cycle_id, notified)`，客户在门户"进度"里看到。捐献者的文件归档时可以勾"同步给客户"，选这个周期匹配的客户案例（`linkedCases`）；勾了"附上文件"才把文件给客户看（`documents.shared_case_id`），否则客户只看到一句话。可以顺便邮件通知家里登记了邮箱的人。
 - **视频通话**：`meetings`（归属案例 / 捐献者 / 周期三选一）。配了 Zoom（Server-to-Server OAuth）就直接开会议并开云录制；Zoom 录完后回调 `/api/zoom/webhook`（验签名），下载文字记录（VTT）和聊天记录，转成"[时间] 说话人：内容"存成文件进沟通记录，配了 AI 再写一段中文摘要。没配 Zoom 时贴会议链接，通话后手动上传 .vtt 或粘贴文字，走同一套保存。会议进总日历"视频通话"一栏。
 
+### 3.8 员工邀请（migration 007）
+
+- `users` 加 `first_name / last_name / email`（邮箱不分大小写唯一），`display_name` 由姓名拼出来（中文姓在前，英文 First Last）。
+- `password_hash` 改成可空：管理员不再设初始密码。新建员工时生成一次性链接（`invite_token` 只存 sha256，3 天过期），发到员工邮箱；员工打开 `/join/<链接>` 设密码后直接登录。已开通的员工再发链接就是重设密码，设好后删掉他所有旧会话。
+- 改员工资料的接口不接受密码；停用账号时作废没用过的链接并踢下线。登录可以用用户名或邮箱。
+
 ## 4. 流程引擎
 
 ```

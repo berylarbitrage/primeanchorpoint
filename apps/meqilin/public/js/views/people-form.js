@@ -114,7 +114,7 @@ export function inviteModal(target, email, onChange) {
   });
 }
 
-function linkModal(r, onChange) {
+export function linkModal(r, onChange) {
   const { el } = modal({
     title: r.reset ? '重设密码链接已生成' : '邀请链接已生成', footer: false,
     body: `<div class="stack">

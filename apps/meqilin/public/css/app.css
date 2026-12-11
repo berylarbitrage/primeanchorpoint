@@ -476,3 +476,19 @@ pre.transcript { white-space: pre-wrap; max-height: 60vh; overflow: auto; backgr
 .updates { border-top: 1px solid var(--line); padding-top: 8px; display: grid; gap: 4px; }
 .update-row { display: flex; gap: 10px; align-items: baseline; font-size: 13.5px; }
 .update-row .muted { min-width: 44px; }
+
+/* 宽表格：横向滑动，单元格不折行 */
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.table-scroll .tbl { min-width: 1500px; }
+.table-scroll .tbl th, .table-scroll .tbl td { white-space: nowrap; }
+.portal-cell { gap: 4px; align-items: center; min-height: 22px; }
+/* 日历：监测 / 抽血 / B 超 */
+.ev.monitor { border-color: #5b9bb5; background: #e8f3f7; }
+.ev.monitor.done { border-color: #9bb7a8; background: #eef4f0; }
+.chip.on.monitor { background: #e8f3f7; border-color: #5b9bb5; }
+.cal-lanes .lane-name.monitor { border-left-color: #5b9bb5; }
+.ev .ev-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.ev .tzl { font-weight: 400; font-size: 11px; color: var(--ink-2); display: block; }
+.perm-matrix td:first-child { min-width: 300px; white-space: nowrap; }
+.ev .mdose { flex-wrap: nowrap; } .ev .mdose i, .ev .mdose .btn { flex: none; }
+.ev.monitor .mdose { display: block; }
