@@ -391,6 +391,27 @@ export async function seed() {
     recruit_status = CASE funnel_stage WHEN 'lead' THEN 'new' WHEN 'prescreen' THEN 'contacted' WHEN 'application' THEN 'full_app_submitted'
       WHEN 'interview' THEN 'screening' WHEN 'aspirant' THEN 'screening' ELSE CASE status WHEN 'Active Donor' THEN 'matched' ELSE 'active' END END
     WHERE kind = 'egg'`);
+  // 客户网站上的咨询（约会议）：员工"咨询"里能看到、转成客户
+  {
+    const { saveInquiry } = await import('../routes/inquiries.js');
+    const at = (days, hourBj) => { const d = new Date(Date.now() + days * 86400_000); d.setUTCHours(hourBj - 8, 0, 0, 0); return d.toISOString(); };
+    const asks = [
+      { name_zh: '周雨', en_first: 'Yu', en_last: 'Zhou', sex: 'F', country: 'CN', languages: ['zh'], wechat: 'zhouyu_demo', email: 'zhouyu@example.test', services: ['donor_egg_surrogacy'],
+        about: { age: 41, ivf_before: 'yes', frozen: 'none', start: '3m', note: '国内做过两次试管没成功，想了解捐卵加代孕的流程和时间。' },
+        meeting: { method: 'wechat', timezone: 'Asia/Shanghai', slots: [at(2, 20), at(3, 10)], any_time: false, topic: '捐卵 + 代孕流程和费用' } },
+      { en_first: 'Hannah', en_last: 'Brooks', sex: 'F', country: 'US', languages: ['en'], email: 'hannah.brooks@example.test', phone: '+1 619 555 0142', services: ['freeze', 'consult'],
+        about: { age: 34, ivf_before: 'no', frozen: 'none', start: '6m' },
+        meeting: { method: 'zoom', timezone: 'America/Los_Angeles', slots: [at(4, 2)], any_time: true, topic: 'Egg freezing timeline' } },
+      { en_first: 'Lucía', en_last: 'Ramírez', sex: 'F', country: 'MX', languages: ['es', 'en'], whatsapp: '+52 664 555 0199', services: ['own_egg_surrogacy'], status: 'contacted',
+        about: { age: 37, ivf_before: 'yes', frozen: 'embryos', start: 'asap', note: 'Tengo 3 embriones congelados en Tijuana.' },
+        meeting: { method: 'phone', timezone: 'America/Tijuana', slots: [], any_time: true, topic: 'Gestación subrogada con mis embriones' } },
+    ];
+    for (const a of asks) {
+      const { status, ...x } = a;
+      const r = await saveInquiry(undefined, { ...x, source: 'site' });
+      if (status) await query('UPDATE inquiries SET status=$2, staff_note=$3 WHERE id=$1', [r.id, status, 'WhatsApp 联系上了，等她发胚胎报告']);
+    }
+  }
   console.log('[seed] demo data ready · 登录：cs / meqilin2026（国内客服）  admin / meqilin2026（管理员）');
 }
 

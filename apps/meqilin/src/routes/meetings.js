@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import { ownerOf, hasOwner, directRecipients, sendNotice } from '../domain/mail.js';
 import { createZoomMeeting, verifyZoomSignature, urlValidation, downloadRecordingFile, downloadRecordingToFile, trashZoomRecording, vttToText } from '../domain/zoom.js';
 import { prefersChinese } from '../../public/js/intl.js';
+import { markScheduled } from './inquiries.js';
 
 export const router = Router();
 const bad = (res, msg, status = 400) => res.status(status).json({ error: msg });
@@ -59,6 +60,7 @@ router.post('/meetings', requirePerm('step.work'), async (req, res) => {
       [o.case_id, o.donor_id, o.donor_cycle_id, topic, WITH[b.with_whom] || (o.case_id ? 'client' : 'donor'), at, duration, tz, useZoom ? 'zoom' : 'manual',
         z.zoom_id, z.join_url, z.start_url, z.passcode, req.user.id], q);
     await audit(q, req.user.id, 'create', 'meetings', m.id, { topic, provider: m.provider });
+    if (m.case_id && m.with_whom === 'client') await markScheduled(q, m.case_id, m.id); // 客户约过会议的，咨询变"已约会议"
     return m;
   });
   res.json(row);

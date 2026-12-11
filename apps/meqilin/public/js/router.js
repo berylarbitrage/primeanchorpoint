@@ -1,10 +1,10 @@
-// 路由：正式环境用路径（/ivf/cases/12）；在线演示（window.MQ_DEMO）只能用 #ivf-cases-12。
+// 路由：正式环境用路径（/ivf/cases/12）；在线演示（window.MQ_DEMO）只能用 #ivf-cases-12。/ 和 /consult 是客户网站。
 const HASH = Boolean(window.MQ_DEMO);
 
 export function currentPath() {
   if (!HASH) return location.pathname;
   const h = location.hash.slice(1);
-  return h ? `/${h.split('-').join('/')}` : '/ivf';
+  return h ? `/${h.split('-').join('/')}` : '/'; // 没有 # 就是给客户看的网站首页
 }
 
 export const portal = () => (currentPath().startsWith('/donor') ? 'donor' : 'ivf');

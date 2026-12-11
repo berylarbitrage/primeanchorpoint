@@ -18,6 +18,7 @@ import { validateAddress } from '../domain/address.js';
 import { syncPersonReminders } from '../domain/wechat.js';
 import { normalizePerson, normalizeIdentity, langPair } from '../../public/js/validate.js';
 import { CASE_TYPES } from '../../public/js/categories.js';
+import { readAsk, saveInquiry } from './inquiries.js';
 
 export const router = Router();
 export const INVITE_DAYS = 7;
@@ -251,6 +252,39 @@ router.get('/documents/:id', need, async (req, res) => {
 router.post('/address/validate', need, async (req, res) => { res.json(await validateAddress(req.body || {})); });
 
 // 改自己的联系方式、地址、语言、提醒设置
+// 客户约会议：看自己案例上排好的会议（进会链接）和自己提过的请求；提一个新请求，客服确认时间后在案例上排会议
+router.get('/meetings', need, clientOnly, async (req, res) => {
+  const a = req.account;
+  const meetings = await many(
+    `SELECT m.id, m.topic, m.starts_at, m.duration_min, m.timezone, m.join_url, m.passcode, m.status, c.code AS case_code
+     FROM meetings m JOIN cases c ON c.id=m.case_id WHERE c.client_id=$1 AND m.with_whom='client' AND m.status <> 'cancelled'
+       AND m.starts_at > now() - interval '1 day' ORDER BY m.starts_at LIMIT 20`, [a.client_id]);
+  const requests = await many(
+    `SELECT i.id, i.ref, i.status, i.meeting, i.created_at FROM inquiries i WHERE i.client_id=$1 AND i.source='portal' AND i.person_id=$2
+     ORDER BY i.created_at DESC LIMIT 10`, [a.client_id, a.person_id]);
+  res.json({ meetings, requests });
+});
+
+router.post('/meeting-request', need, clientOnly, async (req, res) => {
+  const a = req.account;
+  const { meeting, error } = readAsk(req.body || {});
+  if (error) return bad(res, error === 'meeting_method' ? '请选会议方式' : '请选至少一个方便的时间，或勾"什么时候都行"');
+  if (!meeting.topic) return bad(res, '写一下想聊什么');
+  const pending = await one(`SELECT count(*)::int AS n FROM inquiries WHERE person_id=$1 AND source='portal' AND status IN ('new','contacted')`, [a.person_id]);
+  if (pending.n >= 3) return bad(res, '您已经有几个请求在等客服确认了，请稍等', 429);
+  const p = await one('SELECT * FROM client_people WHERE id=$1', [a.person_id]);
+  const c = await one(`SELECT id, case_type FROM cases WHERE client_id=$1 AND status NOT IN ('Closed','Withdrawn') ORDER BY opened_at DESC LIMIT 1`, [a.client_id]);
+  const row = await tx(async (q) => {
+    const r = await saveInquiry(q, {
+      source: 'portal', client_id: a.client_id, case_id: c?.id || null, person_id: a.person_id, name_zh: p.name_zh, en_first: p.en_first, en_last: p.en_last, sex: p.sex,
+      email: p.email, phone: p.phone, wechat: p.wechat, whatsapp: p.whatsapp, languages: p.languages || [], services: c ? [c.case_type] : ['consult'], about: {}, meeting,
+    });
+    await audit(q, null, 'create', 'inquiries', r.id, { source: 'portal', client_account: a.id });
+    return r;
+  });
+  res.json(row);
+});
+
 router.patch('/me', need, async (req, res) => {
   if (req.account.kind === 'donor') return donorPatchMe(req, res);
   const allowed = ['wechat', 'phone', 'whatsapp', 'email', 'address', 'language', 'languages', 'remind', 'remind_lead_min'];

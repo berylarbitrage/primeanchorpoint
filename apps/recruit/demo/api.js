@@ -379,7 +379,7 @@ on('GET', /^\/admin\/applications\/(\w+)$/, (_b, [pid]) => {
     timeline, account: u ? { email: u.email, activated_at: u.activated_at, setup_expires_at: u.setup_expires_at } : null,
     referrer: a.referral_code ? T.referrers.find((r) => r.code === a.referral_code) : null,
     progress: full ? progressOf(full, files.filter((f) => f.kind === 'photo').length) : null,
-    sync: { enabled: true, url: 'donor.meiqilin.com（演示：模拟）', pending: 0, last_error: null, last_sent: a.meqilin_synced_at },
+    sync: { enabled: true, url: 'ivf.meiqilin.com（演示：模拟）', pending: 0, last_error: null, last_sent: a.meqilin_synced_at },
     can: { edit: can(ME.role, 'edit'), delete: can(ME.role, 'delete') },
   });
 });

@@ -12,6 +12,8 @@ import { reminderText, groupDosesByDay, dayReminderText } from './med-text.js';
 import { looksLikeInstruction } from './mail-templates.js';
 import { parseInstructionRules } from './med-rules.js';
 import { simulatedReply } from './demo-replies.js';
+import { readAsk, readInquiry } from './inquiry-form.js';
+import { CASE_SERVICE_KEYS, INQUIRY_STATUS } from './services.js';
 
 // 演示：当作接了招募网站 donor.meiqilin.com（门户登录页、捐献者门户顶上显示回去的链接）
 const RECRUIT_URL = 'https://donor.meiqilin.com';
@@ -973,6 +975,22 @@ function portalApi(method, path, body) {
     return { ok: true };
   }
   if (path === '/portal/logout') { CLIENT = null; return { ok: true }; }
+  if (CLIENT && path === '/portal/meetings') {
+    const { client } = personById(CLIENT);
+    const ids = new Set(client.cases.map((c) => c.id));
+    return { meetings: MEETINGS.filter((x) => ids.has(x.case_id) && x.with_whom === 'client' && x.status !== 'cancelled').map((x) => ({ ...x, case_code: DATA[`/cases/${x.case_id}`]?.case.code })),
+      requests: INQUIRIES.filter((i) => i.source === 'portal' && i.person_id === CLIENT).slice(0, 10) };
+  }
+  if (CLIENT && path === '/portal/meeting-request' && method === 'POST') {
+    const { meeting, error } = readAsk(body);
+    if (error) throw new DemoError(error === 'meeting_method' ? '请选会议方式' : '请选至少一个方便的时间，或勾"什么时候都行"', null, 400);
+    if (!meeting.topic) throw new DemoError('写一下想聊什么', null, 400);
+    const { person: p, client } = personById(CLIENT);
+    const c = client.cases.filter((x) => !['Closed', 'Withdrawn'].includes(x.status)).at(-1);
+    const r = addInquiry({ source: 'portal', client_id: client.id, client_code: client.code, case_id: c?.id || null, case_code: c?.code || null, person_id: CLIENT,
+      name_zh: p.name_zh, en_first: p.en_first, en_last: p.en_last, email: p.email, phone: p.phone, wechat: p.wechat, languages: p.languages || [], services: c ? [c.case_type] : ['consult'], meeting });
+    return { id: r.id, ref: r.ref, status: r.status };
+  }
   const who = CLIENT && ACCOUNTS.get(CLIENT)?.active ? personById(CLIENT) : null;
   const account = who && { id: CLIENT, login: ACCOUNTS.get(CLIENT).login, person_id: CLIENT, client_id: who.client.id, name_zh: who.person.name_zh, sex: who.person.sex, family_name: who.client.name_zh, client_code: who.client.code };
   if (path === '/portal/me' && method === 'GET') return { account, recruit_url: RECRUIT_URL };
@@ -1079,6 +1097,7 @@ async function extraApi(method, path, q, body) {
     const row = { id: nextId++, ...o, topic: body.topic.trim(), with_whom: body.with_whom || 'client', starts_at: body.starts_at, duration_min: Number(body.duration_min) || 30, timezone: body.timezone,
       provider: 'manual', join_url: body.join_url, passcode: body.passcode || null, status: 'scheduled', by_name: ME.display_name, created_at: nowIso() };
     MEETINGS.push(row); addMeetingEvent(row);
+    if (row.case_id && row.with_whom === 'client') markScheduled(row.case_id, row);
     return row;
   }
   if ((m = path.match(/^\/meetings\/(\d+)(\/invite|\/transcript|\/recording)?$/))) {
@@ -1245,15 +1264,71 @@ function filterList(rows, q, fields) {
   }));
 }
 
+// ───────── 客户网站的咨询、约会议（和后端 src/routes/inquiries.js 一样的规则） ─────────
+const INQUIRIES = DATA['/inquiries']?.inquiries || [];
+const newRef = () => `Q-${Math.random().toString(16).slice(2, 8).toUpperCase().padEnd(6, '0')}`;
+function addInquiry(x) {
+  const row = { id: nextId++, ref: newRef(), status: 'new', staff_note: null, meeting_id: null, meeting_at: null, created_at: nowIso(), updated_at: nowIso(),
+    client_id: null, case_id: null, person_id: null, client_code: null, case_code: null, languages: [], services: [], about: {}, ...x };
+  INQUIRIES.unshift(row);
+  return row;
+}
+function publicInquiry(b) {
+  if (String(b.website || '').trim()) return { ok: true, ref: newRef() };
+  const { inquiry, error } = readInquiry(b);
+  if (error) throw new DemoError(error, null, 400);
+  const r = addInquiry({ ...inquiry, source: 'site' });
+  pushUpdate('ivf', r.ref, { step: `客户网站来了新咨询（${inquiry.name_zh || `${inquiry.en_first} ${inquiry.en_last}`}），想约会议` });
+  return { ok: true, ref: r.ref };
+}
+function inquiriesApi(method, path, body) {
+  let m;
+  const mask = (r) => (can('client.contact') ? r : { ...r, email: r.email && '***', phone: r.phone && '***', wechat: r.wechat && '***', whatsapp: r.whatsapp && '***' });
+  if (path === '/inquiries' && method === 'GET') {
+    const counts = {};
+    for (const i of INQUIRIES) counts[i.status] = (counts[i.status] || 0) + 1;
+    return { inquiries: [...INQUIRIES].sort((a, b) => (b.status === 'new') - (a.status === 'new') || b.created_at.localeCompare(a.created_at)).map(mask), counts };
+  }
+  if (!(m = path.match(/^\/inquiries\/(\d+)(\/convert)?$/))) return undefined;
+  const i = INQUIRIES.find((x) => x.id === Number(m[1]));
+  if (!i) throw new DemoError('不存在', null, 404);
+  if (!m[2] && method === 'PATCH') {
+    if (!can('client.edit') && !can('step.work')) throw new DemoError('没有这项权限，请找管理员开通', null, 403);
+    if (body.status !== undefined) { if (!INQUIRY_STATUS[body.status] || body.status === 'converted') throw new DemoError('状态不对', null, 400); i.status = body.status; }
+    if (body.staff_note !== undefined) i.staff_note = String(body.staff_note).trim() || null;
+    i.handled_by_name = ME.display_name; i.updated_at = nowIso();
+    return { id: i.id, status: i.status };
+  }
+  if (m[2] && method === 'POST') {
+    need('client.edit');
+    if (i.case_id) throw new DemoError('已经有案例了', null, 409);
+    const caseType = CASE_SERVICE_KEYS.includes(body.case_type) ? body.case_type : i.services.find((k) => CASE_SERVICE_KEYS.includes(k));
+    if (!caseType) throw new DemoError('请选案例类型', null, 400);
+    const c = createCase({ case_type: caseType, settings: {}, source: '官网咨询', country: i.country || 'CN', language: i.languages[0] || 'zh', client_id: i.client_id || undefined,
+      people: [{ name_zh: i.name_zh || `${i.en_first} ${i.en_last}`, sex: i.sex, en_first: i.en_first, en_last: i.en_last, email: i.email, phone: i.phone, wechat: i.wechat, whatsapp: i.whatsapp }] });
+    const detail = DATA[`/cases/${c.id}`];
+    Object.assign(i, { case_id: c.id, case_code: c.code, client_id: detail.case.client_id, client_code: detail.case.client_code, status: i.status === 'scheduled' ? 'scheduled' : 'converted', handled_by_name: ME.display_name });
+    return { case_id: c.id, case_code: c.code, client_id: detail.case.client_id };
+  }
+  return undefined;
+}
+// 案例上排了和客户的会议：这个案例还在等的咨询变"已约会议"
+function markScheduled(caseId, meeting) {
+  for (const i of INQUIRIES) if (i.case_id === caseId && ['new', 'contacted', 'converted'].includes(i.status) && !i.meeting_id) Object.assign(i, { status: 'scheduled', meeting_id: meeting.id, meeting_at: meeting.starts_at });
+}
+
 async function handle(method, url, body) {
   const [path, qs] = url.split('?');
   let m;
   const q = Object.fromEntries(new URLSearchParams(qs || ''));
   if (path.startsWith('/portal/')) { const hit = donorPortalApi(method, path, body); return hit !== undefined ? hit : portalApi(method, path, body); }
+  if (path === '/public/inquiries' && method === 'POST') return publicInquiry(body);
   if (path === '/login') return login(body);
   if ((m = path.match(/^\/staff-invite\/(.+)$/))) return staffJoin(method, decodeURIComponent(m[1]), body);
   if (path === '/me') return { user: ME, portal: portal(), links: { recruit: true } }; // 演示：当作接了招募网站（点了只提示）
   if (!ME) throw new DemoError('请先登录', null, 401);
+  const inqHit = inquiriesApi(method, path, body);
+  if (inqHit !== undefined) return inqHit;
   const extraHit = await extraApi(method, path, q, body);
   if (extraHit !== undefined) return extraHit;
   const mailHit = handleMail(method, path, q, body);

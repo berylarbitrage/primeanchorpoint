@@ -36,32 +36,39 @@ router.get('/cases', async (req, res) => {
 
 // ───────── 新建客户 + 案例 ─────────
 router.post('/cases', requirePerm('client.edit'), async (req, res) => {
-  const { source, case_type, settings = {}, clinic_id, client_id } = req.body || {};
-  if (!CASE_TYPES[case_type]) return res.status(400).json({ error: '请选案例类型' });
+  const out = await createCase(req.body || {}, req.user);
+  if (out.error) return res.status(400).json({ error: out.error });
+  res.json(out.case);
+});
+
+/** 建案例（新家庭顺便建客户和家庭成员）。q 给了就在同一个事务里做（咨询转客户要一起写）。返回 { case } 或 { error } */
+export async function createCase(body, user, q0 = null) {
+  const { source, case_type, settings = {}, clinic_id, client_id } = body;
+  if (!CASE_TYPES[case_type]) return { error: '请选案例类型' };
   // 新家庭：people = 家庭成员（一人或两人，各自的称呼、联系方式）；老客户再开一个案例：传 client_id
   const people = [];
   if (!client_id) {
-    const raw = Array.isArray(req.body.people) && req.body.people.length ? req.body.people
-      : String(req.body.name_zh || '').split(/\s*&\s*/).filter(Boolean).map((n, i) => ({ name_zh: n, ...(i === 0 ? { wechat: req.body.wechat, phone: req.body.phone, email: req.body.email } : {}) }));
+    const raw = Array.isArray(body.people) && body.people.length ? body.people
+      : String(body.name_zh || '').split(/\s*&\s*/).filter(Boolean).map((n, i) => ({ name_zh: n, ...(i === 0 ? { wechat: body.wechat, phone: body.phone, email: body.email } : {}) }));
     for (const p of raw.filter((x) => String(x.name_zh || '').trim())) {
-      const { person, error } = normalizePerson(p, true, countryCode(req.body.country) || 'CN');
-      if (error) return res.status(400).json({ error });
+      const { person, error } = normalizePerson(p, true, countryCode(body.country) || 'CN');
+      if (error) return { error };
       people.push(person);
     }
-    if (!people.length) return res.status(400).json({ error: '至少填一位家庭成员的称呼' });
+    if (!people.length) return { error: '至少填一位家庭成员的称呼' };
   }
-  const c = await tx(async (q) => {
+  const run = async (q) => {
     let client;
     if (client_id) {
       client = await one('SELECT * FROM clients WHERE id=$1', [Number(client_id)], q);
       if (!client) throw new WorkflowError('客户不存在');
     } else {
-      const familyName = String(req.body.family_name || '').trim() || people.map((p) => p.name_zh).join(' & ');
-      const country = countryCode(req.body.country) || people.find((p) => p.address)?.address.country || 'CN';
-      const { language, languages } = langPair(req.body, 'zh');
+      const familyName = String(body.family_name || '').trim() || people.map((p) => p.name_zh).join(' & ');
+      const country = countryCode(body.country) || people.find((p) => p.address)?.address.country || 'CN';
+      const { language, languages } = langPair(body, 'zh');
       client = await one(
         `INSERT INTO clients(code, name_zh, name_en, country, language, languages, source, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-        [await nextCode(q, 'client', country), familyName, people.map((p) => p.name_en).filter(Boolean).join(' & ') || null, country, language, languages, source || null, req.user.id], q);
+        [await nextCode(q, 'client', country), familyName, people.map((p) => p.name_en).filter(Boolean).join(' & ') || null, country, language, languages, source || null, user.id], q);
       for (const [i, p] of people.entries()) {
         if (p.address) p.address = JSON.stringify(p.address);
         const cols = Object.keys(p);
@@ -75,13 +82,13 @@ router.post('/cases', requirePerm('client.edit'), async (req, res) => {
     const created = await one(
       `INSERT INTO cases(code, client_id, case_type, template_id, settings, clinic_id, owner_id, current_stage)
        VALUES ($1,$2,$3,$4,$5,$6,$7,'consult') RETURNING *`,
-      [code, client.id, case_type, template.id, JSON.stringify(settings), clinic_id || null, req.user.id], q);
+      [code, client.id, case_type, template.id, JSON.stringify(settings), clinic_id || null, user.id], q);
     await instantiate(q, { subject: 'case', id: created.id, template, settings });
-    await audit(q, req.user.id, 'create', 'cases', created.id, { code: created.code, case_type });
+    await audit(q, user.id, 'create', 'cases', created.id, { code: created.code, case_type });
     return created;
-  });
-  res.json(c);
-});
+  };
+  return { case: q0 ? await run(q0) : await tx(run) };
+}
 
 // ───────── 案例详情 ─────────
 router.get('/cases/:id', async (req, res) => {

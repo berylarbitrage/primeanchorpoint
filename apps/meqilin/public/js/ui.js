@@ -77,3 +77,12 @@ export function pickFile(accept = '') {
 }
 
 export const opts = (map, sel) => Object.entries(map).map(([k, v]) => `<option value="${esc(k)}"${k === sel ? ' selected' : ''}>${esc(v)}</option>`).join('');
+
+/** 某个时区的本地时间（2026-12-16T09:30）→ ISO（UTC） */
+export function zonedToIso(local, tz) {
+  const guess = new Date(`${local}:00Z`);
+  const g = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    .formatToParts(guess).map((x) => [x.type, x.value]));
+  const asUtc = Date.UTC(+g.year, +g.month - 1, +g.day, +g.hour, +g.minute);
+  return new Date(guess.getTime() - (asUtc - guess.getTime())).toISOString();
+}

@@ -109,11 +109,16 @@ export async function newCaseModal(ctx, client = null) {
 // ───────── 案例详情 ─────────
 const FLOW = ['Lead', 'Client', 'Matched', 'Pregnant', 'Delivered', 'Baby Home', 'Closed'];
 
+// 从别处进案例时直接打开某个标签（咨询里点"去排会议"→ 视频通话）
+let nextTab = null;
+export const openCaseTab = (t) => { nextTab = t; };
+
 export async function renderDetail(view, [id], ctx, keep = {}) {
   const d = await api.get(`/cases/${id}`);
   const c = d.case;
   ctx.crumbs('ivf.meqilin', '<a href="/ivf/cases">案例看板</a>', esc(c.code));
-  let tab = keep.tab || 'flow';
+  let tab = keep.tab || nextTab || 'flow';
+  nextTab = null;
   const flow = c.case_type === 'freeze' ? ['Lead', 'Client', 'Closed'] : FLOW;
   const curIdx = flow.indexOf(c.status);
   const next = d.steps.find((s) => s.status === 'todo');

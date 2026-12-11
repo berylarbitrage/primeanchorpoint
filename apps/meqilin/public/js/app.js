@@ -10,12 +10,13 @@ import * as admin from './views/admin.js';
 import * as clients from './views/clients.js';
 import * as clinics from './views/clinics.js';
 import * as staff from './views/staff.js';
+import * as inquiries from './views/inquiries.js';
 import { setMe } from './session.js';
 import { ROLES } from './categories.js';
 
 const NAV = {
   ivf: [
-    ['', '◈', '工作台'], ['cases', '▤', '案例看板'], ['clients', '☷', '全部客户'], ['catalog', '❖', '捐献者目录'], ['calendar', '▦', '日历'],
+    ['', '◈', '工作台'], ['inquiries', '✉', '咨询'], ['cases', '▤', '案例看板'], ['clients', '☷', '全部客户'], ['catalog', '❖', '捐献者目录'], ['calendar', '▦', '日历'],
     ['sep', '', '管理'], ['clinics', '✚', '对接诊所'], ['unfiled', '⊡', '待归档'], ['board', '◎', '缺件看板'], ['staff', '⚿', '员工与权限', 'admin'],
   ],
   donor: [
@@ -41,6 +42,7 @@ const ROUTES = [
   [/^clinics$/, clinics.renderList],
   [/^clinics\/(\d+)$/, clinics.renderDetail],
   [/^staff$/, staff.render],
+  [/^inquiries$/, inquiries.render],
 ];
 
 let me = null;
@@ -56,6 +58,7 @@ document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href^="/"]');
   if (!a || e.metaKey || e.ctrlKey) return;
   // 跳到招募网站并直接登录（整页跳转，交给浏览器）；在线演示没有另一边，只提示
+  if (a.closest('.site') && a.hasAttribute('data-jump')) return; // 客户网站里的页内跳转自己处理
   if (a.hasAttribute('data-sso')) { if (window.MQ_DEMO) { e.preventDefault(); toast('演示版：正式环境点这里会直接登录招募后台（donor.meiqilin.com/admin），不用再输密码'); } return; }
   e.preventDefault();
   const href = a.getAttribute('href');
@@ -114,10 +117,10 @@ function loginPage() {
   <div class="login">
     <div class="art">
       <div class="row">${logo.replace('class="logo"', 'class="logo" style="width:44px;height:44px"')}<div><div style="font-family:var(--serif);font-size:22px;letter-spacing:.14em">美麒麟</div><div class="tag">MEQILIN</div></div></div>
-      <div><div class="tag">${p === 'ivf' ? 'IVF.MEQILIN.COM' : 'DONOR.MEQILIN.COM'}</div>
+      <div><div class="tag">${p === 'ivf' ? 'IVF.MEIQILIN.COM' : 'IVF.MEIQILIN.COM/DONOR'}</div>
         <h1>${p === 'ivf' ? '客户档案门户' : '捐献者门户'}</h1>
         <p>${p === 'ivf' ? '每个客户一份档案，文件和沟通放在对应的位置。国内客服和美国团队看到的是同一份最新信息。' : '招募、建档、捐卵和捐精周期。和客户案例按编号联动，每件事只录一次。'}</p></div>
-      <div class="small" style="opacity:.5">内部系统 · 仅限员工使用</div>
+      <div class="small" style="opacity:.5">内部系统 · 仅限员工使用 · <a href="/" style="color:inherit;text-decoration:underline">客户网站</a></div>
     </div>
     <form id="login-form" class="stack">
       <div><div class="eyebrow">Staff Sign-in</div><h2>员工登录</h2><div class="muted small">演示账号（密码都是 meqilin2026）：admin 管理员 · cs 国内客服 · cs2 新客服（权限少）</div></div>
@@ -172,6 +175,8 @@ export async function route() {
   if (currentPath().startsWith('/portal')) {
     try { return await (await import('./views/portal.js')).render(); } catch (err) { document.getElementById('root').innerHTML = `<div class="notice red" style="margin:40px">${esc(err.message)}</div>`; return; }
   }
+  // 给客户看的网站：/ 服务介绍、/consult 填信息约会议
+  if (/^\/(consult(\/.*)?)?$/.test(currentPath())) return (await import('./views/site.js')).render();
   // 员工邀请 / 重设密码链接：/join/<链接>
   const j = currentPath().match(/^\/join\/(.+)$/);
   if (j) return joinPage(window.MQ_DEMO ? j[1].replaceAll('/', '-') : j[1]);

@@ -16,6 +16,7 @@ import { router as mailRoutes, inboundRouter } from './src/routes/mail.js';
 import { router as meetingRoutes, zoomWebhook } from './src/routes/meetings.js';
 import { router as recruitRoutes } from './src/routes/recruit.js';
 import { router as portalRoutes } from './src/routes/portal.js';
+import { router as inquiryRoutes, publicRouter as inquiryPublic } from './src/routes/inquiries.js';
 import { seed } from './src/db/seed.js';
 import { sendDueReminders, wechatMode } from './src/domain/wechat.js';
 import { flushRecruitOutbox } from './src/domain/recruit-sync.js';
@@ -32,13 +33,13 @@ app.use(detectPortal, loadUser);
 
 // 客户门户：客户自己的会话，不经过员工登录
 app.use('/api/portal', portalRoutes);
-app.use('/api', authRoutes, inboundRouter, zoomWebhook, staffInviteRoutes, recruitRoutes);
-app.use('/api', requireUser, caseRoutes, donorRoutes, dashRoutes, clientRoutes, orgRoutes, staffRoutes, mailRoutes, meetingRoutes);
+app.use('/api', authRoutes, inboundRouter, zoomWebhook, staffInviteRoutes, recruitRoutes, inquiryPublic);
+app.use('/api', requireUser, caseRoutes, donorRoutes, dashRoutes, clientRoutes, orgRoutes, staffRoutes, mailRoutes, meetingRoutes, inquiryRoutes);
 app.use('/api', (_req, res) => res.status(404).json({ error: '接口不存在' }));
 
-// 前端：同一个单页，按门户显示不同菜单
+// 前端：同一个单页。/ 和 /consult 是给客户看的网站（服务、约会议），/ivf、/donor 是员工系统，/portal 是客户 / 捐献者门户
 app.use(express.static(config.publicDir, { index: false }));
-app.get(['/', '/ivf', '/ivf/*rest', '/donor', '/donor/*rest', '/portal', '/portal/*rest', '/join/*rest'], (_req, res) =>
+app.get(['/', '/consult', '/consult/*rest', '/ivf', '/ivf/*rest', '/donor', '/donor/*rest', '/portal', '/portal/*rest', '/join/*rest'], (_req, res) =>
   res.sendFile(path.join(config.publicDir, 'index.html')));
 
 // 统一错误：业务规则错误（如缺文件、关卡未过）返回 409 和中文提示

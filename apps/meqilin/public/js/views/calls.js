@@ -1,7 +1,7 @@
 // 视频通话（Zoom）+ 给客户看的进展。案例页、捐献者页、周期页都用。
 import { api } from '../api.js';
 import { can } from '../session.js';
-import { esc, fmt, toast, modal, TZ_NAME, pickFile } from '../ui.js';
+import { esc, fmt, toast, modal, TZ_NAME, pickFile, zonedToIso } from '../ui.js';
 import { copy } from './people-form.js';
 
 const WITH = { client: '客户', donor: '捐献者', clinic: '诊所', other: '其他' };
@@ -10,15 +10,10 @@ const ZONES = ['Asia/Shanghai', 'America/Los_Angeles', 'America/Tijuana'];
 const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v)).toString();
 
 /** "2026-12-14T20:00" 在 tz 当地 → ISO */
-export function zonedToIso(local, tz) {
-  const guess = new Date(`${local}:00Z`);
-  const g = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-    .formatToParts(guess).map((x) => [x.type, x.value]));
-  const asUtc = Date.UTC(+g.year, +g.month - 1, +g.day, +g.hour, +g.minute);
-  return new Date(guess.getTime() - (asUtc - guess.getTime())).toISOString();
-}
 const when = (m) => `${TZ_NAME[m.timezone] || m.timezone} ${fmt(m.starts_at, m.timezone)}${m.timezone !== 'Asia/Shanghai' ? ` · 北京 ${fmt(m.starts_at, 'Asia/Shanghai', { week: false })}` : ''}`;
 const inviteText = (m) => `【美麒麟视频通话】${m.topic}\n时间：${when(m)}（${m.duration_min} 分钟）\n链接：${m.join_url}${m.passcode ? `\n密码：${m.passcode}` : ''}\n\nMeQilin video call: ${m.topic}\n${new Date(m.starts_at).toLocaleString('en-US', { timeZone: m.timezone, dateStyle: 'medium', timeStyle: 'short' })} (${m.timezone})\nJoin: ${m.join_url}${m.passcode ? `\nPasscode: ${m.passcode}` : ''}\n\n通话会录像并自动生成文字记录 / The call is recorded and transcribed.`;
+
+export { zonedToIso };
 
 export async function renderCallsPanel(el, owner) {
   const r = await api.get(`/meetings?${qs(owner)}`);
