@@ -16,7 +16,7 @@ export const DOC_EN = {
   携带者筛查: 'Carrier screening', 诊所知情同意书: 'Clinic consent forms', 面诊记录: 'Consultation notes', 预约结果: 'Appointment results', 首次产检记录: 'First OB visit record',
   出院文件: 'Discharge documents', 出生通知: 'Birth notification', 签好的文件: 'Signed documents', 合同: 'Contract', 收据: 'Receipt',
   咨询记录中文摘要: 'Consultation summary', 报价单: 'Quote', 机构协议: 'Agency agreement', 价格单: 'Price list', 电汇凭证: 'Wire transfer receipt',
-  护照或身份证件: 'Passport or ID', 机票: 'Flight itinerary', 酒店确认: 'Hotel confirmation', 精子库捐献者资料: 'Sperm bank donor profile',
+  护照或身份证件: 'Passport or ID', 机票: 'Flight itinerary', 酒店确认: 'Hotel confirmation', '捐精者资料（自己招募的或精子库）': 'Sperm donor profile (our own or sperm bank)', '精子库购买确认或取精安排': 'Sperm bank purchase confirmation or collection schedule', 精子库捐献者资料: 'Sperm bank donor profile',
   购买确认: 'Purchase confirmation', 代母偏好表: 'Surrogate preference form', 合作方的代母资料: 'Surrogate profile from partner agency',
   匹配通话记录: 'Match call notes', '代孕第 1 期电汇凭证': 'Surrogacy installment 1 wire receipt', 背景调查: 'Background check',
   代孕合同: 'Gestational carrier agreement', 健康险保单: 'Health insurance policy', 人寿险保单: 'Life insurance policy', 信托回执: 'Escrow receipt',

@@ -50,7 +50,7 @@ export const caseModules = {
   dad_tests: [
     { key: 'dad_tests', stage: 'testing', name: '准爸爸检查', role: 'ip', who: 'M', docs: [d('ip_tests', '传染病'), d('ip_tests', '精液分析')],
       when: { sperm_source: 'partner' } },
-    { key: 'donor_sperm', stage: 'testing', name: '选用捐精', role: 'ip', docs: [d('donor', '精子库捐献者资料'), d('donor', '购买确认')],
+    { key: 'donor_sperm', stage: 'testing', name: '选用捐精', role: 'ip', docs: [d('donor', '捐精者资料（自己招募的或精子库）'), d('donor', '精子库购买确认或取精安排')],
       when: { sperm_source: 'donor' } },
   ],
   retrieval: [
