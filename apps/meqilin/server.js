@@ -18,6 +18,7 @@ import { router as gbcRoutes } from './src/routes/gbc.js';
 import { router as portalRoutes } from './src/routes/portal.js';
 import { seed } from './src/db/seed.js';
 import { sendDueReminders, wechatMode } from './src/domain/wechat.js';
+import { flushGbcOutbox } from './src/domain/gbc-sync.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -52,3 +53,5 @@ if (!(await one('SELECT 1 FROM users LIMIT 1'))) await seed();
 app.listen(config.port, () => console.log(`MeQilin portal on http://localhost:${config.port}/ivf  ·  /donor  ·  微信提醒：${wechatMode() === 'wecom' ? '企业微信自动发' : '工作台手动发'}`));
 // 打针提醒：每分钟看一次有没有到点要发的（只有接了企业微信才自动发）
 setInterval(() => sendDueReminders().catch((e) => console.warn('[wechat]', e.message)), 60_000).unref();
+// 推回 GBC 的状态：失败的定时重试
+setInterval(() => flushGbcOutbox().catch((e) => console.warn('[gbc]', e.message)), 60_000).unref();

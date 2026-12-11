@@ -1,0 +1,22 @@
+{
+  "name": "gbc-club",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GBC 捐献者招募网站 + 申请人门户 + 招募后台，和美麒麟内部门户双向同步",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "seed": "node src/db/seed.js --reset",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.3.16",
+    "express": "^5.3.0",
+    "multer": "^2.5.0",
+    "nodemailer": "^10.6.6",
+    "pg": "^8.23.1"
+  }
+}

@@ -9,6 +9,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'meqilin-gbc-'));
 process.env.DATA_DIR = dir;
 process.env.MQ_AI = 'off';
 process.env.GBC_SYNC_SECRET = 'gbc-test-secret';
+process.env.GBC_SITE_URL = 'http://127.0.0.1:1'; // 测试里改成本地假的 GBC
 delete process.env.DATABASE_URL;
 
 const express = (await import('express')).default;
@@ -16,17 +17,28 @@ const { migrate, one, close } = await import('../src/db/index.js');
 const { seed } = await import('../src/db/seed.js');
 const { router, signGbc } = await import('../src/routes/gbc.js');
 const { gbcTarget } = await import('../public/js/gbc.js');
+const { config } = await import('../src/config.js');
+const { queueGbcPush, flushGbcOutbox } = await import('../src/domain/gbc-sync.js');
+const crypto = await import('node:crypto');
+const got = []; // 假 GBC 收到的推送
 
 let server, base;
 before(async () => {
   await migrate();
   await seed();
   const app = express();
-  app.use('/api/integrations', express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } }));
+  app.use(['/api/integrations', '/gbc/api/integrations'], express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } }));
   app.use('/api', router);
+  app.post('/gbc/api/integrations/meqilin/donors', (req, res) => {
+    const ts = req.headers['x-gbc-timestamp'];
+    const want = 'sha256=' + crypto.createHmac('sha256', 'gbc-test-secret').update(`${ts}.${req.rawBody}`).digest('hex');
+    if (req.headers['x-gbc-signature'] !== want) return res.status(401).end();
+    got.push(req.body); res.json({ ok: true });
+  });
   app.use((err, _req, res, _next) => { console.error(err); res.status(500).json({ error: err.message }); });
   await new Promise((r) => { server = app.listen(0, r); });
   base = `http://127.0.0.1:${server.address().port}`;
+  config.gbc.url = `${base}/gbc`;
 });
 after(async () => { server?.close(); await close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
@@ -74,4 +86,23 @@ test('GBC 推申请：签名不对拒绝；新预审建档；状态推进；同�
   assert.equal(r3.body.results[0].status, 'Disqualified');
   const bad = await push(app({ id: 'x2', status: 'bogus' }));
   assert.match(bad.body.results[0].error, /不认识的状态/);
+});
+
+test('美麒麟 → GBC：状态变了推回去（签名），只推从 GBC 来的；推不出去会重试', async () => {
+  const d = await one(`SELECT id, code FROM donors WHERE gbc_application_id IS NOT NULL ORDER BY id LIMIT 1`);
+  await one(`UPDATE donors SET status='Candidate' WHERE id=$1 RETURNING id`, [d.id]);
+  await queueGbcPush(null, d.id);
+  await flushGbcOutbox();
+  const p = got.at(-1);
+  assert.equal(p.meqilin_code, d.code);
+  assert.equal(p.gbc_status, 'active');
+  const plain = await one(`SELECT id FROM donors WHERE gbc_application_id IS NULL LIMIT 1`);
+  const before = got.length;
+  await queueGbcPush(null, plain.id); await flushGbcOutbox();
+  assert.equal(got.length, before, '不是 GBC 来的不推');
+  config.gbc.url = 'http://127.0.0.1:1/x';
+  await queueGbcPush(null, d.id); await flushGbcOutbox();
+  const row = await one('SELECT * FROM gbc_outbox ORDER BY id DESC LIMIT 1');
+  assert.equal(row.sent_at, null);
+  assert.ok(row.last_error && row.attempts === 1, '记下失败，等着重试');
 });
