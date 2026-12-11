@@ -68,10 +68,10 @@ export async function renderMedsPanel(el, owner, { onChange } = {}) {
       <span class="pill ${d.kind === 'injection' ? 'gold' : d.kind === 'appointment' ? 'outline' : 'grey'}">${esc(KINDS[d.kind] || d.kind)}</span>
       <span class="mono small nowrap">${esc(d.at_time || '—')}</span>
       <div class="grow"><b>${esc(d.drug)}</b> ${esc(d.dose || '')} ${d.route ? `<span class="muted small">${esc(d.route)}</span>` : ''}${d.notes ? `<div class="small muted">${esc(d.notes)}</div>` : ''}
-        ${proofs.length ? `<div class="proofs">${proofs.map((f) => `<a href="/api/documents/${f.id}/download" target="_blank" title="${esc(f.file_name)}">${/^video/.test(f.mime) ? '🎬' : '📷'} ${f.by_client ? '客户上传' : '凭证'}</a>`).join('')}</div>` : ''}</div>
+        ${proofs.length ? `<div class="proofs">${proofs.map((f) => `<a href="/api/documents/${f.id}/download" target="_blank" title="${esc(f.file_name)}">${/^video/.test(f.mime) ? '▶' : '▣'} ${f.by_client ? '客户上传' : '凭证'}</a>`).join('')}</div>` : ''}</div>
       ${d.status === 'planned' ? remPill(d) : ''}
       ${proofs.length ? '<span class="pill green" title="有打针照片 / 视频">✓ 已上传凭证</span>' : d.status === 'done' ? `<span class="pill" title="${esc(d.done_by_client_name ? `客户 ${d.done_by_client_name}` : d.done_by_name || '')}">已打</span>` : d.status === 'missed' ? '<span class="pill red">漏打</span>' : ''}
-      ${can('step.work') ? `<span class="acts"><button class="btn sm ghost" data-proof="${d.id}" title="上传打针照片或视频；上传后自动记为已打">📷 上传</button>${d.status === 'planned' ? `<button class="btn sm ghost" data-dose="${d.id}" data-s="done">✓ 已打</button><button class="btn sm ghost" data-dose="${d.id}" data-s="missed">漏打</button>`
+      ${can('step.work') ? `<span class="acts"><button class="btn sm ghost" data-proof="${d.id}" title="上传打针照片或视频；上传后自动记为已打">⬆ 上传</button>${d.status === 'planned' ? `<button class="btn sm ghost" data-dose="${d.id}" data-s="done">✓ 已打</button><button class="btn sm ghost" data-dose="${d.id}" data-s="missed">漏打</button>`
         : `<button class="btn sm ghost" data-dose="${d.id}" data-s="planned">撤销</button>`}<button class="btn sm ghost" data-dose="${d.id}" data-s="delete" title="删除这一项">×</button></span>` : ''}
     </div>`;
   }

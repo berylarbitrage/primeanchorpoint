@@ -3,6 +3,7 @@ import { api } from '../api.js';
 import { can } from '../session.js';
 import { esc, dual, fmt, fmtDate, money, toast, modal, opts } from '../ui.js';
 import { DONOR_STATUS, CYCLE_STATUS, ALL_CATEGORIES } from '../categories.js';
+import { GBC_LABELS } from '../gbc.js';
 import { renderSteps, bindSteps } from './steps.js';
 import { renderMailPanel } from './mail.js';
 import { renderMedsPanel } from './meds.js';
@@ -44,16 +45,18 @@ export async function renderCatalog(view, _p, ctx) {
 }
 
 // ───────── 招募漏斗 ─────────
-const FUNNEL_COLS = [['lead', '线索 · 待预审'], ['application', '完整申请'], ['interview', '视频面试'], ['aspirant', 'Aspirant · 建档中'], ['candidate', 'Candidate · 已上架']];
+// 和 goodbeginningsclub 后台的状态一一对应（括号里是 GBC 的状态）
+const FUNNEL_COLS = [['lead', '预审（New / Contacted）'], ['application', '完整申请（Full app pending / submitted）'], ['interview', '视频面试（Screening）'], ['aspirant', 'Aspirant · 建档中'], ['candidate', 'Candidate（Active / Matched）']];
+export const gbcPill = (st) => (st ? `<span class="pill outline tiny" title="goodbeginningsclub 上的状态">GBC · ${esc(GBC_LABELS[st] || st)}</span>` : '');
 export async function renderFunnel(view, _p, ctx) {
   ctx.crumbs('donor.meqilin', '招募漏斗');
   const rows = await api.get('/funnel');
-  view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Recruiting</div><h1>招募漏斗</h1><div class="sub">线索 → 预审 → 完整申请 → 视频面试 → Aspirant → Candidate。捐卵和捐精共用一个漏斗。</div></div>
+  view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Recruiting</div><h1>招募漏斗</h1><div class="sub">线索 → 预审 → 完整申请 → 视频面试 → Aspirant → Candidate。和 goodbeginningsclub 同步：那边交预审、改状态，这边自动建档、往前推。</div></div>
     <div class="actions">${can('donor.create') ? '<button class="btn" id="new-donor">＋ 新线索</button>' : ''}</div></div>
     <div class="board">${FUNNEL_COLS.map(([k, name]) => {
       const list = rows.filter((r) => r.funnel_stage === k || (k === 'lead' && r.funnel_stage === 'prescreen'));
       return `<div class="col"><h3>${name}<span class="n">${list.length}</span></h3>${list.map((r) => `<div class="kcard" data-href="/donor/donors/${r.id}">
-        <div class="t"><span class="code">${esc(r.code)}</span>${kindPill(r.kind)}${dStatus(r.status)}</div>
+        <div class="t"><span class="code">${esc(r.code)}</span>${kindPill(r.kind)}${dStatus(r.status)}${gbcPill(r.gbc_status)}</div>
         <div class="nm">${esc(r.legal_name || '')} · ${esc(r.region || '')} · ${esc(r.profile.age || '')} 岁</div>
         <div class="nx">${r.next_step ? `下一步：${esc(r.next_step)}` : '<span class="muted">建档完成</span>'}</div></div>`).join('')}</div>`;
     }).join('')}</div>`;
@@ -66,7 +69,7 @@ export async function renderFunnel(view, _p, ctx) {
         <div class="field"><span>编号</span><div class="small muted" style="padding-top:8px">保存后生成 D-国家-日期-序号</div></div></div>
         <div class="small muted">真实身份只有捐献者团队能看；客户只看到编号和去身份化资料。地址的国家决定编号里的国家代码。</div>
         ${identityFields({}, 'US', 'en')}
-        <div class="muted small">第二期：网站申请表提交后直接生成线索，不用手抄。</div></div>`,
+        <div class="muted small">goodbeginningsclub 上交的预审会自动进来，不用手抄；这里只建网站以外来的线索。</div></div>`,
       onSubmit: async (f) => {
         const idn = readIdentity(f);
         if (!idn.first_name.trim() || !idn.last_name.trim()) { toast('名和姓都要填', true); return false; }
@@ -113,7 +116,7 @@ export async function renderDonor(view, [id], ctx) {
   <div class="card" style="margin-bottom:18px"><div class="summary">
     <div class="who"><div class="eyebrow">${x.kind === 'egg' ? 'Egg Donor' : 'Sperm Donor'}</div><div class="code">${esc(x.code)}</div>
       <div class="name">${d.identity ? (d.identity.first_name ? `${esc(d.identity.first_name)} <b>${esc(d.identity.last_name || '')}</b>` : esc(d.identity.legal_name)) : '（身份不可见）'}</div><div class="small muted">${esc(x.region || '')} · 已完成 ${x.cycles_done} 个周期</div></div>
-    <div><div class="k">状态</div><div class="v">${dStatus(x.status)} ${x.proven ? '<span class="pill gold">Proven</span>' : ''}</div><div class="k" style="margin-top:10px">目录</div><div class="v small">${x.listed ? '已上架' : '未上架'}</div></div>
+    <div><div class="k">状态</div><div class="v">${dStatus(x.status)} ${gbcPill(x.gbc_status)} ${x.proven ? '<span class="pill gold">Proven</span>' : ''}</div><div class="k" style="margin-top:10px">目录</div><div class="v small">${x.listed ? '已上架' : '未上架'}</div></div>
     <div class="grow" style="grid-column: span 2"><div class="k">资料（客户看到的去身份化部分）</div><div class="attrs" style="margin-top:6px">${attrs(x.profile, x.kind)}</div></div>
     <div><div class="k">身份（敏感）${d.identity ? ' <button class="btn link sm" id="edit-identity">编辑</button>' : ''}</div><div class="v small">${d.identity ? [
       d.identity.phone && `<a href="tel:${esc(d.identity.phone.replace(/\s/g, ''))}">${esc(prettyPhone(d.identity.phone))}</a>`,
@@ -129,7 +132,7 @@ export async function renderDonor(view, [id], ctx) {
   <div class="stack"><div class="card"><div class="hd"><h2>周期历史</h2></div><div class="list">${d.cycles.length ? d.cycles.map((y) => `<a class="item click" href="/donor/cycles/${y.id}">
     <span class="code">${esc(y.code)}</span><div class="grow small">${y.match_target === 'ip' ? `IP 案例 ${esc(y.case_code)}` : y.match_target === 'bank' ? `蛋库 · ${esc(y.bank)}` : '入库'}<div class="muted">${fmtDate(String(y.opened_at).slice(0, 10))} 开始</div></div>
     <span class="pill ${y.status === 'Closed' ? '' : y.status === 'Cancelled' ? 'grey' : 'gold'}">${esc(CYCLE_STATUS[y.status])}</span></a>`).join('') : '<div class="empty">还没有周期</div>'}</div></div>
-    <div class="card"><div class="hd"><h2>文件</h2><span class="muted small">${d.docs.length}</span></div><div class="list">${d.docs.slice(0, 12).map((f) => `<a class="item click" href="/api/documents/${f.id}/download" target="_blank"><span class="mono grow small">${esc(f.file_name)}</span>${f.sensitive ? '🔒' : ''}</a>`).join('') || '<div class="empty">暂无</div>'}</div></div></div></div>`;
+    <div class="card"><div class="hd"><h2>文件</h2><span class="muted small">${d.docs.length}</span></div><div class="list">${d.docs.slice(0, 12).map((f) => `<a class="item click" href="/api/documents/${f.id}/download" target="_blank"><span class="mono grow small">${esc(f.file_name)}</span>${f.sensitive ? '<span class="pill red tiny">敏感</span>' : ''}</a>`).join('') || '<div class="empty">暂无</div>'}</div></div></div></div>`;
   root.insertAdjacentHTML('beforeend', panels());
   view.replaceChildren(root);
   bindSteps(root.querySelector('#steps'), { me: ctx.me, reload });

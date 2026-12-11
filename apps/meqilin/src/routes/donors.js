@@ -135,7 +135,7 @@ router.get('/cycles/:id', async (req, res) => {
 // 招募漏斗
 router.get('/funnel', async (req, res) => {
   res.json(await many(
-    `SELECT d.id, d.code, d.kind, d.status, d.funnel_stage, d.region, d.profile,
+    `SELECT d.id, d.code, d.kind, d.status, d.funnel_stage, d.region, d.profile, d.gbc_status,
             ${canSeeDonorIdentity(req.user) ? 'i.legal_name' : 'NULL'} AS legal_name, d.created_at,
             (SELECT s.name FROM steps s WHERE s.donor_id=d.id AND s.status='todo' ORDER BY s.seq LIMIT 1) AS next_step
      FROM donors d LEFT JOIN donor_identities i ON i.donor_id=d.id

@@ -119,7 +119,7 @@ function progress(h) {
       <span class="pill">${esc(STATUS_ZH[c.status] || c.status)}</span></div><div class="bd stack">
       <div class="small muted">${esc(c.clinic || '')} · 进度 ${done}/${steps.length}</div>
       ${c.updates?.length ? `<div class="updates"><b class="small">最新进展</b>${c.updates.slice(0, 8).map((u) => `<div class="update-row"><span class="muted small">${esc(fmtDate(u.created_at))}</span>
-        <span class="grow">${esc(u.text)}${u.document_id ? ` <a href="/api/portal/documents/${u.document_id}" target="_blank">📎 ${esc(u.file || '文件')}</a>` : ''}</span></div>`).join('')}</div>` : ''}<div class="progress"><i style="width:${steps.length ? (done / steps.length) * 100 : 0}%"></i></div>
+        <span class="grow">${esc(u.text)}${u.document_id ? ` <a href="/api/portal/documents/${u.document_id}" target="_blank">⎙ ${esc(u.file || '文件')}</a>` : ''}</span></div>`).join('')}</div>` : ''}<div class="progress"><i style="width:${steps.length ? (done / steps.length) * 100 : 0}%"></i></div>
       <div class="stack small">${stages.map((st) => { const ss = steps.filter((s) => s.stage === st); if (!ss.length) return ''; const dn = ss.filter((s) => s.status !== 'todo').length;
         return `<div class="row"><b style="min-width:80px">${esc(STAGE_ZH[st] || st)}</b><span class="grow muted">${ss.map((s) => `${s.status === 'done' ? '✓' : s.status === 'na' ? '–' : '○'} ${esc(s.name)}`).slice(0, 8).join('　')}</span><span class="pill ${dn === ss.length ? '' : 'grey'}">${dn}/${ss.length}</span></div>`; }).join('')}</div>
     </div></div>`;
@@ -132,9 +132,9 @@ function meds(pv, d, me, again) {
     ${groups.map((g) => `<div class="p-day ${g.day === d.today ? 'today' : ''}">${fmtDate(g.day)}${g.day === d.today ? ' · 今天' : ''}<span class="grow"></span>
         <button class="btn sm ghost" data-copy="${esc(g.key)}">⧉ 复制当天用药</button></div>
       ${g.doses.map((x) => `<div class="p-dose ${x.proofs?.length ? 'proof' : ''}"><div class="grow"><b>${esc(doseWhat(x))}</b><div class="small muted">${esc(doseWhen(x))}${x.notes ? ` · ${esc(x.notes)}` : ''}</div>
-          ${x.proofs?.length ? `<div class="small">${x.proofs.map((f) => `<a href="/api/portal/documents/${f.id}" target="_blank">${/^video/.test(f.mime) ? '🎬' : '📷'} 已上传</a>`).join(' ')}</div>` : ''}</div>
+          ${x.proofs?.length ? `<div class="small">${x.proofs.map((f) => `<a href="/api/portal/documents/${f.id}" target="_blank">${/^video/.test(f.mime) ? '▶' : '▣'} 已上传</a>`).join(' ')}</div>` : ''}</div>
         ${x.proofs?.length ? '<span class="pill green">✓ 已上传</span>' : x.status === 'done' ? '<span class="pill">已打</span>' : x.status === 'missed' ? '<span class="pill red">漏打</span>' : ''}
-        <button class="btn sm ${x.proofs?.length ? 'ghost' : ''}" data-up="${x.id}">📷 ${x.proofs?.length ? '再传' : '上传照片 / 视频'}</button></div>`).join('')}`).join('')
+        <button class="btn sm ${x.proofs?.length ? 'ghost' : ''}" data-up="${x.id}">⬆ ${x.proofs?.length ? '再传' : '上传照片 / 视频'}</button></div>`).join('')}`).join('')
       || '<div class="empty">还没有用药安排</div>'}</div>`;
   pv.onclick = async (e) => {
     const c = e.target.closest('[data-copy]'); const u = e.target.closest('[data-up]');

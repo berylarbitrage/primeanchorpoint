@@ -24,7 +24,7 @@ export const DOC_EN = {
   法院亲权令: 'Pre-birth / parentage order', 住宿确认: 'Lodging confirmation', 付款凭证: 'Payment receipt', 出生证认证副本: 'Certified birth certificate',
   海牙认证件: 'Apostilled documents', 宝宝护照: "Baby's passport", '最终对账单（余额为 0）': 'Final statement (zero balance)',
   发给客户的资料包: 'Client information package', 客户选择确认: 'Client selection confirmation', 预审问答: 'Pre-screening questionnaire',
-  申请表: 'Application form', 照片: 'Photos', 面试记录: 'Interview notes', '捐献者档案 PDF': 'Donor profile (PDF)', 身份证件: 'Photo ID',
+  申请表: 'Application form', 照片: 'Photos', 面试记录: 'Interview notes', 面试录像: 'Interview recording', '捐献者档案 PDF': 'Donor profile (PDF)', 身份证件: 'Photo ID',
   核实结果: 'Verification results', 资料和报价: 'Profile and quote', 匹配单: 'Match sheet', 酒店: 'Hotel booking', 打针视频: 'Injection training video',
   回访记录: 'Follow-up notes', 补偿付款凭证: 'Compensation payment receipt', 捐献协议: 'Donor agreement', 分配单: 'Allocation sheet',
 };

@@ -19,6 +19,12 @@ export const storage = {
     fs.mkdirSync(path.dirname(p), { recursive: true });
     fs.writeFileSync(p, buf);
   },
+  /** 大文件（录像）：从临时文件挪过去，不整个读进内存 */
+  async putFile(key, src) {
+    const p = path.join(this.dir, key);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    try { fs.renameSync(src, p); } catch { fs.copyFileSync(src, p); fs.rmSync(src, { force: true }); }
+  },
   stream(key) { return fs.createReadStream(path.join(this.dir, key)); },
 };
 
@@ -45,9 +51,10 @@ export async function stepPerson(q, step) {
 export async function saveDocument(q, user, { owner, code, category, label, file, summary, expiresOn, person = null }) {
   const filed = Boolean(category && ALL_CATEGORIES[category]);
   const name = standardName({ code, category: filed ? category : null, label, original: file.originalname, person: person?.name });
-  const sha = crypto.createHash('sha256').update(file.buffer).digest('hex');
+  // file.buffer（一般上传）或 file.path（录像这类大文件，multer 存在临时目录）
+  const sha = file.path ? await fileSha(file.path) : crypto.createHash('sha256').update(file.buffer).digest('hex');
   const key = `${code}/${Date.now()}-${sha.slice(0, 8)}${path.extname(file.originalname || '')}`;
-  await storage.put(key, file.buffer);
+  if (file.path) await storage.putFile(key, file.path); else await storage.put(key, file.buffer);
   const doc = await one(
     `INSERT INTO documents(case_id, donor_id, donor_cycle_id, step_id, category, label, file_name, original_name,
        storage_key, mime, size_bytes, sha256, sensitive, summary_zh, expires_on, status, uploaded_by, person_id)
@@ -60,6 +67,11 @@ export async function saveDocument(q, user, { owner, code, category, label, file
   await audit(q, user.id, 'upload', 'documents', doc.id, { file_name: name, step_id: owner.step_id });
   return doc;
 }
+
+const fileSha = (p) => new Promise((resolve, reject) => {
+  const h = crypto.createHash('sha256');
+  fs.createReadStream(p).on('data', (c) => h.update(c)).on('end', () => resolve(h.digest('hex'))).on('error', reject);
+});
 
 export async function logAccess(docId, userId, action) {
   await query('INSERT INTO document_access_log(document_id, user_id, action) VALUES ($1,$2,$3)', [docId, userId, action]);

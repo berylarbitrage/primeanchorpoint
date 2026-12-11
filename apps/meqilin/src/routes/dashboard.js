@@ -32,9 +32,10 @@ router.get('/dashboard', async (req, res) => {
   const [start, end] = beijingDayRange(today);
   const weekEnd = new Date(start.getTime() + 7 * 864e5);
   const ivf = req.portal === 'ivf';
-  const uploads = await uploadList(today);
+  // 捐献者门户只看捐献者的事：代孕 / 试管案例的东西一律不出现
+  const uploads = (await uploadList(today)).filter((u) => ivf || u.portal === 'donor');
   const [appts, payments, updates, closeout, counts] = await Promise.all([
-    many(`SELECT * FROM calendar_events WHERE at >= $1 AND at < $2 AND color IN ('client','donor','travel') ORDER BY at`, [start, weekEnd]),
+    many(`SELECT * FROM calendar_events WHERE at >= $1 AND at < $2 AND color IN ('client','donor','travel')${ivf ? '' : ' AND case_id IS NULL'} ORDER BY at`, [start, weekEnd]),
     many(`SELECT p.*, COALESCE(c.code, d.code) AS ref FROM payments p LEFT JOIN cases c ON c.id=p.case_id
           LEFT JOIN donor_cycles y ON y.id=p.donor_cycle_id LEFT JOIN donors d ON d.id=y.donor_id
           WHERE p.paid_on IS NULL AND p.due_on < $1::date + 14 AND ${ivf ? 'p.case_id IS NOT NULL' : 'p.donor_cycle_id IS NOT NULL'}
@@ -90,11 +91,12 @@ router.post('/closeout', async (req, res) => {
 });
 
 // 管理员看板：谁的档案没跟上
-router.get('/admin-board', async (_req, res) => {
+router.get('/admin-board', async (req, res) => {
+  const donorOnly = req.portal === 'donor';
   res.json(await many(
     `WITH todo AS (
        SELECT s.*, (SELECT array_agg(label) FROM documents x WHERE x.step_id=s.id) AS have FROM steps s
-       WHERE s.status='todo' AND s.mirror_of IS NULL AND s.due_at < now())
+       WHERE s.status='todo' AND s.mirror_of IS NULL AND s.due_at < now()${donorOnly ? ' AND s.case_id IS NULL' : ''})
      SELECT COALESCE(c.code, d.code, yd.code) AS ref, COALESCE(c.case_type, 'donor') AS kind,
             count(*)::int AS overdue_steps,
             sum((SELECT count(*) FROM jsonb_array_elements(t.def->'docs') e WHERE NOT (e->>'label' = ANY(COALESCE(t.have,'{}')))))::int AS missing_docs,
@@ -107,6 +109,7 @@ router.get('/admin-board', async (_req, res) => {
 
 // 日历：日程 + 付款 + 文件到期 + 出行（视图），再加上步骤截止（今日上传）
 router.get('/calendar', async (req, res) => {
+  const donorOnly = req.portal === 'donor'; // 捐献者门户：不出现任何代孕 / 试管案例的日程、付款、文件
   const from = new Date(req.query.from || Date.now() - 864e5);
   const to = new Date(req.query.to || Date.now() + 7 * 864e5);
   // 每条日程带上筛选要用的信息：哪家诊所、负责人、哪位家庭成员；打针的再带上药、剂量、状态、凭证
@@ -122,7 +125,7 @@ router.get('/calendar', async (req, res) => {
      LEFT JOIN organizations o ON o.id=COALESCE(c.clinic_id, y.clinic_id)
      LEFT JOIN users cu ON cu.id=c.owner_id LEFT JOIN users du ON du.id=dn.owner_id
      LEFT JOIN med_doses m ON e.id = 'med-'||m.id LEFT JOIN client_people p ON p.id=m.person_id
-     WHERE e.at >= $1 AND e.at < $2 ORDER BY e.at`, [from, to]);
+     WHERE e.at >= $1 AND e.at < $2${donorOnly ? ' AND e.case_id IS NULL' : ''} ORDER BY e.at`, [from, to]);
   // 视频通话（Zoom / 手动）也进日历
   const calls = await many(
     `SELECT 'call-'||mt.id AS id, mt.starts_at AS at, mt.timezone, 'call' AS color, COALESCE(c.code, d.code, yd.code) AS ref, mt.topic AS title, false AS key_day,
@@ -131,7 +134,7 @@ router.get('/calendar', async (req, res) => {
      FROM meetings mt LEFT JOIN cases c ON c.id=mt.case_id LEFT JOIN clients cl ON cl.id=c.client_id LEFT JOIN donors d ON d.id=mt.donor_id
      LEFT JOIN donor_cycles y ON y.id=mt.donor_cycle_id LEFT JOIN donors yd ON yd.id=y.donor_id
      LEFT JOIN users cu ON cu.id=c.owner_id LEFT JOIN users du ON du.id=COALESCE(d.owner_id, yd.owner_id)
-     WHERE mt.status <> 'cancelled' AND mt.starts_at >= $1 AND mt.starts_at < $2`, [from, to]);
+     WHERE mt.status <> 'cancelled' AND mt.starts_at >= $1 AND mt.starts_at < $2${donorOnly ? ' AND mt.case_id IS NULL' : ''}`, [from, to]);
   events.push(...calls);
   events.sort((a, b) => new Date(a.at) - new Date(b.at));
   const due = await many(
@@ -140,6 +143,6 @@ router.get('/calendar', async (req, res) => {
      FROM steps s LEFT JOIN cases c ON c.id=s.case_id LEFT JOIN donors d ON d.id=s.donor_id
      LEFT JOIN donor_cycles y ON y.id=s.donor_cycle_id LEFT JOIN donors yd ON yd.id=y.donor_id
      LEFT JOIN users cu ON cu.id=c.owner_id LEFT JOIN users du ON du.id=d.owner_id LEFT JOIN users yu ON yu.id=yd.owner_id
-     WHERE s.status='todo' AND s.mirror_of IS NULL AND s.due_at >= $1 AND s.due_at < $2`, [from, to]);
+     WHERE s.status='todo' AND s.mirror_of IS NULL AND s.due_at >= $1 AND s.due_at < $2${donorOnly ? ' AND s.case_id IS NULL' : ''}`, [from, to]);
   res.json({ events, due });
 });

@@ -386,6 +386,11 @@ export async function seed() {
   await query(`UPDATE clients SET languages='{zh,en}' WHERE id = (SELECT client_id FROM client_people WHERE languages='{zh,en}' ORDER BY id LIMIT 1)`);
   await query(`UPDATE donors SET languages='{en,es}' WHERE id IN (SELECT id FROM donors ORDER BY id LIMIT 3 OFFSET 1)`);
   await query(`UPDATE organizations SET languages='{es,en}' WHERE country='MX'`);
+  // 从 goodbeginningsclub 进来的捐献者：带上那边的申请 id 和状态（和招募漏斗的位置对得上）
+  await query(`UPDATE donors SET gbc_application_id = 'gbc-demo-' || id, gbc_synced_at = now(),
+    gbc_status = CASE funnel_stage WHEN 'lead' THEN 'new' WHEN 'prescreen' THEN 'contacted' WHEN 'application' THEN 'full_app_submitted'
+      WHEN 'interview' THEN 'screening' WHEN 'aspirant' THEN 'screening' ELSE CASE status WHEN 'Active Donor' THEN 'matched' ELSE 'active' END END
+    WHERE kind = 'egg'`);
   console.log('[seed] demo data ready · 登录：cs / meqilin2026（国内客服）  admin / meqilin2026（管理员）');
 }
 

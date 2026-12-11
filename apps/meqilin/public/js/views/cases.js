@@ -191,7 +191,7 @@ const TABS = {
       ${can('step.work') ? '<button class="btn ghost sm" data-unfiled style="margin-left:auto">＋ 上传到待归档</button>' : ''}</div>
     <div class="grid g2">${groups.map(([, name, list]) => `<div class="card"><div class="hd"><h3>${esc(name)}</h3><span class="muted small">${list.length}</span></div>
       <div class="list">${list.length ? list.map((x) => `<a class="item click" href="/api/documents/${x.id}/download" target="_blank"><span class="mono grow">${esc(x.file_name)}</span>
-        ${x.sensitive ? '<span title="敏感：查看下载留痕">🔒</span>' : ''}<span class="small muted nowrap">${esc(x.step_name || '')}</span></a>`).join('') : '<div class="empty">暂无</div>'}</div></div>`).join('')}</div>`;
+        ${x.sensitive ? '<span class="pill red tiny" title="敏感：查看下载留痕">敏感</span>' : ''}<span class="small muted nowrap">${esc(x.step_name || '')}</span></a>`).join('') : '<div class="empty">暂无</div>'}</div></div>`).join('')}</div>`;
   },
 
   comms: (d) => `<div class="grid g-main"><div class="card"><div class="hd"><h2>沟通记录</h2></div><div class="list">

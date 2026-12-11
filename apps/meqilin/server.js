@@ -14,6 +14,7 @@ import { router as orgRoutes } from './src/routes/orgs.js';
 import { router as staffRoutes, inviteRouter as staffInviteRoutes } from './src/routes/staff.js';
 import { router as mailRoutes, inboundRouter } from './src/routes/mail.js';
 import { router as meetingRoutes, zoomWebhook } from './src/routes/meetings.js';
+import { router as gbcRoutes } from './src/routes/gbc.js';
 import { router as portalRoutes } from './src/routes/portal.js';
 import { seed } from './src/db/seed.js';
 import { sendDueReminders, wechatMode } from './src/domain/wechat.js';
@@ -23,13 +24,14 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 // 诊所回信的 webhook 带 base64 附件，单独放宽；其余接口 1mb
 app.use('/api/inbound', express.json({ limit: '40mb' }));
+app.use('/api/integrations', express.json({ limit: '5mb', verify: (req, _res, buf) => { req.rawBody = buf; } })); // GBC 推送要原始 body 验签
 app.use('/api/zoom', express.json({ limit: '2mb', verify: (req, _res, buf) => { req.rawBody = buf; } })); // Zoom 回调要原始 body 验签
 app.use(express.json({ limit: '1mb' }));
 app.use(detectPortal, loadUser);
 
 // 客户门户：客户自己的会话，不经过员工登录
 app.use('/api/portal', portalRoutes);
-app.use('/api', authRoutes, inboundRouter, zoomWebhook, staffInviteRoutes);
+app.use('/api', authRoutes, inboundRouter, zoomWebhook, staffInviteRoutes, gbcRoutes);
 app.use('/api', requireUser, caseRoutes, donorRoutes, dashRoutes, clientRoutes, orgRoutes, staffRoutes, mailRoutes, meetingRoutes);
 app.use('/api', (_req, res) => res.status(404).json({ error: '接口不存在' }));
 

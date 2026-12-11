@@ -81,7 +81,7 @@ function mailItem(m) {
   const [st, cls] = STATUS[m.status] || [m.status, ''];
   const out = m.direction === 'out';
   const files = m.files.map((f) => `<div class="mfile ${f.status}">
-      <a href="/api/documents/${f.id}/download" target="_blank" class="mono small">📎 ${esc(f.status === 'unfiled' ? f.original_name : f.file_name)}</a>
+      <a href="/api/documents/${f.id}/download" target="_blank" class="mono small">⎙ ${esc(f.status === 'unfiled' ? f.original_name : f.file_name)}</a>
       ${f.status === 'unfiled'
         ? (can('step.work') ? `<button class="btn sm" data-file="${f.id}">归档到…</button>` : '<span class="pill red">待归档</span>')
         : `<span class="small muted">${f.step_name ? `已归到「${esc(f.step_name)}」` : '已归档'}</span>`}
@@ -186,7 +186,7 @@ async function compose(owner, ctx, replyTo, done, orgId = null, preset = null) {
       <label class="field"><span>正文（可以改；发给机构用英文，发给本人按对方语言）</span><textarea class="input mono" name="body" rows="10" required></textarea></label>
       <div><div class="row" style="justify-content:space-between"><span class="small muted">附件</span>
         ${can('step.work') ? '<button type="button" class="btn sm ghost" id="add-file">＋ 从电脑上传</button>' : ''}</div>
-        <div class="attach-list" id="attach">${ctx.docs.filter((d) => d.status === 'filed').slice(0, 30).map((d) => `<label class="row small"><input type="checkbox" name="att" value="${d.id}" ${d.sensitive && !can('doc.sensitive') ? 'disabled title="敏感文件需要权限"' : ''}> <span class="mono">${esc(d.file_name)}</span>${d.sensitive ? ' 🔒' : ''}</label>`).join('') || '<div class="muted small">这个档案里还没有文件</div>'}</div>
+        <div class="attach-list" id="attach">${ctx.docs.filter((d) => d.status === 'filed').slice(0, 30).map((d) => `<label class="row small"><input type="checkbox" name="att" value="${d.id}" ${d.sensitive && !can('doc.sensitive') ? 'disabled title="敏感文件需要权限"' : ''}> <span class="mono">${esc(d.file_name)}</span>${d.sensitive ? ' <span class="pill red tiny">敏感</span>' : ''}</label>`).join('') || '<div class="muted small">这个档案里还没有文件</div>'}</div>
         <div id="fresh" class="small"></div></div>
     </div>`,
     onSubmit: async (f) => {
@@ -259,7 +259,7 @@ async function compose(owner, ctx, replyTo, done, orgId = null, preset = null) {
   el.querySelector('#add-file')?.addEventListener('click', async () => {
     const file = await pickFile(); if (!file) return;
     fresh.push(file);
-    el.querySelector('#fresh').innerHTML = fresh.map((x) => `<div class="mono">📎 ${esc(x.name)} <span class="muted">（新上传，发出后存进"沟通记录"）</span></div>`).join('');
+    el.querySelector('#fresh').innerHTML = fresh.map((x) => `<div class="mono">⎙ ${esc(x.name)} <span class="muted">（新上传，发出后存进"沟通记录"）</span></div>`).join('');
     if (el.querySelector('#kind .on')?.dataset.k === 'send_docs') fill();
   });
   showReq();

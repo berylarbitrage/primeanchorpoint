@@ -97,7 +97,7 @@ function schedule(pv, h, t, lang, reload) {
       || `<div class="empty">${esc(t.nothingNeeded)}</div>`}</div></div>
     <div class="card"><div class="hd"><h2>${esc(t.calls)}</h2><span class="muted small">${esc(t.recorded)}</span></div><div class="list">
       ${h.meetings.map((m) => `<div class="item"><div class="grow"><b>${esc(m.topic)}</b><div class="small muted">${esc(local(m.starts_at, m.timezone, lang))} (${m.duration_min} min)${m.passcode ? ` · ${esc(t.passcode)} ${esc(m.passcode)}` : ''}</div></div>
-        ${m.join_url ? `<a class="btn sm" href="${esc(m.join_url)}" target="_blank" rel="noopener">🎥 ${esc(t.join)}</a>` : ''}</div>`).join('') || `<div class="empty">${esc(t.noSchedule)}</div>`}</div></div>
+        ${m.join_url ? `<a class="btn sm" href="${esc(m.join_url)}" target="_blank" rel="noopener">▶ ${esc(t.join)}</a>` : ''}</div>`).join('') || `<div class="empty">${esc(t.noSchedule)}</div>`}</div></div>
     <div class="card"><div class="hd"><h2>${esc(t.appts)}</h2></div><div class="list">
       ${h.appts.map((a) => `<div class="item"><div class="grow"><b>${esc(a.title)}</b><div class="small muted">${esc(local(a.starts_at, a.timezone, lang))}${a.place ? ` · ${esc(a.place)}` : ''}</div></div></div>`).join('') || `<div class="empty">${esc(t.noSchedule)}</div>`}</div></div>`;
   pv.onclick = (e) => { const b = e.target.closest('[data-label]'); if (b) uploadFile(b, b.dataset.label, t, reload); };
@@ -115,9 +115,9 @@ function meds(pv, d, t, lang, reload) {
     ${days.map((dd) => { const list = d.doses.filter((x) => x.on_date === dd); return `<div class="p-day ${dd === d.today ? 'today' : ''}">${esc(day(dd, lang))}${dd === d.today ? ` · ${esc(t.today)}` : ''}<span class="grow"></span>
         <button class="btn sm ghost" data-copy="${dd}">⧉ ${esc(t.copyDay)}</button></div>
       ${list.map((x) => `<div class="p-dose ${x.proofs?.length ? 'proof' : ''}"><div class="grow"><b>${esc(doseLine(x))}</b><div class="small muted">${esc(x.timezone)}${x.notes ? ` · ${esc(x.notes)}` : ''}</div>
-          ${x.proofs?.length ? `<div class="small">${x.proofs.map((f) => `<a href="/api/portal/documents/${f.id}" target="_blank">${/^video/.test(f.mime) ? '🎬' : '📷'}</a>`).join(' ')}</div>` : ''}</div>
+          ${x.proofs?.length ? `<div class="small">${x.proofs.map((f) => `<a href="/api/portal/documents/${f.id}" target="_blank">${/^video/.test(f.mime) ? '▶' : '▣'}</a>`).join(' ')}</div>` : ''}</div>
         ${x.proofs?.length ? `<span class="pill green">${esc(t.uploaded)}</span>` : x.status === 'done' ? `<span class="pill">${esc(t.done)}</span>` : x.status === 'missed' ? `<span class="pill red">${esc(t.missed)}</span>` : ''}
-        <button class="btn sm ${x.proofs?.length ? 'ghost' : ''}" data-up="${x.id}">📷 ${esc(x.proofs?.length ? t.again : t.uploadProof)}</button></div>`).join('')}`; }).join('')
+        <button class="btn sm ${x.proofs?.length ? 'ghost' : ''}" data-up="${x.id}">⬆ ${esc(x.proofs?.length ? t.again : t.uploadProof)}</button></div>`).join('')}`; }).join('')
       || `<div class="empty">${esc(t.noMeds)}</div>`}</div>`;
   pv.onclick = async (e) => {
     const c = e.target.closest('[data-copy]'); const u = e.target.closest('[data-up]');

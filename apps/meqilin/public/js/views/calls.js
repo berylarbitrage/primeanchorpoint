@@ -1,7 +1,7 @@
 // 视频通话（Zoom）+ 给客户看的进展。案例页、捐献者页、周期页都用。
 import { api } from '../api.js';
 import { can } from '../session.js';
-import { esc, fmt, toast, modal, TZ_NAME } from '../ui.js';
+import { esc, fmt, toast, modal, TZ_NAME, pickFile } from '../ui.js';
 import { copy } from './people-form.js';
 
 const WITH = { client: '客户', donor: '捐献者', clinic: '诊所', other: '其他' };
@@ -31,12 +31,14 @@ export async function renderCallsPanel(el, owner) {
       const [st, color] = STATUS[m.status] || [m.status, ''];
       return `<div class="item call-row" data-id="${m.id}"><div class="grow">
         <div><b>${esc(m.topic)}</b> <span class="pill">${esc(WITH[m.with_whom] || '')}</span> <span class="pill ${color}">${esc(st)}</span> <span class="muted small">${m.provider === 'zoom' ? 'Zoom' : '手动'} · ${esc(m.by_name || '')}</span></div>
-        <div class="small muted">${esc(when(m))} · ${m.duration_min} 分钟${m.join_url ? ` · <a href="${esc(m.join_url)}" target="_blank" rel="noopener">会议链接</a>` : ''}${m.recording_url ? ` · <a href="${esc(m.recording_url)}" target="_blank" rel="noopener">录像</a>` : ''}</div>
+        <div class="small muted">${esc(when(m))} · ${m.duration_min} 分钟${m.join_url ? ` · <a href="${esc(m.join_url)}" target="_blank" rel="noopener">会议链接</a>` : ''}${m.recording_url ? ` · <a href="${esc(m.recording_url)}" target="_blank" rel="noopener">录像</a>` : ''}${m.recording_doc_id ? ' · 录像已存档' : ''}${m.zoom_deleted_at ? '（Zoom 云端已删）' : ''}</div>
         ${m.summary ? `<div class="small call-summary">${esc(m.summary).replace(/\n/g, '<br>')}</div>` : ''}</div>
         <div class="row wrap" style="gap:6px">
           ${m.join_url && m.status === 'scheduled' ? '<button class="btn sm ghost" data-copy>复制邀请</button>' : ''}
           ${m.start_url && m.status === 'scheduled' ? `<a class="btn sm ghost" href="${esc(m.start_url)}" target="_blank" rel="noopener">主持人开会</a>` : ''}
           ${m.join_url && m.status === 'scheduled' && can('mail.send') ? '<button class="btn sm ghost" data-mail>邮件邀请</button>' : ''}
+          ${m.recording_doc_id ? `<a class="btn sm" href="/api/documents/${m.recording_doc_id}/download" target="_blank" rel="noopener">▶ 看录像</a>` : ''}
+          ${work && m.status !== 'cancelled' && !m.recording_doc_id ? '<button class="btn sm ghost" data-rec>⬆ 上传录像</button>' : ''}
           ${m.transcript_len ? '<button class="btn sm" data-view>看文字记录</button>' : ''}
           ${work && m.status !== 'cancelled' ? `<button class="btn sm ghost" data-up>${m.transcript_len ? '重新上传' : '上传文字记录'}</button>` : ''}
           ${work && m.status === 'scheduled' ? '<button class="btn link sm" data-cancel>取消</button>' : ''}</div></div>`;
@@ -54,6 +56,14 @@ export async function renderCallsPanel(el, owner) {
       else if (e.target.closest('[data-mail]')) { const x = await api.post(`/meetings/${m.id}/invite`, {}); toast(`已发给 ${x.sent.join('、')}`); }
       else if (e.target.closest('[data-cancel]')) { if (confirm('取消这次通话？')) { await api.patch(`/meetings/${m.id}`, { status: 'cancelled' }); reload(); } }
       else if (e.target.closest('[data-up]')) uploadTranscript(m, reload);
+      else if (e.target.closest('[data-rec]')) {
+        const f = await pickFile('video/*,audio/*,.mp4,.m4a,.mov');
+        if (!f) return;
+        const form = new FormData(); form.append('file', f);
+        toast(`上传中…（${(f.size / 1048576).toFixed(1)} MB）`);
+        await api.upload(`/meetings/${m.id}/recording`, form);
+        toast('录像已存进档案'); reload();
+      }
       else if (e.target.closest('[data-view]')) viewTranscript(m.id);
     } catch (err) { toast(err.message, true); }
   };

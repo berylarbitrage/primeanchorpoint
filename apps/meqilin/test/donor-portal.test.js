@@ -59,6 +59,7 @@ before(async () => {
   app.use('/api/zoom', express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } }));
   app.use(express.json());
   app.get('/files/transcript.vtt', (_req, res) => res.type('text/vtt').send(VTT)); // 假装是 Zoom 的下载地址
+  app.get('/files/video.mp4', (_req, res) => res.type('video/mp4').send(Buffer.alloc(4096, 7)));
   app.get('/files/chat.txt', (_req, res) => res.type('text/plain').send('00:00:05\t From Grace Lin to Everyone: see you!'));
   app.use('/api/portal', portalRoutes);
   app.use('/api', zoomWebhook);
@@ -249,7 +250,7 @@ test('视频通话：VTT 转文字；手动上传文字记录；Zoom 回调验�
   const vr = await call('POST', '/api/zoom/webhook', v, null, sign(v));
   assert.equal(vr.body.encryptedToken, crypto.createHmac('sha256', 'test-secret').update('abc').digest('hex'));
   const ev = JSON.stringify({ event: 'recording.completed', download_token: 't', payload: { object: { id: 987654321, share_url: 'https://zoom.us/rec/share/xyz', recording_files: [
-    { file_type: 'MP4', download_url: `${base}/files/none.mp4`, status: 'completed' },
+    { file_type: 'MP4', download_url: `${base}/files/video.mp4`, status: 'completed', file_size: 4096 },
     { file_type: 'TRANSCRIPT', download_url: `${base}/files/transcript.vtt`, status: 'completed' },
     { file_type: 'CHAT', download_url: `${base}/files/chat.txt`, status: 'completed' },
   ] } } });
@@ -264,4 +265,32 @@ test('视频通话：VTT 转文字；手动上传文字记录；Zoom 回调验�
   assert.match(row.chat, /see you/);
   const doc2 = await one('SELECT category FROM documents WHERE id=$1', [row.transcript_doc_id]);
   assert.equal(doc2.category, 'comms');
+  // 录像在回调返回后下载，存进我们自己的存储
+  let rec;
+  for (let i = 0; i < 50 && !rec?.recording_doc_id; i++) { await new Promise((ok) => setTimeout(ok, 50)); rec = await one('SELECT * FROM meetings WHERE id=$1', [z.id]); }
+  assert.ok(rec.recording_doc_id, '录像已存档');
+  const vid = await one('SELECT * FROM documents WHERE id=$1', [rec.recording_doc_id]);
+  assert.equal(vid.size_bytes, 4096);
+  assert.equal(vid.mime, 'video/mp4');
+  assert.match(vid.file_name, /视频通话录像_签约说明.*\.mp4$/);
+  assert.equal(rec.zoom_deleted_at, null, '没配 Zoom API 时不删云端');
+});
+
+test('录像上传：和捐献者的面试录像算进"视频面试"一步，文字记录算"面试记录"', async () => {
+  const st = await one(`SELECT s.id, s.donor_id FROM steps s WHERE s.step_key='interview' AND s.status='todo' AND s.donor_id IS NOT NULL ORDER BY s.id LIMIT 1`);
+  assert.ok(st, '种子数据里有没做完的视频面试');
+  const m = await call('POST', '/api/meetings', { donor_id: st.donor_id, topic: '初次面试', with_whom: 'donor', starts_at: new Date().toISOString() });
+  assert.equal(m.status, 200, JSON.stringify(m.body));
+  assert.equal((await call('POST', `/api/meetings/${m.body.id}/recording`, file('a.txt', 'text/plain'))).status, 400, '只收录像');
+  const up = await call('POST', `/api/meetings/${m.body.id}/recording`, file('interview.mp4', 'video/mp4', 'fake-video-bytes'));
+  assert.equal(up.status, 200, JSON.stringify(up.body));
+  const doc = await one('SELECT * FROM documents WHERE id=$1', [up.body.recording.id]);
+  assert.equal(doc.step_id, st.id);
+  assert.equal(doc.label, '面试录像');
+  assert.equal(doc.category, 'video');
+  const tr = await call('POST', `/api/meetings/${m.body.id}/transcript`, file('meeting.vtt', 'text/vtt', VTT));
+  const tdoc = await one('SELECT step_id, label FROM documents WHERE id=$1', [tr.body.transcript_doc_id]);
+  assert.deepEqual({ ...tdoc }, { step_id: st.id, label: '面试记录' });
+  const list = await call('GET', `/api/meetings?donor_id=${st.donor_id}`);
+  assert.ok(list.body.meetings.some((x) => x.recording_doc_id === doc.id));
 });

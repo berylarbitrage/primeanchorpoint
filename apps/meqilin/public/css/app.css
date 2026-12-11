@@ -492,3 +492,26 @@ pre.transcript { white-space: pre-wrap; max-height: 60vh; overflow: auto; backgr
 .perm-matrix td:first-child { min-width: 300px; white-space: nowrap; }
 .ev .mdose { flex-wrap: nowrap; } .ev .mdose i, .ev .mdose .btn { flex: none; }
 .ev.monitor .mdose { display: block; }
+
+/* ── 全站：文字一律一行显示，放不下就在下面出横向滑动条 ── */
+body { white-space: nowrap; }
+/* 例外：需要原样换行的正文（邮件、聊天、通话文字、输入框） */
+textarea, pre, .mbody, .wx-text, pre.transcript, .call-summary { white-space: pre-wrap; }
+.row.wrap, .cal-filters, .lang-pick, .portal-tabs, .p-dose, .dose .proofs, .ev .ev-actions, .ev .mdose, .portal-cell { flex-wrap: nowrap; }
+.content, .card > .bd, .card > .list, .card > .tbl, .list, .modal .bd, .portal-main > *, .p-dose, .page-head, .row.wrap, .cal-filters, .portal-tabs { overflow-x: auto; }
+.card > .hd, .page-head .actions, .update-row { flex-wrap: nowrap; overflow-x: auto; }
+.perm-matrix th.pc { white-space: nowrap; max-width: none; }
+.step .meta .pill { white-space: nowrap; }
+.pill.tiny { font-size: 11px; padding: 0 6px; }
+/* 日历：每天一列，列宽跟着内容走（不挤成一字一行），整块横向滑动 */
+.cal { grid-template-columns: repeat(7, minmax(max-content, 1fr)); }
+.cal-lanes { grid-template-columns: max-content repeat(var(--days), minmax(max-content, 1fr)); }
+.cal-lanes .lane-name, .ev, .ev b, .ev span, .ev .tzl { white-space: nowrap; }
+.ev .mdose, .ev.monitor .mdose { display: flex; }
+.board { grid-auto-columns: minmax(max-content, 1fr); }
+/* 滑动条看得见 */
+.content ::-webkit-scrollbar, .content::-webkit-scrollbar { height: 8px; }
+.content ::-webkit-scrollbar-thumb, .content::-webkit-scrollbar-thumb { background: #cfd8d3; border-radius: 4px; }
+/* 列表的每一行跟着内容变宽，编号、标签不被挤压（不重叠） */
+.list > .item { min-width: 100%; width: max-content; }
+.list > .item > :not(.grow), .list > .item .code, .pill, .btn { flex: none; }

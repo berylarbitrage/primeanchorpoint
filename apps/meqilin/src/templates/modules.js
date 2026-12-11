@@ -127,7 +127,7 @@ export const DONOR_STAGES = [
 export const donorOnboarding = [
   { key: 'prescreen', stage: 'recruit', name: '预审', role: 'donor', docs: [d('application', '预审问答')], sets: { donor: 'Qualified' } },
   { key: 'application', stage: 'recruit', name: '完整申请', role: 'donor', docs: [d('application', '申请表'), d('application', '照片')] },
-  { key: 'interview', stage: 'recruit', name: '视频面试', role: 'donor', docs: [d('comms', '面试记录')], sets: { donor: 'Aspirant' } },
+  { key: 'interview', stage: 'recruit', name: '视频面试', role: 'donor', docs: [d('video', '面试录像'), d('comms', '面试记录')], sets: { donor: 'Aspirant' } },
   { key: 'donor_profile', stage: 'onboard', name: '制作档案', role: 'donor', docs: [d('application', '捐献者档案 PDF')] },
   { key: 'verify', stage: 'onboard', name: '身份核实', role: 'donor', docs: [d('verification', '身份证件'), d('verification', '核实结果')] },
   { key: 'benefits', stage: 'onboard', name: '福利包 / 捐献协议', role: 'donor', docs: [d('agreement', '签好的文件')], sets: { donor: 'Candidate' }, list: true },

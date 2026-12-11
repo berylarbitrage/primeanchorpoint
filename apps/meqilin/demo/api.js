@@ -1040,7 +1040,7 @@ async function extraApi(method, path, q, body) {
     MEETINGS.push(row); addMeetingEvent(row);
     return row;
   }
-  if ((m = path.match(/^\/meetings\/(\d+)(\/invite|\/transcript)?$/))) {
+  if ((m = path.match(/^\/meetings\/(\d+)(\/invite|\/transcript|\/recording)?$/))) {
     const x = MEETINGS.find((y) => y.id === Number(m[1]));
     if (!x) throw new DemoError('不存在', null, 404);
     if (!m[2] && method === 'GET') return x;
@@ -1051,6 +1051,26 @@ async function extraApi(method, path, q, body) {
       const to = [...(x.with_whom === 'donor' ? d.donor || [] : d.client || [])];
       if (!to.length) throw new DemoError('对方没有登记邮箱', null, 400);
       return { sent: to.map((t) => t.email), mode: 'outbox' };
+    }
+    if (m[2] === '/recording') {
+      need('step.work');
+      const f = body.get('file');
+      if (!f || !f.size) throw new DemoError('请选录像文件', null, 400);
+      const o = ownerOf(x);
+      const d = detailOf(o);
+      // 和捐献者本人的视频：算进"视频面试 · 面试录像"
+      const iv = x.with_whom === 'donor' && !o.case_id ? (d.steps || []).find((st) => st.key === 'interview' && st.status === 'todo') : null;
+      const form = new FormData(); form.append('file', f);
+      if (iv) { form.append('step_id', iv.id); form.append('label', '面试录像'); } else {
+        for (const k of ['case_id', 'donor_id', 'donor_cycle_id']) if (o[k]) form.append(k, o[k]);
+        form.append('category', o.case_id ? 'comms' : 'video'); form.append('label', `视频通话录像_${x.topic}`);
+      }
+      const doc = upload(form);
+      Object.assign(doc, { mime: f.type || 'video/mp4', original_name: f.name });
+      DOCS.set(doc.id, doc);
+      Object.assign(x, { recording_doc_id: doc.id, status: x.status === 'scheduled' ? 'recorded' : x.status });
+      d.comms?.unshift({ id: nextId++, channel: 'meeting', counterparty: x.with_whom, summary_zh: `视频通话「${x.topic}」的录像已保存（${(f.size / 1048576).toFixed(1)} MB）`, occurred_at: nowIso(), by_name: ME.display_name });
+      return { ...x, recording: { id: doc.id, file_name: doc.file_name } };
     }
     if (m[2] === '/transcript') {
       need('step.work');
@@ -1225,8 +1245,11 @@ async function handle(method, url, body) {
         return d ? { ...e, dose_id: d.id, dose_kind: d.kind, drug: d.drug, dose: d.dose, notes: d.notes, dose_status: d.status, starts_at: d.starts_at, at_time: d.at_time,
           person_id: d.person_id, person_name: d.person_name || personById(d.person_id)?.person.name_zh, proof_count: (d.proofs || []).length } : e;
       });
-      return { events, due: DATA['/calendar'].due.filter((e) => inRange(e.due_at)) };
+      // 捐献者门户：不出现任何代孕 / 试管案例的东西
+      const mine = (e) => portal() !== 'donor' || !e.case_id;
+      return { events: events.filter(mine), due: DATA['/calendar'].due.filter((e) => inRange(e.due_at) && mine(e)) };
     }
+    if (path === '/admin-board') return DATA['/admin-board'].filter((r) => portal() !== 'donor' || r.kind === 'donor');
     if (DATA[path]) return DATA[path];
     throw new DemoError('演示数据里没有这一页');
   }

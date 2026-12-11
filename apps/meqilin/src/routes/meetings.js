@@ -8,9 +8,11 @@ import { one, many, tx, query } from '../db/index.js';
 import { requirePerm } from '../auth.js';
 import { audit } from '../domain/audit.js';
 import { config } from '../config.js';
-import { storage, standardName } from '../domain/documents.js';
+import { storage, standardName, saveDocument } from '../domain/documents.js';
+import os from 'node:os';
+import fs from 'node:fs';
 import { ownerOf, hasOwner, directRecipients, sendNotice } from '../domain/mail.js';
-import { createZoomMeeting, verifyZoomSignature, urlValidation, downloadRecordingFile, vttToText } from '../domain/zoom.js';
+import { createZoomMeeting, verifyZoomSignature, urlValidation, downloadRecordingFile, downloadRecordingToFile, trashZoomRecording, vttToText } from '../domain/zoom.js';
 import { prefersChinese } from '../../public/js/intl.js';
 
 export const router = Router();
@@ -24,7 +26,7 @@ router.get('/meetings', async (req, res) => {
   if (!hasOwner(o)) return bad(res, '缺少客户或捐献者');
   const rows = await many(
     `SELECT m.id, m.case_id, m.donor_id, m.donor_cycle_id, m.topic, m.with_whom, m.starts_at, m.duration_min, m.timezone, m.provider, m.zoom_id, m.join_url, m.start_url,
-            m.passcode, m.status, m.recording_url, m.summary, m.transcript_doc_id, length(m.transcript) AS transcript_len, length(m.chat) AS chat_len, u.display_name AS by_name
+            m.passcode, m.status, m.recording_url, m.summary, m.transcript_doc_id, m.recording_doc_id, m.zoom_deleted_at, length(m.transcript) AS transcript_len, length(m.chat) AS chat_len, u.display_name AS by_name
      FROM meetings m LEFT JOIN users u ON u.id=m.created_by WHERE ${OWNER_SQL(o)} ORDER BY m.starts_at DESC`, [o.case_id || o.donor_cycle_id || o.donor_id]);
   res.json({ meetings: rows, zoom: config.zoom.enabled, ai: config.ai.enabled });
 });
@@ -111,18 +113,20 @@ export async function saveTranscript(q, m, { transcript, chat, recording_url }, 
   const { code } = await one(`SELECT COALESCE(c.code, d.code, yd.code) AS code FROM meetings x LEFT JOIN cases c ON c.id=x.case_id LEFT JOIN donors d ON d.id=x.donor_id
     LEFT JOIN donor_cycles y ON y.id=x.donor_cycle_id LEFT JOIN donors yd ON yd.id=y.donor_id WHERE x.id=$1`, [m.id], q);
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: m.timezone }).format(m.starts_at);
-  const category = m.case_id ? 'comms' : 'video';
-  const label = `视频通话文字记录_${m.topic}`;
+  // 和捐献者的面试：文字记录直接算进"视频面试"那一步的"面试记录"
+  const iv = await interviewStep(q, m);
+  const category = iv ? 'comms' : m.case_id ? 'comms' : 'video';
+  const label = iv ? '面试记录' : `视频通话文字记录_${m.topic}`;
   const content = `${m.topic}\n${day} · ${m.provider === 'zoom' ? 'Zoom' : '视频通话'}${recording_url || m.recording_url ? `\n录像：${recording_url || m.recording_url}` : ''}\n\n── 讲话 ──\n${text}${chatText ? `\n\n── 会议聊天 ──\n${chatText}` : ''}\n`;
   const buf = Buffer.from(content, 'utf8');
   const sha = crypto.createHash('sha256').update(buf).digest('hex');
   const key = `${code}/meeting-${m.id}-${sha.slice(0, 8)}.txt`;
   await storage.put(key, buf);
   const doc = await one(
-    `INSERT INTO documents(case_id, donor_id, donor_cycle_id, category, label, file_name, original_name, storage_key, mime, size_bytes, sha256, status, uploaded_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'text/plain; charset=utf-8',$9,$10,'filed',$11) RETURNING id`,
-    [m.case_id, m.donor_id, m.donor_cycle_id, category, label, standardName({ code, category, label, original: `transcript-${day}.txt` }).replace(/_\d{4}-\d{2}-\d{2}(?=\.txt$)/, `_${day}`),
-      `transcript-${day}.txt`, key, buf.length, sha, user?.id || null], q);
+    `INSERT INTO documents(case_id, donor_id, donor_cycle_id, category, label, file_name, original_name, storage_key, mime, size_bytes, sha256, status, uploaded_by, step_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'text/plain; charset=utf-8',$9,$10,'filed',$11,$12) RETURNING id`,
+    [iv ? null : m.case_id, iv ? iv.donor_id : m.donor_id, iv ? null : m.donor_cycle_id, category, label, standardName({ code, category, label, original: `transcript-${day}.txt` }).replace(/_\d{4}-\d{2}-\d{2}(?=\.txt$)/, `_${day}`),
+      `transcript-${day}.txt`, key, buf.length, sha, user?.id || null, iv?.id || null], q);
   const row = await one(
     `UPDATE meetings SET transcript=$2, chat=COALESCE($3, chat), recording_url=COALESCE($4, recording_url), status='transcribed', transcript_doc_id=$5 WHERE id=$1 RETURNING *`,
     [m.id, text, chatText, recording_url || null, doc.id], q);
@@ -130,6 +134,61 @@ export async function saveTranscript(q, m, { transcript, chat, recording_url }, 
     [m.case_id, m.donor_id, m.donor_cycle_id, m.with_whom, `视频通话「${m.topic}」的文字记录已保存（${text.length} 字${chatText ? '，含会议聊天' : ''}），见文件 ${label}`, user?.id || null], q);
   await audit(q, user?.id || null, 'transcript', 'meetings', m.id, { chars: text.length, doc: doc.id });
   return row;
+}
+
+/** 和捐献者本人的视频（面试）：找她建档里还没做完的"视频面试"步骤 */
+async function interviewStep(q, m) {
+  if (m.with_whom !== 'donor' || m.case_id) return null;
+  const donorId = m.donor_id || (await one('SELECT donor_id FROM donor_cycles WHERE id=$1', [m.donor_cycle_id], q))?.donor_id;
+  if (!donorId) return null;
+  return one(`SELECT id, donor_id FROM steps WHERE donor_id=$1 AND step_key='interview' AND status='todo' ORDER BY id LIMIT 1`, [donorId], q);
+}
+
+/**
+ * 存录像（MP4 / M4A / MOV）：进这个案例 / 捐献者的文件（类别"视频与回访"或"沟通记录"），和捐献者的面试就算进"视频面试 · 面试录像"。
+ * file：{ path | buffer, originalname, mimetype, size }
+ */
+export async function saveRecording(q, m, file, user = null) {
+  const { code } = await one(`SELECT COALESCE(c.code, d.code, yd.code) AS code FROM meetings x LEFT JOIN cases c ON c.id=x.case_id LEFT JOIN donors d ON d.id=x.donor_id
+    LEFT JOIN donor_cycles y ON y.id=x.donor_cycle_id LEFT JOIN donors yd ON yd.id=y.donor_id WHERE x.id=$1`, [m.id], q);
+  const iv = await interviewStep(q, m);
+  const owner = iv ? { donor_id: iv.donor_id, step_id: iv.id } : { case_id: m.case_id, donor_id: m.donor_id, donor_cycle_id: m.donor_cycle_id };
+  const category = iv || !m.case_id ? 'video' : 'comms';
+  const label = iv ? '面试录像' : `视频通话录像_${m.topic}`;
+  const doc = await saveDocument(q, user || { id: null }, { owner, code, category, label, file });
+  const row = await one(`UPDATE meetings SET recording_doc_id=$2, status=CASE WHEN status='scheduled' THEN 'recorded' ELSE status END WHERE id=$1 RETURNING *`, [m.id, doc.id], q);
+  await query(`INSERT INTO communications(case_id, donor_id, donor_cycle_id, channel, counterparty, summary_zh, created_by) VALUES ($1,$2,$3,'meeting',$4,$5,$6)`,
+    [m.case_id, m.donor_id, m.donor_cycle_id, m.with_whom, `视频通话「${m.topic}」的录像已保存（${(file.size / 1048576).toFixed(1)} MB），见文件 ${doc.file_name}`, user?.id || null], q);
+  return { meeting: row, doc };
+}
+
+// 手动上传录像：从 Zoom 下载的 MP4，或者别的会议软件录的。最大 2 GB，先落临时文件
+const videoUp = multer({ storage: multer.diskStorage({ destination: os.tmpdir() }), limits: { fileSize: 2 * 1024 * 1024 * 1024 } });
+router.post('/meetings/:id/recording', requirePerm('step.work'), videoUp.single('file'), async (req, res) => {
+  const m = await one('SELECT * FROM meetings WHERE id=$1', [Number(req.params.id)]);
+  if (!m) { if (req.file) fs.rmSync(req.file.path, { force: true }); return bad(res, '不存在', 404); }
+  if (!req.file) return bad(res, '请选录像文件');
+  req.file.originalname = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+  if (!/^(video|audio)\//.test(req.file.mimetype) && !/\.(mp4|m4a|mov|webm)$/i.test(req.file.originalname)) { fs.rmSync(req.file.path, { force: true }); return bad(res, '只能上传录像或录音（MP4 / M4A / MOV）'); }
+  const r = await tx((q) => saveRecording(q, m, req.file, req.user));
+  res.json({ ...r.meeting, recording: { id: r.doc.id, file_name: r.doc.file_name } });
+});
+
+/** Zoom 录像：下载到临时文件 → 存进我们的存储 → 核对大小 → 把 Zoom 云端那份移到回收站。在回调返回之后慢慢做 */
+async function fetchZoomVideo(m, files, token, uuid) {
+  const v = files.find((f) => f.file_type === 'MP4' && f.status !== 'processing') || files.find((f) => f.file_type === 'M4A' && f.status !== 'processing');
+  if (!v || (await one('SELECT recording_doc_id FROM meetings WHERE id=$1', [m.id]))?.recording_doc_id) return;
+  const tmp = await downloadRecordingToFile(v.download_url, token, v.file_type === 'M4A' ? '.m4a' : '.mp4');
+  const size = fs.statSync(tmp).size;
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: m.timezone }).format(m.starts_at);
+  const r = await tx((q) => saveRecording(q, m, { path: tmp, originalname: `zoom-${day}${v.file_type === 'M4A' ? '.m4a' : '.mp4'}`, mimetype: v.file_type === 'M4A' ? 'audio/mp4' : 'video/mp4', size }));
+  const whole = !v.file_size || Number(v.file_size) === size;
+  const trash = Boolean(config.zoom.enabled && config.zoom.trashAfterSave && whole && uuid);
+  if (trash) {
+    await trashZoomRecording(uuid);
+    await query('UPDATE meetings SET zoom_deleted_at=now() WHERE id=$1', [m.id]);
+  }
+  await audit(null, null, 'recording', 'meetings', m.id, { doc: r.doc.id, bytes: size, zoom_trashed: trash });
 }
 
 /** 配了 AI：把文字记录总结成中文要点（谁说了什么、答应了什么、下一步），存进会议和沟通记录。失败不影响记录本身 */
@@ -165,6 +224,9 @@ zoomWebhook.post('/zoom/webhook', async (req, res) => {
   if (!m) return res.json({ matched: false });
   const files = obj.recording_files || [];
   const token = req.body.download_token;
+  if (obj.uuid) await query('UPDATE meetings SET zoom_uuid=$2 WHERE id=$1', [m.id, String(obj.uuid)]);
+  // 录像可能很大：回调先返回，后台下载
+  if (event === 'recording.completed') setImmediate(() => fetchZoomVideo(m, files, token, obj.uuid).catch((e) => console.error('[zoom] 录像保存失败', e.message)));
   const pick = (type) => files.find((f) => f.file_type === type && f.status !== 'processing');
   const tr = pick('TRANSCRIPT');
   const chat = pick('CHAT');

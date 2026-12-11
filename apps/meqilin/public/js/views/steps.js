@@ -32,7 +32,7 @@ function stepRow(s, isCurrent, tz, me) {
     ? s.gates.map((g) => `<span class="gate" title="关卡未通过">⚑ ${GATES[g]}</span>`).join('')
     : s.status === 'done' && s.gate_override ? `<span class="gate" title="${esc(s.gate_override)}">管理员强制放行</span>` : '';
   const docs = s.mirror ? '' : [
-    ...s.docs.map((d) => `<a class="doc have" href="/api/documents/${d.id}/download" target="_blank" title="${esc(d.file_name)}"><span class="ic">▣</span>${esc(d.label)}${d.sensitive ? ' <span title="敏感文件，查看留痕">🔒</span>' : ''}</a>`),
+    ...s.docs.map((d) => `<a class="doc have" href="/api/documents/${d.id}/download" target="_blank" title="${esc(d.file_name)}"><span class="ic">▣</span>${esc(d.label)}${d.sensitive ? ' <span class="pill red tiny" title="敏感文件，查看留痕">敏感</span>' : ''}</a>`),
     ...(s.status === 'todo' && can('step.work') ? s.missing.map((m) => `<button class="doc miss" data-upload="${s.id}" data-label="${esc(m.label)}" title="放到：${esc(ALL_CATEGORIES[m.cat])}"><span class="ic">＋</span>${esc(m.label)}</button>`) : []),
   ].join('');
   const meta = [

@@ -55,8 +55,10 @@ npm test         # 流程引擎、诊所邮件和用药解析的测试
 | `ZOOM_ACCOUNT_ID`、`ZOOM_CLIENT_ID`、`ZOOM_CLIENT_SECRET` | Zoom Marketplace 里建一个 Server-to-Server OAuth 应用拿到；权限要 `meeting:write`、`cloud_recording:read` |
 | `ZOOM_WEBHOOK_SECRET` | 同一个应用的 Event Subscriptions 里的 Secret Token；订阅 `recording.completed` 和 `recording.transcript_completed`，回调地址填 `https://你的域名/api/zoom/webhook` |
 | `ZOOM_USER` | 用哪个 Zoom 账号开会，默认 `me` |
+| `ZOOM_TRASH_AFTER_SAVE` | 录像存进我们自己的存储、大小核对无误后，把 Zoom 云端那份移到回收站（30 天内可在 Zoom 恢复）。默认开；设 `0` 保留 |
+| `GBC_SYNC_SECRET` | 和 goodbeginningsclub 共享的密钥。GBC 把申请推到 `POST /api/integrations/gbc/applications`，头带 `x-gbc-timestamp` 和 `x-gbc-signature: sha256=HMAC(密钥, "时间戳.body")` |
 
-Zoom 账号设置里要打开"云录制"和"音频文字记录（Audio transcript）"。不配 Zoom 时：约视频时贴会议链接，通话后上传 Zoom 导出的 .vtt 文字记录或直接粘贴文字。
+Zoom 账号设置里要打开"云录制"和"音频文字记录（Audio transcript）"。Zoom 云端录像不是永久保存（空间有限、降级后会被删），所以系统在 `recording.completed` 回调后自动把 MP4 下载进我们自己的存储，再删掉 Zoom 上那份；手动的会议也可以在"视频通话"里点"⬆ 上传录像"（MP4 / M4A / MOV，最大 2 GB；前面如果有 Nginx，记得把 `client_max_body_size` 调到 2g）。不配 Zoom 时：约视频时贴会议链接，通话后上传 Zoom 导出的 .vtt 文字记录或直接粘贴文字。
 
 ## 原型里能做的
 
@@ -82,6 +84,10 @@ Zoom 账号设置里要打开"云录制"和"音频文字记录（Audio transcrip
 - **员工账号**：管理员新建员工时填姓、名（分开）、邮箱、角色和权限，不设初始密码；系统把邀请链接发到员工邮箱（3 天有效、只能用一次），员工点链接自己设密码并直接登录。忘记密码时管理员点"发重设密码链接"，员工设好新密码后旧密码和其他设备上的登录全部作废。员工可以用用户名或邮箱登录
 - **全部客户表格**：横向滑动，每位家庭成员一行显示门户状态、邮箱，直接点"邀请 / 重发链接 / 重设密码"
 - **日历：监测和打针分开**：用药说明里的"到诊所监测 / 抽血 / B 超"单独一栏；每张卡可以直接给诊所发邮件要结果（自动带上日期和项目）、上传报告（自动命名存进诊所报告）、勾已做
+- **录像存档**：和捐献者本人的视频（面试）录像自动算进"视频面试"一步的"面试录像"，文字记录算"面试记录"，两样齐了这一步就不缺件；和客户的通话录像进"沟通记录"
+- **捐献者门户只有捐献者的事**：donor 门户的工作台、日历、缺件看板不出现任何代孕 / 试管案例（案例编号、代孕付款、案例的上传）
+- **和 goodbeginningsclub 对接**：GBC 上交了预审就在这边建档（按 GBC 申请 id 认领，同一个人不会建两份；邮箱相同的老档案直接认领），GBC 改状态这边的漏斗跟着往前走（New / Contacted → 预审，Full app → 完整申请，Screening → 视频面试，Active → Candidate，Matched → Active Donor，Completed → Retired，Rejected / Withdrawn → Disqualified；只往前走，不退回这边已经推进的）。漏斗和档案上显示 GBC 状态
+- **全站一行显示**：文字不折行，放不下的地方（表格、日历、列表、卡片）在下面出横向滑动条
 - **规则**：必传文件没传齐不能完成；关卡没过不能完成（管理员可强制放行，写理由进日志）；两边共享步骤只读镜像、自动同步；验孕阴性自动新建下一次移植；周期结清后捐献者回到可匹配并记 Proven；文件按 `编号_类别_说明_日期` 自动命名；敏感文件下载留痕
 
 ## 还没做（第一期上线前要补）

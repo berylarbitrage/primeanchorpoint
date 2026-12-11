@@ -3,6 +3,11 @@
 // 订阅事件 recording.completed 和 recording.transcript_completed，回调地址 https://你的域名/api/zoom/webhook；
 // 账号设置里打开"云录像"和"音频转文字（Audio transcript）"。
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { config } from '../config.js';
 
 let cached = null;
@@ -59,4 +64,21 @@ export async function downloadRecordingFile(url, downloadToken) {
  * WebVTT → 好读的文字：每段 "[00:01:02] 说话人：内容"，同一个人连着说的合成一段。
  * 不是 VTT（比如客服直接贴的文字）原样返回。
  */
+/** 下载录像（MP4 / M4A）到临时文件，返回路径；录像可能几百 MB，不整个读进内存 */
+export async function downloadRecordingToFile(url, downloadToken, ext = '.mp4') {
+  const r = await fetch(url, { headers: { Authorization: `Bearer ${downloadToken || await accessToken()}` }, redirect: 'follow' });
+  if (!r.ok || !r.body) throw new Error(`下载 Zoom 录像失败（${r.status}）`);
+  const tmp = path.join(os.tmpdir(), `zoom-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`);
+  await pipeline(Readable.fromWeb(r.body), fs.createWriteStream(tmp));
+  return tmp;
+}
+
+/** 录像已经存进我们自己的存储后，把 Zoom 云端那份移到回收站（Zoom 30 天后自动清掉），腾出云端空间 */
+export async function trashZoomRecording(meetingUuid) {
+  // UUID 以 / 开头或含 // 时要编码两次（Zoom 文档的要求）
+  const id = /^\/|\/\//.test(meetingUuid) ? encodeURIComponent(encodeURIComponent(meetingUuid)) : encodeURIComponent(meetingUuid);
+  const r = await fetch(`https://api.zoom.us/v2/meetings/${id}/recordings?action=trash`, { method: 'DELETE', headers: { Authorization: `Bearer ${await accessToken()}` } });
+  if (!r.ok && r.status !== 404) throw new Error(`删除 Zoom 云端录像失败（${r.status}）`);
+}
+
 export { vttToText } from '../../public/js/vtt.js';

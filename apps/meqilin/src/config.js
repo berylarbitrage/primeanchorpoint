@@ -44,9 +44,13 @@ export const config = {
     clientSecret: process.env.ZOOM_CLIENT_SECRET || '',
     webhookSecret: process.env.ZOOM_WEBHOOK_SECRET || '',
     user: process.env.ZOOM_USER || 'me',      // 用哪个 Zoom 账号开会（邮箱或 userId）
+    // 录像存进我们自己的存储、大小核对无误后，把 Zoom 云端那份移到回收站（30 天内可在 Zoom 恢复）。设 0 保留
+    trashAfterSave: process.env.ZOOM_TRASH_AFTER_SAVE !== '0',
     get enabled() { return Boolean(this.accountId && this.clientId && this.clientSecret); },
   },
   // 客户门户邀请链接的域名（发给客户的链接）。不设就用请求的域名
+  // goodbeginningsclub（捐献者招募网站）把申请推过来时带的共享密钥（HMAC 签名用）
+  gbc: { secret: process.env.GBC_SYNC_SECRET || '', url: process.env.GBC_SITE_URL || '' },
   portalBase: process.env.PORTAL_BASE_URL || '',
   staffBase: process.env.STAFF_BASE_URL || '', // 发给员工的邀请 / 重设密码链接用这个域名
   publicDir: path.join(root, 'public'),

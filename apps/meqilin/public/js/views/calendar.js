@@ -65,7 +65,7 @@ export async function render(view, _p, ctx) {
   };
   const ev = (e) => {
     if (e.color === 'med') return '';
-    return `<a class="ev ${e.color} ${e.key_day ? 'key' : ''}" href="${link(e)}"><b>${e.color === 'call' ? '🎥 ' : ''}${esc(e.ref || '')} ${esc(e.title)}</b><span>${esc(when(e))}${e.clinic ? ` · ${esc(e.clinic)}` : ''}</span></a>`;
+    return `<a class="ev ${e.color} ${e.key_day ? 'key' : ''}" href="${link(e)}"><b>${e.color === 'call' ? '▶ ' : ''}${esc(e.ref || '')} ${esc(e.title)}</b><span>${esc(when(e))}${e.clinic ? ` · ${esc(e.clinic)}` : ''}</span></a>`;
   };
   // 打针：一个人一天一张卡，里面每针一行；颜色：待打紫、已打灰绿、有凭证绿、漏打红
   const medCards = (list) => groupDosesByDay(list.map((e) => ({ ...e, starts_at: e.starts_at || e.at, timezone: e.timezone, person_id: e.person_id || `${e.ref}` , on_date: key(e.at) })))
@@ -76,8 +76,8 @@ export async function render(view, _p, ctx) {
       return `<div class="ev med ${allProof ? 'proof' : anyMissed ? 'missed' : g.doses.every((d) => d.dose_status === 'done') ? 'done' : ''}">
         <a href="${link(e0)}"><b>${esc(e0.ref || '')} ${esc(e0.person_name || e0.client_name || '')}</b></a><span class="tzl">${esc(TZ_NAME[e0.timezone] || '当地')}时间</span>
         ${g.doses.map((d) => `<div class="mdose ${doseState(d) || ''}"><span>${esc(d.at_time || fmt(d.at, d.timezone, { week: false }).split(' ')[1] || '')}</span> ${esc(d.drug || d.title)} ${esc(d.dose || '')}
-          ${d.proof_count ? '<i title="已上传凭证">✓📷</i>' : d.dose_status === 'done' ? '<i title="已打">✓</i>' : d.dose_status === 'missed' ? '<i title="漏打">✗</i>' : ''}
-          ${can('step.work') && d.dose_id ? `<button class="btn link sm" data-up="${d.dose_id}" title="上传打针照片 / 视频">📷</button>` : ''}</div>`).join('')}
+          ${d.proof_count ? '<i title="已上传凭证">✓凭证</i>' : d.dose_status === 'done' ? '<i title="已打">✓</i>' : d.dose_status === 'missed' ? '<i title="漏打">✗</i>' : ''}
+          ${can('step.work') && d.dose_id ? `<button class="btn link sm" data-up="${d.dose_id}" title="上传打针照片 / 视频">⬆凭证</button>` : ''}</div>`).join('')}
         <div class="ev-actions"><button class="btn sm ghost" data-copy="${esc(g.key)}" title="复制这个人当天的用药">⧉ 复制</button></div></div>`;
     }).join('');
   // 监测：每次一张卡；可以问诊所要结果、上传报告、勾已做
@@ -100,26 +100,28 @@ export async function render(view, _p, ctx) {
     return list.map(ev).join('');
   };
   const dayHead = (k) => { const p = k.split('-'); return `${WD[new Date(`${k}T12:00:00Z`).getUTCDay()]} ${+p[1]}/${+p[2]}`; };
-  const lanes = LANES.filter(([c]) => state.cats.has(c));
+  // 捐献者门户：没有"客户日程"这一类
+  const LN = ctx.portal === 'donor' ? LANES.filter(([c]) => c !== 'client') : LANES;
+  const lanes = LN.filter(([c]) => state.cats.has(c));
   const counts = Object.fromEntries(LANES.map(([c]) => [c, all.filter((e) => e.color === c).length]));
 
   view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Calendar</div><h1>日历</h1><div class="sub">按北京时间排，每个预约同时标当地时间。大部分日程从流程步骤自动生成。</div></div>
     <div class="actions"><div class="seg" id="mode"><button data-m="lanes" class="${state.mode === 'lanes' ? 'on' : ''}">分类</button><button data-m="mixed" class="${state.mode === 'mixed' ? 'on' : ''}">混排</button></div>
       <button class="btn ghost" data-w="-1">‹ 上周</button><button class="btn ghost" data-w="0">本周</button><button class="btn ghost" data-w="1">下周 ›</button></div></div>
   <div class="filters cal-filters">
-    <div class="chips">${LANES.map(([c, l]) => `<label class="chip ${c} ${state.cats.has(c) ? 'on' : ''}"><input type="checkbox" data-cat="${c}" ${state.cats.has(c) ? 'checked' : ''}> ${l} <span class="muted">${counts[c]}</span></label>`).join('')}</div>
+    <div class="chips">${LN.map(([c, l]) => `<label class="chip ${c} ${state.cats.has(c) ? 'on' : ''}"><input type="checkbox" data-cat="${c}" ${state.cats.has(c) ? 'checked' : ''}> ${l} <span class="muted">${counts[c]}</span></label>`).join('')}</div>
     <input class="input" id="f-q" placeholder="搜编号、姓名、药名" value="${esc(state.q)}" style="width:180px">
     <select class="input" id="f-clinic"><option value="">全部诊所</option>${clinics.map(([id, n]) => `<option value="${id}" ${String(id) === state.clinic ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
     <select class="input" id="f-owner"><option value="">全部负责人</option>${owners.map((o) => `<option ${o === state.owner ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>
     <select class="input" id="f-dose"><option value="">打针：全部</option>${Object.entries(DOSE_STATUS).map(([k, v]) => `<option value="${k}" ${k === state.dose ? 'selected' : ''}>${v}</option>`).join('')}</select>
-    ${state.q || state.clinic || state.owner || state.dose || state.cats.size < LANES.length ? '<button class="btn sm ghost" id="f-clear">清除筛选</button>' : ''}
+    ${state.q || state.clinic || state.owner || state.dose || LN.some(([c]) => !state.cats.has(c)) ? '<button class="btn sm ghost" id="f-clear">清除筛选</button>' : ''}
     <span class="muted small">显示 ${shown.length} / ${all.length}</span></div>
   ${state.mode === 'lanes' ? `<div class="cal-lanes" style="--days:7">
       <div class="lh corner"></div>${days.map((k) => `<div class="lh ${k === todayStr ? 'today' : ''}">${dayHead(k)}</div>`).join('')}
       ${lanes.map(([c, l, hint]) => `<div class="lane-name ${c}"><b>${l}</b><span>${hint}</span></div>${days.map((k) => `<div class="lane-cell ${k === todayStr ? 'today' : ''}">${cellFor(c, k)}</div>`).join('')}`).join('')}
     </div>`
     : `<div class="cal">${days.map((k) => `<div class="day ${k === todayStr ? 'today' : ''}"><div class="dh">${dayHead(k)}</div>${lanes.map(([c]) => cellFor(c, k)).join('')}</div>`).join('')}</div>`}
-  <div class="legend"><span><i style="border-color:#8db0c9;background:var(--blue-100)"></i>客户日程</span><span><i style="border-color:#e0a690;background:var(--coral-100)"></i>捐献者日程</span>
+  <div class="legend">${ctx.portal === 'donor' ? '' : '<span><i style="border-color:#8db0c9;background:var(--blue-100)"></i>客户日程</span>'}<span><i style="border-color:#e0a690;background:var(--coral-100)"></i>捐献者日程</span>
     <span><i style="border-color:#b59ad6;background:#f3edfa"></i>打针待打</span><span><i style="border-color:#3f8f63;background:#e4f3ea"></i>打针已上传凭证</span><span><i style="border-color:#5b9bb5;background:#e8f3f7"></i>监测 / 抽血 / B 超</span><span><i style="border-color:#c0504d;background:#fbe9e7"></i>漏打</span>
     <span><i style="border-color:#8fc4ad;background:var(--pay-100)"></i>付款</span><span><i style="border-color:#e7c36f;background:var(--amber-100)"></i>上传和文件截止</span>
     <span><i style="border-color:#7f8ea6;background:var(--navy-100)"></i>出行</span></div>`;
@@ -131,7 +133,7 @@ export async function render(view, _p, ctx) {
   let t;
   view.querySelector('#f-q').oninput = (e) => { clearTimeout(t); t = setTimeout(() => { state.q = e.target.value.trim(); again().then(() => { const i = view.querySelector('#f-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }); }, 300); };
   for (const k of ['clinic', 'owner', 'dose']) view.querySelector(`#f-${k}`).onchange = (e) => { state[k] = e.target.value; if (k === 'dose' && e.target.value) state.cats.add('med'); again(); };
-  view.querySelector('#f-clear')?.addEventListener('click', () => { Object.assign(state, { q: '', clinic: '', owner: '', dose: '', cats: new Set(LANES.map((l) => l[0])) }); again(); });
+  view.querySelector('#f-clear')?.addEventListener('click', () => { Object.assign(state, { q: '', clinic: '', owner: '', dose: '', cats: new Set(LN.map((l) => l[0])) }); again(); });
   view.onclick = async (e) => {
     const c = e.target.closest('[data-copy]');
     const u = e.target.closest('[data-up]');
