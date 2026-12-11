@@ -12,6 +12,7 @@ import { PROFILE_FIELDS } from '../../public/js/categories.js';
 import { instantiate, latestTemplate } from '../domain/workflow.js';
 import { loadSteps, summarize } from '../domain/steps-view.js';
 import { audit } from '../domain/audit.js';
+import { config } from '../config.js';
 
 export const router = Router();
 
@@ -147,7 +148,10 @@ router.get('/donors/:id', async (req, res) => {
   ]);
   const portal = identity ? await one(`SELECT invited_at, activated_at, last_login_at, invite_expires_at AS expires, active FROM client_accounts WHERE donor_id=$1`, [id]) : null;
   const owner = donor.owner_id ? await one('SELECT id, display_name FROM users WHERE id=$1', [donor.owner_id]) : null;
-  res.json({ donor, identity, portal, owner, steps, progress: summarize(steps), cycles, docs, comms });
+  // 从 GBC 网站来的：给一个打开 GBC 后台申请页的链接（配了 GBC_SITE_URL 才有）
+  const gbc = donor.gbc_application_id ? { id: donor.gbc_application_id, status: donor.gbc_status, synced_at: donor.gbc_synced_at,
+    url: config.gbc.url && !donor.gbc_application_id.startsWith('gbc-demo-') ? `${config.gbc.url.replace(/\/$/, '')}/admin/applications/${encodeURIComponent(donor.gbc_application_id)}` : null } : null;
+  res.json({ donor, identity, portal, owner, steps, progress: summarize(steps), cycles, docs, comms, gbc });
 });
 
 // ───────── 捐献者门户：协调员给捐献者发邀请 / 重设密码链接（要能看真实身份，因为要用邮箱） ─────────
