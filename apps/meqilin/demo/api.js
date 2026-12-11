@@ -111,7 +111,7 @@ function refreshSummary(d) {
       if (row) Object.assign(row, { status: d.donor.status, funnel_stage: d.donor.funnel_stage, listed: d.donor.listed, next_step: d.progress.next_step });
     }
     const inCatalog = DATA['/catalog'].some((r) => r.id === d.donor.id);
-    if (d.donor.listed && d.donor.kind === 'egg' && d.donor.status === 'Candidate' && !inCatalog) {
+    if (d.donor.listed && d.donor.status === 'Candidate' && !inCatalog) {
       const { id, code, kind, profile, proven, cycles_done, region, fee_cents } = d.donor;
       DATA['/catalog'].push({ id, code, kind, profile, proven, cycles_done, region, fee_cents });
     }
@@ -954,7 +954,7 @@ function invite(personId, b) {
   return { url, expires_at: a.expires, reset, days: 7, message, emailed: b.email ? { to: p.email, mode: 'outbox', ok: true } : null };
 }
 const portalOf = (pid) => { const a = ACCOUNTS.get(pid); return a ? { invited_at: a.invited_at, activated_at: a.activated_at || null, last_login_at: a.last_login_at || null, expires: a.expires, active: a.active } : null; };
-function portalApi(method, path, body) {
+function portalApi(method, path, body, q = {}) {
   let m;
   const byToken = (t) => [...ACCOUNTS.entries()].find(([, a]) => a.token && a.token === t);
   if ((m = path.match(/^\/portal\/invite\/(.+)$/))) {
@@ -987,15 +987,15 @@ function portalApi(method, path, body) {
       requests: INQUIRIES.filter((i) => i.source === 'portal' && i.person_id === CLIENT).slice(0, 10) };
   }
   if (CLIENT && path === '/portal/meeting-request' && method === 'POST') return demoPortalAsk(body, {});
-  if (CLIENT && path === '/portal/donors') return libraryList().map(libRow);
+  if (CLIENT && path === '/portal/donors') return libraryList(q.kind === 'sperm' ? 'sperm' : 'egg').map(libRow);
   let dm;
   if (CLIENT && (dm = path.match(/^\/portal\/donors\/([^/]+)(\/(favorite|ask))?$/))) {
-    const d = libraryList().find((r) => r.code === decodeURIComponent(dm[1]));
+    const d = [...libraryList('egg'), ...libraryList('sperm')].find((r) => r.code === decodeURIComponent(dm[1]));
     if (!d) throw new DemoError('这份档案已经下架或不存在', null, 404);
     const set = favsOf(personById(CLIENT).client.id);
     if (dm[3] === 'favorite' && method === 'POST') { if (body?.on === false) set.delete(d.code); else set.add(d.code); return { code: d.code, fav: body?.on !== false }; }
     if (dm[3] === 'ask' && method === 'POST') {
-      const r = demoPortalAsk(body, { topic: `想了解捐卵者 ${d.code}`, services: ['donor_egg_surrogacy'], about: { donor: d.code, note: String(body?.note || '').trim().slice(0, 1000) || undefined } });
+      const r = demoPortalAsk(body, { topic: `想了解${d.kind === 'sperm' ? '捐精者' : '捐卵者'} ${d.code}`, services: [d.kind === 'sperm' ? 'donor_sperm_surrogacy' : 'donor_egg_surrogacy'], about: { donor: d.code, note: String(body?.note || '').trim().slice(0, 1000) || undefined } });
       set.add(d.code);
       return r;
     }
@@ -1290,7 +1290,7 @@ for (const r of DATA['/catalog']) for (const code of r.favorited_by || []) {
   if (cl) { if (!FAVS.has(cl.id)) FAVS.set(cl.id, new Set()); FAVS.get(cl.id).add(r.code); }
 }
 const favsOf = (clientId) => { if (!FAVS.has(clientId)) FAVS.set(clientId, new Set()); return FAVS.get(clientId); };
-const libraryList = () => DATA['/catalog'].filter((r) => DATA[`/donors/${r.id}`]?.donor.status === 'Candidate' && r.kind !== 'sperm')
+const libraryList = (kind = 'egg') => DATA['/catalog'].filter((r) => DATA[`/donors/${r.id}`]?.donor.status === 'Candidate' && r.kind === kind)
   .sort((a, b) => Number(b.proven) - Number(a.proven) || a.code.localeCompare(b.code));
 const libRow = (r) => ({ ...libraryDonor(r), fav: favsOf(personById(CLIENT).client.id).has(r.code) });
 const favoritedBy = (code) => [...FAVS].filter(([, set]) => set.has(code)).map(([cid]) => DATA['/clients'].find((c) => c.id === cid)?.code).filter(Boolean);
@@ -1341,7 +1341,7 @@ function publicApi(method, path, body) {
   if (path === '/public/site') {
     const seen = new Set();
     return { clinics: DATA['/orgs'].filter((o) => o.kind === 'clinic' && o.city).map((o) => ({ city: o.city, country: o.country })).filter((c) => !seen.has(c.city) && seen.add(c.city)), consult: CONSULT,
-      donors: DATA['/catalog'].filter((r) => DATA[`/donors/${r.id}`]?.donor.status === 'Candidate' && r.kind !== 'sperm').length };
+      donors: libraryList('egg').length, sperm_donors: libraryList('sperm').length };
   }
   if ((m = path.match(/^\/public\/inquiries\/s\/([0-9a-f]{32})(\/(reschedule|cancel))?$/))) {
     const i = INQUIRIES.find((x) => x._token === m[1]);
@@ -1409,7 +1409,7 @@ async function handle(method, url, body) {
   const [path, qs] = url.split('?');
   let m;
   const q = Object.fromEntries(new URLSearchParams(qs || ''));
-  if (path.startsWith('/portal/')) { const hit = donorPortalApi(method, path, body); return hit !== undefined ? hit : portalApi(method, path, body); }
+  if (path.startsWith('/portal/')) { const hit = donorPortalApi(method, path, body); return hit !== undefined ? hit : portalApi(method, path, body, q); }
   if (path.startsWith('/public/')) { const hit = publicApi(method, path, body); if (hit !== undefined) return hit; }
   if (path === '/login') return login(body);
   if ((m = path.match(/^\/staff-invite\/(.+)$/))) return staffJoin(method, decodeURIComponent(m[1]), body);
@@ -1439,7 +1439,7 @@ async function handle(method, url, body) {
     }
     if (path === '/cases') return filterList(DATA['/cases'], q, [(r) => r.code, (r) => r.client_name]);
     if (path === '/donors') return filterList(DATA['/donors'], q, [(r) => r.code, (r) => r.profile]);
-    if (path === '/catalog') return DATA['/catalog'].filter((r) => DATA[`/donors/${r.id}`]?.donor.status === 'Candidate').map((r) => ({ ...r, favorited_by: favoritedBy(r.code) }));
+    if (path === '/catalog') return DATA['/catalog'].filter((r) => DATA[`/donors/${r.id}`]?.donor.status === 'Candidate' && (q.kind === 'all' || r.kind === (q.kind === 'sperm' ? 'sperm' : 'egg'))).map((r) => ({ ...r, favorited_by: favoritedBy(r.code) }));
     if (path === '/calendar') {
       const from = new Date(q.from), to = new Date(q.to);
       const inRange = (t) => new Date(t) >= from && new Date(t) < to;

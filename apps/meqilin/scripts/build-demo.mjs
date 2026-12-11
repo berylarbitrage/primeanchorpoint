@@ -23,7 +23,8 @@ data['/me'] = await get('/me');
 data['/dashboard@ivf'] = await get('/dashboard', 'ivf');
 data['/dashboard@donor'] = await get('/dashboard', 'donor');
 // 用管理员导出（能看到全部字段）；在线版按当前登录账号的权限再遮挡联系方式和捐献者身份
-for (const u of ['/inquiries', '/cases', '/catalog', '/orgs', '/donors', '/funnel', '/admin-board', '/documents/unfiled', '/clients', '/users', '/staff-log']) data[u] = await get(u);
+for (const u of ['/inquiries', '/cases', '/orgs', '/donors', '/funnel', '/admin-board', '/documents/unfiled', '/clients', '/users', '/staff-log']) data[u] = await get(u);
+data['/catalog'] = await get('/catalog?kind=all'); // 捐卵者和捐精者都要：演示里按 ?kind= 再分
 const now = Date.now();
 data['/calendar'] = await get(`/calendar?from=${new Date(now - 35 * 864e5).toISOString()}&to=${new Date(now + 56 * 864e5).toISOString()}`);
 for (const c of data['/cases']) data[`/cases/${c.id}`] = await get(`/cases/${c.id}`);

@@ -296,14 +296,15 @@ async function portalAsk(req, res, { topic, services, about = {} }) {
 
 router.post('/meeting-request', need, clientOnly, (req, res) => portalAsk(req, res, {}));
 
-// ───────── 捐卵者库（只给登录的客户看，去身份化） ─────────
-const LIBRARY = `SELECT d.id, d.code, d.region, d.proven, d.cycles_done, d.profile, (f.donor_id IS NOT NULL) AS fav
+// ───────── 捐卵者 / 捐精者库（只给登录的客户看，去身份化；?kind=sperm 看捐精者） ─────────
+const LIBRARY = `SELECT d.id, d.code, d.kind, d.region, d.proven, d.cycles_done, d.profile, (f.donor_id IS NOT NULL) AS fav
   FROM donors d LEFT JOIN client_donor_favorites f ON f.donor_id=d.id AND f.client_id=$1
-  WHERE d.listed AND d.status='Candidate' AND d.kind='egg'`;
+  WHERE d.listed AND d.status='Candidate' AND d.kind IN ('egg','sperm')`;
 const libRow = (r) => ({ ...libraryDonor(r), fav: r.fav });
 
 router.get('/donors', need, clientOnly, async (req, res) => {
-  res.json((await many(`${LIBRARY} ORDER BY d.proven DESC, d.code`, [req.account.client_id])).map(libRow));
+  const kind = req.query.kind === 'sperm' ? 'sperm' : 'egg';
+  res.json((await many(`${LIBRARY} AND d.kind=$2 ORDER BY d.proven DESC, d.code`, [req.account.client_id, kind])).map(libRow));
 });
 router.get('/donors/:code', need, clientOnly, async (req, res) => {
   const d = await one(`${LIBRARY} AND d.code=$2`, [req.account.client_id, String(req.params.code).slice(0, 40)]);
@@ -317,12 +318,13 @@ router.post('/donors/:code/favorite', need, clientOnly, async (req, res) => {
   else await query('INSERT INTO client_donor_favorites(client_id, donor_id, added_by) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [req.account.client_id, d.id, req.account.person_id]);
   res.json({ code: d.code, fav: req.body?.on !== false });
 });
-// 请顾问介绍这位：建一条门户约会议请求，员工"咨询"里看到是哪位捐卵者
+// 请顾问介绍这位：建一条门户约会议请求，员工"咨询"里看到是哪位捐献者
 router.post('/donors/:code/ask', need, clientOnly, async (req, res) => {
   const d = await one(`${LIBRARY} AND d.code=$2`, [req.account.client_id, String(req.params.code).slice(0, 40)]);
   if (!d) return bad(res, '这份档案已经下架或不存在', 404);
   await query('INSERT INTO client_donor_favorites(client_id, donor_id, added_by) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [req.account.client_id, d.id, req.account.person_id]);
-  return portalAsk(req, res, { topic: `想了解捐卵者 ${d.code}`, services: ['donor_egg_surrogacy'], about: { donor: d.code, note: String(req.body?.note || '').trim().slice(0, 1000) || undefined } });
+  const sperm = d.kind === 'sperm';
+  return portalAsk(req, res, { topic: `想了解${sperm ? '捐精者' : '捐卵者'} ${d.code}`, services: [sperm ? 'donor_sperm_surrogacy' : 'donor_egg_surrogacy'], about: { donor: d.code, note: String(req.body?.note || '').trim().slice(0, 1000) || undefined } });
 });
 
 router.patch('/me', need, async (req, res) => {

@@ -245,15 +245,21 @@ export async function seed() {
 
     // 客户网站捐卵者库里能看到的几位（示例数据：自我介绍是演示用的虚构内容）
     const d058 = await newDonor({ created: 90, name: 'Ava Chen', region: 'CA', fee: 1700000, profile: { age: 26, height_cm: 167, blood: 'A+', education: '硕士 · 公共卫生', ethnicity: '东亚裔', eyes: '棕', hair: '黑', amh: 4.4,
-      bio: 'I work in community health and recently finished my master’s degree. Weekends are for swimming, reading and cooking with my mom. Being a donor feels like a meaningful way to give back.' } });
+      bio: 'I work in community health and recently finished my master\'s degree. Weekends are for swimming, reading and cooking with my mom. Being a donor feels like a meaningful way to give back.' } });
     const d059 = await newDonor({ created: 85, name: 'Lily Nguyen', region: 'CA', fee: 1500000, profile: { age: 24, height_cm: 160, blood: 'O+', education: '本科 · 生物', ethnicity: '东南亚裔', eyes: '棕', hair: '黑', amh: 5.1,
-      bio: 'Biology graduate working in a research lab. I love plants, long drives and painting. Science made me curious about IVF, and I’d like to help someone start their family.' } });
+      bio: 'Biology graduate working in a research lab. I love plants, long drives and painting. Science made me curious about IVF, and I\'d like to help someone start their family.' } });
     const d060 = await newDonor({ created: 70, name: 'Rachel Wu', region: 'WA', fee: 1600000, profile: { age: 28, height_cm: 172, blood: 'B+', education: '本科 · 传媒', ethnicity: '东亚裔', eyes: '棕', hair: '深棕', amh: 3.9,
-      bio: 'I’m a marketing coordinator and a former college volleyball player. I’m calm, organized and close to my two younger sisters.' } });
+      bio: 'I\'m a marketing coordinator and a former college volleyball player. I\'m calm, organized and close to my two younger sisters.' } });
     const d061 = await newDonor({ created: 60, name: 'Nina Lee', region: 'NV', fee: 1400000, profile: { age: 23, height_cm: 164, blood: 'AB+', education: '本科在读 · 艺术', ethnicity: '东亚裔 / 白人', eyes: '褐', hair: '棕', amh: 6.0,
-      bio: 'Art student who loves ceramics, music festivals and my rescue dog. I’m healthy, upbeat and happy to answer any questions you have.' } });
+      bio: 'Art student who loves ceramics, music festivals and my rescue dog. I\'m healthy, upbeat and happy to answer any questions you have.' } });
+    // 客户门户捐精者库里的几位（示例数据：自我介绍是演示用的虚构内容）
+    const d062 = await newDonor({ created: 120, kind: 'sperm', name: 'Kevin Lam', region: 'CA', profile: { age: 27, height_cm: 178, weight_kg: 72, blood: 'A+', education: '硕士 · 计算机', ethnicity: '东亚裔', eyes: '棕', hair: '黑', motility: '58%', count: '70M/mL',
+      bio: 'Software engineer who grew up in a big family. I run, cook for friends and volunteer teaching coding to kids. I\'d like to help a family the way others helped mine.' } });
+    const d063 = await newDonor({ created: 75, kind: 'sperm', name: 'Marco Diaz', region: 'TX', profile: { age: 30, height_cm: 183, weight_kg: 80, blood: 'O+', education: '本科 · 金融', ethnicity: '白人', eyes: '褐', hair: '深棕', motility: '65%', count: '92M/mL',
+      bio: 'Financial analyst, amateur guitarist and proud uncle of four. I\'m healthy, easygoing and open to answering questions through the program.' } });
     await query('UPDATE donors SET proven=true, cycles_done=1 WHERE id=$1', [d060.id], q);
-    for (const d of [d031, d045, d052, d053, d057, d058, d059, d060, d061]) await advance('donor', d.id, 'benefits');
+    await query('UPDATE donors SET proven=true, cycles_done=2 WHERE id=$1', [d062.id], q);
+    for (const d of [d031, d045, d052, d053, d057, d058, d059, d060, d061, d062, d063]) await advance('donor', d.id, 'benefits');
     await advance('donor', d054.id, 'interview');
     await advance('donor', d055.id, 'prescreen');
 

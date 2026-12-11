@@ -789,7 +789,7 @@ textarea, pre, .mbody, .wx-text, pre.transcript, .call-summary { white-space: pr
 .lib-facts span { display: block; color: var(--ink-3); font-size: 12px; }
 .lib-facts b { font-weight: 500; font-size: 14px; }
 .lib-facts.big { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
-.lib-bio { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.7; }
+.lib-bio { margin: 0; white-space: normal; overflow-wrap: anywhere; color: var(--ink-2); font-size: 13px; line-height: 1.7; }
 .lib-act { margin-top: auto; align-items: center; }
 .lib-quote { margin: 8px 0 0; padding: 14px 18px; border-left: 3px solid var(--gold); background: var(--ivory); line-height: 1.9; white-space: pre-wrap; }
 .lib-cmp { width: 100%; border-collapse: collapse; min-width: 520px; }

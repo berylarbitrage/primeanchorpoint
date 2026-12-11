@@ -22,7 +22,7 @@ const LOCALE = { zh: 'zh-CN', en: 'en-US', es: 'es-MX' };
 const T = {
   zh: {
     title: '美麒麟 · 冻卵、试管与代孕', signin: '客户登录', menu: '菜单',
-    nav: { services: '服务', profiles: '捐卵者库', costs: '费用与付款', faq: '常见问题', about: '关于我们', consult: '约会议' },
+    nav: { services: '服务', profiles: '捐献者库', costs: '费用与付款', faq: '常见问题', about: '关于我们', consult: '约会议' },
     heroEyebrow: '美国生殖服务 · 中文全程陪伴', heroTitle: '把每一步，都安排妥当', heroBody: '冻卵、自卵或捐卵加代孕。国内客服和美国团队看同一份档案，检查、打针、出行、法律和付款，每一步您都在线看得到。',
     heroCta: '约一次免费咨询', heroCta2: '看服务', heroNote: '第一次咨询不收费 · Zoom / 微信视频 / 电话',
     servicesTitle: '我们的服务', servicesBody: '每位客户一份档案，一位顾问从咨询跟到宝宝回家。', more: '了解详情', ask: '就这个约会议',
@@ -63,7 +63,7 @@ const T = {
   },
   en: {
     title: 'MeQilin · Egg freezing, IVF & surrogacy', signin: 'Client sign-in', menu: 'Menu',
-    nav: { services: 'Services', profiles: 'Egg donors', costs: 'Costs', faq: 'FAQ', about: 'About', consult: 'Book a meeting' },
+    nav: { services: 'Services', profiles: 'Donors', costs: 'Costs', faq: 'FAQ', about: 'About', consult: 'Book a meeting' },
     heroEyebrow: 'U.S. fertility care · Guided in your language', heroTitle: 'Every step, taken care of', heroBody: 'Egg freezing, own-egg or donor-egg surrogacy. Our team in China and the U.S. works from one shared file — testing, medications, travel, legal and payments, all visible to you online.',
     heroCta: 'Book a free consultation', heroCta2: 'See services', heroNote: 'First consultation is free · Zoom / WeChat video / phone',
     servicesTitle: 'Our services', servicesBody: 'One file per family, and one advisor from first call to going home.', more: 'Learn more', ask: 'Ask about this',
@@ -151,11 +151,11 @@ const X = {
   zh: {
     navPlan: '方案自测', mcta: '约免费咨询',
     trust: [['⚖', '双方各自的独立律师'], ['⛨', '代孕费用第三方信托托管'], ['◔', '进度和文件在线可查'], ['文', '中文 · English · Español']],
-    gateTitle: '捐卵者库', gateLead: '为了保护捐卵者的隐私，捐卵者库只对签约客户开放。登录客户门户就能看到全部去身份化档案。',
-    gateCount: '位捐卵者目前可以匹配', gateSee: '登录后您可以', gateItems: ['看每位捐卵者的去身份化档案：年龄、身高、体重、血型、族裔、眼睛和头发颜色、学历、AMH / AFC、自我介绍、有没有成功捐献过', '按血型、学历、年龄、身高筛选', '收藏喜欢的捐卵者，家庭成员共用一份收藏', '最多 3 位并排比较', '一键请顾问介绍，直接选会议时间'],
-    gateHow: '怎么开通', gateSteps: [['约一次免费咨询', '顾问了解您的情况，说明捐卵 + 代孕的流程'], ['签约', '顾问为每位家庭成员开通客户门户'], ['登录查看', '在门户的"捐卵者库"里看档案、收藏、比较']],
-    gateSignin: '已签约？登录查看', gateBook: '约免费咨询', gateWhy: '照片、病史和家族史，在匹配阶段按捐卵者同意的范围提供。',
-    homeLib: '捐卵者库（签约客户可见）', homeLibBody: '去身份化档案、筛选、收藏和并排比较，登录客户门户查看。', homeLibGo: '了解捐卵者库',
+    gateTitle: '捐献者库', gateLead: '为了保护捐献者的隐私，捐卵者和捐精者的档案只对签约客户开放。登录客户门户就能看到全部去身份化档案。',
+    gateCount: '位捐卵者', gateCountSperm: '位捐精者', gateCountTail: '目前可以匹配', gateSee: '登录后您可以', gateItems: ['看每位捐献者的去身份化档案：年龄、身高、体重、血型、族裔、眼睛和头发颜色、学历、自我介绍、有没有成功捐献过；捐卵者另有 AMH / AFC，捐精者另有精子活力和密度', '按血型、学历、年龄、身高筛选', '收藏喜欢的捐献者，家庭成员共用一份收藏', '最多 3 位并排比较', '一键请顾问介绍，直接选会议时间'],
+    gateHow: '怎么开通', gateSteps: [['约一次免费咨询', '顾问了解您的情况，说明捐卵或捐精加代孕的流程'], ['签约', '顾问为每位家庭成员开通客户门户'], ['登录查看', '在门户的"捐献者库"里看档案、收藏、比较']],
+    gateSignin: '已签约？登录查看', gateBook: '约免费咨询', gateWhy: '照片、病史和家族史，在匹配阶段按捐献者同意的范围提供。',
+    homeLib: '捐献者库（签约客户可见）', homeLibBody: '捐卵者和捐精者的去身份化档案，可以筛选、收藏和并排比较，登录客户门户查看。', homeLibGo: '了解捐献者库',
     planTitle: '方案自测', planLead: '回答几个问题，看看哪种方案可能适合您。只用来给您一个方向，结果不会保存；具体方案要医生看过检查结果才能定。',
     planHome: '不知道选哪个？', planHomeBody: '回答 4–5 个问题，1 分钟看看哪种方案可能适合您。', planGo: '开始自测',
     q: {
@@ -187,11 +187,11 @@ const X = {
   en: {
     navPlan: 'Find my path', mcta: 'Free consultation',
     trust: [['⚖', 'Independent attorneys for each side'], ['⛨', 'Surrogacy funds held in third-party escrow'], ['◔', 'Progress and documents online'], ['文', '中文 · English · Español']],
-    gateTitle: 'Egg donor library', gateLead: 'To protect donor privacy, the library is open to signed clients only. Sign in to your client portal to see every de-identified profile.',
-    gateCount: 'donors currently available for matching', gateSee: 'Once signed in you can', gateItems: ['See de-identified profiles: age, height, weight, blood type, ethnicity, eye and hair color, education, AMH / AFC, personal essay, previous successful donation', 'Filter by blood type, education, age and height', 'Save favorites — shared by your whole family', 'Compare up to 3 side by side', 'Ask your advisor about a donor and pick a meeting time in one step'],
-    gateHow: 'How to get access', gateSteps: [['Book a free consultation', 'Your advisor learns about you and explains donor-egg surrogacy'], ['Sign', 'We open the client portal for each family member'], ['Sign in', 'Browse, save and compare in the portal’s donor library']],
+    gateTitle: 'Donor library', gateLead: 'To protect donor privacy, egg and sperm donor profiles are open to signed clients only. Sign in to your client portal to see every de-identified profile.',
+    gateCount: 'egg donors', gateCountSperm: 'sperm donors', gateCountTail: 'currently available for matching', gateSee: 'Once signed in you can', gateItems: ['See de-identified profiles: age, height, weight, blood type, ethnicity, eye and hair color, education, personal essay and any previous successful donation — plus AMH / AFC for egg donors and motility and count for sperm donors', 'Filter by blood type, education, age and height', 'Save favorites — shared by your whole family', 'Compare up to 3 side by side', 'Ask your advisor about a donor and pick a meeting time in one step'],
+    gateHow: 'How to get access', gateSteps: [['Book a free consultation', 'Your advisor learns about you and explains donor-egg or donor-sperm surrogacy'], ['Sign', 'We open the client portal for each family member'], ['Sign in', 'Browse, save and compare in the portal’s donor library']],
     gateSignin: 'Already a client? Sign in', gateBook: 'Free consultation', gateWhy: 'Photos, medical and family history are shared during matching, within what the donor has consented to.',
-    homeLib: 'Egg donor library (for clients)', homeLibBody: 'De-identified profiles, filters, favorites and side-by-side comparison — in your client portal.', homeLibGo: 'About the library',
+    homeLib: 'Donor library (for clients)', homeLibBody: 'De-identified egg and sperm donor profiles, filters, favorites and side-by-side comparison — in your client portal.', homeLibGo: 'About the library',
     planTitle: 'Find my path', planLead: 'Answer a few questions to see which path may fit you. It only points you in a direction and isn’t saved; your actual plan depends on your physician’s review of your tests.',
     planHome: 'Not sure where to start?', planHomeBody: 'Answer 4–5 questions and see which path may fit you — about a minute.', planGo: 'Start',
     q: {
@@ -223,11 +223,11 @@ const X = {
   es: {
     navPlan: 'Mi opción', mcta: 'Consulta gratuita',
     trust: [['⚖', 'Abogados independientes para cada parte'], ['⛨', 'Fondos en fideicomiso de terceros'], ['◔', 'Avance y documentos en línea'], ['文', '中文 · English · Español']],
-    gateTitle: 'Biblioteca de donantes', gateLead: 'Para proteger la privacidad de las donantes, la biblioteca es solo para clientes con contrato. Inicie sesión en su portal para ver todos los perfiles anónimos.',
-    gateCount: 'donantes disponibles para match', gateSee: 'Al iniciar sesión podrá', gateItems: ['Ver perfiles anónimos: edad, estatura, peso, tipo de sangre, origen, color de ojos y cabello, estudios, AMH / AFC, ensayo personal, donación previa exitosa', 'Filtrar por tipo de sangre, estudios, edad y estatura', 'Guardar favoritas, compartidas por toda la familia', 'Comparar hasta 3 lado a lado', 'Pedir a su asesora información sobre una donante y elegir horario en un paso'],
+    gateTitle: 'Biblioteca de donantes', gateLead: 'Para proteger la privacidad de las y los donantes, los perfiles de donantes de óvulos y de esperma son solo para clientes con contrato. Inicie sesión en su portal para ver todos los perfiles anónimos.',
+    gateCount: 'donantes de óvulos', gateCountSperm: 'donantes de esperma', gateCountTail: 'disponibles para match', gateSee: 'Al iniciar sesión podrá', gateItems: ['Ver perfiles anónimos: edad, estatura, peso, tipo de sangre, origen, color de ojos y cabello, estudios, ensayo personal y donación previa exitosa; además AMH / AFC en donantes de óvulos, y movilidad y concentración en donantes de esperma', 'Filtrar por tipo de sangre, estudios, edad y estatura', 'Guardar favoritas, compartidas por toda la familia', 'Comparar hasta 3 lado a lado', 'Pedir a su asesora información sobre una donante y elegir horario en un paso'],
     gateHow: 'Cómo obtener acceso', gateSteps: [['Agende una consulta gratuita', 'Su asesora conoce su caso y explica el proceso'], ['Firma', 'Abrimos el portal para cada miembro de la familia'], ['Inicie sesión', 'Vea, guarde y compare en la biblioteca del portal']],
     gateSignin: '¿Ya es cliente? Inicie sesión', gateBook: 'Consulta gratuita', gateWhy: 'Las fotos y la historia médica y familiar se comparten durante el match, dentro de lo que la donante autorizó.',
-    homeLib: 'Biblioteca de donantes (clientes)', homeLibBody: 'Perfiles anónimos, filtros, favoritas y comparación lado a lado, en su portal.', homeLibGo: 'Sobre la biblioteca',
+    homeLib: 'Biblioteca de donantes (clientes)', homeLibBody: 'Perfiles anónimos de donantes de óvulos y de esperma, filtros, favoritas y comparación lado a lado, en su portal.', homeLibGo: 'Sobre la biblioteca',
     planTitle: 'Mi opción', planLead: 'Responda unas preguntas para ver qué camino le puede convenir. Solo es una orientación y no se guarda; su plan real depende de la revisión médica de sus estudios.',
     planHome: '¿No sabe por dónde empezar?', planHomeBody: 'Responda 4–5 preguntas y vea qué camino le puede convenir, en un minuto.', planGo: 'Empezar',
     q: {
@@ -422,7 +422,7 @@ async function libraryGate(el, t, lang) {
   el.innerHTML = `<section class="site-sec page-head"><div class="site-wrap">
     <div class="lib-gate"><div>
       <div class="eyebrow">🔒 ${esc(t.signin)}</div><h1 class="site-h1">${esc(t.gateTitle)}</h1><p class="lead">${esc(t.gateLead)}</p>
-      ${info.donors ? `<div class="gate-count"><b>${info.donors}</b><span>${esc(t.gateCount)}</span></div>` : ''}
+      ${info.donors || info.sperm_donors ? `<div class="gate-count"><b>${info.donors || 0}</b><span>${esc(t.gateCount)}</span>${info.sperm_donors ? `<b>${info.sperm_donors}</b><span>${esc(t.gateCountSperm)}</span>` : ''}<span class="muted">${esc(t.gateCountTail)}</span></div>` : ''}
       <h2 class="mt">${esc(t.gateSee)}</h2><ul class="ticks">${t.gateItems.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
       <div class="row wrap" style="gap:12px;margin-top:26px"><a href="/portal" class="btn gold lg">${esc(t.gateSignin)}</a><a href="/consult/donor_egg_surrogacy" class="btn ghost lg">${esc(t.gateBook)}</a></div>
       <p class="muted small mt">${esc(t.gateWhy)}</p></div>

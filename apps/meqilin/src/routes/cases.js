@@ -207,11 +207,13 @@ router.post('/communications', requirePerm('step.work'), async (req, res) => {
 });
 
 // ───────── 捐献者目录（给客户挑）：只出去身份化资料 ─────────
-router.get('/catalog', async (_req, res) => {
+// ?kind=egg（默认，案例里选捐卵者用）/ sperm / all（员工"捐献者目录"）
+router.get('/catalog', async (req, res) => {
+  const kinds = req.query.kind === 'all' ? ['egg', 'sperm'] : [req.query.kind === 'sperm' ? 'sperm' : 'egg'];
   res.json(await many(
     `SELECT d.id, d.code, d.kind, d.profile, d.proven, d.cycles_done, d.region, d.fee_cents,
        COALESCE((SELECT array_agg(cl.code ORDER BY f.created_at) FROM client_donor_favorites f JOIN clients cl ON cl.id=f.client_id WHERE f.donor_id=d.id), '{}') AS favorited_by
-     FROM donors d WHERE d.listed AND d.status='Candidate' AND d.kind='egg' ORDER BY d.proven DESC, d.code`));
+     FROM donors d WHERE d.listed AND d.status='Candidate' AND d.kind = ANY($1) ORDER BY d.kind, d.proven DESC, d.code`, [kinds]));
 });
 
 // 付款登记到账

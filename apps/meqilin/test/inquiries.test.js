@@ -195,9 +195,9 @@ test('捐卵者库不公开：公开网站只给人数；客户登录后才能�
   const r = await call('GET', '/api/portal/donors', null, { jar });
   assert.equal(r.status, 200);
   assert.ok(r.body.length >= 4);
-  const allowed = ['age', 'height_cm', 'weight_kg', 'bmi', 'blood', 'ethnicity', 'eyes', 'hair', 'education', 'amh', 'afc', 'bio'];
+  const allowed = ['age', 'height_cm', 'weight_kg', 'bmi', 'blood', 'ethnicity', 'eyes', 'hair', 'education', 'amh', 'afc', 'motility', 'count', 'bio'];
   for (const d of r.body) {
-    assert.deepEqual(Object.keys(d).sort(), ['code', 'cycles_done', 'fav', 'profile', 'proven', 'region']);
+    assert.deepEqual(Object.keys(d).sort(), ['code', 'cycles_done', 'fav', 'kind', 'profile', 'proven', 'region']);
     for (const k of Object.keys(d.profile)) assert.ok(allowed.includes(k), `不该给 ${k}`);
   }
   const hidden = await one(`SELECT code FROM donors WHERE NOT listed LIMIT 1`);
@@ -235,4 +235,28 @@ test('捐精 + 代孕：转客户时建自卵 + 代孕案例，精子来源是�
   assert.equal(conv.status, 200, JSON.stringify(conv.body));
   const c = await one('SELECT case_type, settings FROM cases WHERE id=$1', [conv.body.case_id]);
   assert.deepEqual([c.case_type, c.settings.sperm_source], ['own_egg_surrogacy', 'donor']);
+});
+
+test('捐精者也在客户门户：分开列、只给去身份化几项（含精子活力和密度）、请顾问介绍建"捐精 + 代孕"咨询', async () => {
+  const site = await call('GET', '/api/public/site');
+  assert.ok(site.body.sperm_donors >= 2);
+  const person = await one(`SELECT p.* FROM client_people p ORDER BY p.id DESC LIMIT 1 OFFSET 1`);
+  const inv = await call('POST', `/api/people/${person.id}/invite`);
+  const jar = {};
+  assert.equal((await call('POST', `/api/portal/invite/${inv.body.url.split('/portal/invite/')[1]}`, { login: 'spermview', password: 'goodpass123' }, { jar })).status, 200);
+  const eggs = (await call('GET', '/api/portal/donors', null, { jar })).body;
+  const sperm = (await call('GET', '/api/portal/donors?kind=sperm', null, { jar })).body;
+  assert.ok(eggs.every((d) => d.kind === 'egg'));
+  assert.ok(sperm.length >= 2 && sperm.every((d) => d.kind === 'sperm'));
+  assert.ok(sperm.some((d) => d.profile.motility && d.profile.count));
+  for (const d of sperm) assert.ok(!('name' in d) && !('fee_cents' in d));
+  const slots = (await call('GET', '/api/public/slots')).body.slots;
+  const ask = await call('POST', `/api/portal/donors/${sperm[0].code}/ask`, { method: 'zoom', slot_at: slots[12] }, { jar });
+  assert.equal(ask.status, 200, JSON.stringify(ask.body));
+  const row = await one('SELECT services, about, meeting FROM inquiries WHERE ref=$1', [ask.body.ref]);
+  assert.deepEqual([row.services[0], row.about.donor], ['donor_sperm_surrogacy', sperm[0].code]);
+  assert.ok(row.meeting.topic.includes('捐精者'));
+  // 案例里选捐卵者的目录仍然只有捐卵者；员工"捐献者目录"两种都有
+  assert.ok((await call('GET', '/api/catalog')).body.every((d) => d.kind === 'egg'));
+  assert.ok((await call('GET', '/api/catalog?kind=all')).body.some((d) => d.kind === 'sperm'));
 });

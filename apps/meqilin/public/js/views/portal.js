@@ -101,7 +101,7 @@ async function home(me) {
   const n = personNames(h.me);
   const todo = h.cases.flatMap((c) => c.steps.filter((s) => s.mine && s.missing.length).map((s) => ({ ...s, case: c })));
   const upcoming = d.doses.filter((x) => x.on_date >= d.today && x.status === 'planned');
-  const tabs = [['progress', '进度'], ['meds', `打针日历${upcoming.length ? ` · ${upcoming.length}` : ''}`], ['upload', `要传的文件${todo.length ? ` · ${todo.length}` : ''}`], ['donors', '捐卵者库'], ['meet', '会议'], ['me', '我的资料']];
+  const tabs = [['progress', '进度'], ['meds', `打针日历${upcoming.length ? ` · ${upcoming.length}` : ''}`], ['upload', `要传的文件${todo.length ? ` · ${todo.length}` : ''}`], ['donors', '捐献者库'], ['meet', '会议'], ['me', '我的资料']];
   root().innerHTML = frame(`<div class="portal-main">
     <div><h1 style="font-size:24px">${esc(n.zh)} ${n.en ? `<span class="muted" style="font-size:16px">${esc(n.en)}</span>` : ''}</h1>
       <div class="small muted">${esc(h.account.family_name)} · 客户编号 <span class="code">${esc(h.account.client_code)}</span>${h.people.length > 1 ? ' · 每位家庭成员各自一个账号，这里只显示您自己的打针和要传的文件' : ''}</div></div>

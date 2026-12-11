@@ -119,8 +119,8 @@ publicRouter.get('/public/slots', async (_req, res) => {
 publicRouter.get('/public/site', async (_req, res) => {
   const clinics = await many(`SELECT DISTINCT city, country FROM organizations WHERE kind='clinic' AND city IS NOT NULL ORDER BY country DESC, city`);
   // 捐卵者库要登录客户门户才能看：公开网站只说目前有几位可以匹配
-  const donors = (await one(`SELECT count(*)::int AS n FROM donors WHERE listed AND status='Candidate' AND kind='egg'`)).n;
-  res.json({ clinics, donors, consult: { tz: config.consult.tz, hours: config.consult.hours, weekdays: config.consult.weekdays, step: config.consult.step } });
+  const n = await one(`SELECT count(*) FILTER (WHERE kind='egg')::int AS egg, count(*) FILTER (WHERE kind='sperm')::int AS sperm FROM donors WHERE listed AND status='Candidate'`);
+  res.json({ clinics, donors: n.egg, sperm_donors: n.sperm, consult: { tz: config.consult.tz, hours: config.consult.hours, weekdays: config.consult.weekdays, step: config.consult.step } });
 });
 
 const byToken = (t) => one(`SELECT i.*, m.starts_at AS m_at, m.duration_min AS m_min, m.timezone AS m_tz, m.join_url AS m_url, m.passcode AS m_pass, m.status AS m_status
