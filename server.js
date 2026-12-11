@@ -43658,8 +43658,16 @@ app.delete('/api/acct/pay-notes/:id/photos', requireAdmin, requireAcctWrite, (re
 app.get('/api/acct/invoices', requireAdmin, requireAcctView, (req, res) => {
   try {
     const rows = db.prepare(`SELECT id, invoice_number, invoice_date, company_name, bill_to_addr, period_start, period_end, subtotal, markup_rate, status, payment_status, created_at, abolished, abolished_reason,
-        CASE WHEN json_valid(items_json) THEN json_array_length(items_json) ELSE 0 END AS line_n
+        CASE WHEN json_valid(items_json) THEN json_array_length(items_json) ELSE 0 END AS line_n,
+        profile_json
       FROM invoices ORDER BY invoice_date DESC, id DESC`).all();
+    // 按柜开的发票: 带出柜号列表, 会计页搜索框可以按柜号找发票
+    for (const r of rows) {
+      let p = {}; try { p = JSON.parse(r.profile_json || '{}') || {}; } catch (_) {}
+      r.container_nos = Array.isArray(p.container_items)
+        ? [...new Set(p.container_items.map(c => String((c && c.container_no) || '').trim()).filter(Boolean))] : [];
+      delete r.profile_json;
+    }
     const payNotes = _acctPayNotesFor('invoice');
     let gustoRuns = {};
     try { gustoRuns = _gustoLatestRuns(); } catch (_) {}

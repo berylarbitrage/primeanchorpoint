@@ -436,7 +436,7 @@ input,select,textarea{padding:.4rem .5rem;border:1px solid var(--g300);border-ra
 
   <div id="paneInv">
     <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-bottom:.6rem">
-      <input type="text" id="invSearch" placeholder="搜发票号 / 公司…" oninput="renderInvList()" style="width:220px">
+      <input type="text" id="invSearch" placeholder="搜发票号 / 公司 / 柜号…" oninput="renderInvList()" style="width:220px">
       <select id="invAnnFilter" onchange="renderInvList()">
         <option value="">全部</option>
         <option value="todo">❌ 未收款（没有银行记录）</option>
@@ -9038,11 +9038,19 @@ function _invRecvSums(rows) {
   rows.forEach(r => { const g = Number(_invPayInfo(r).got) || 0; got += g; owe += Math.max(0, _rowDue(r) - g); });
   return { got: Math.round(got * 100) / 100, owe: Math.round(owe * 100) / 100 };
 }
+function _invContKey(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+// 这张发票里哪些柜号对上了搜索词 (qc 已经过 _invContKey)
+function _invContHits(r, qc) { return qc ? (r.container_nos || []).filter(c => _invContKey(c).includes(qc)) : []; }
 function _invFilteredRows() {
   const q = (document.getElementById('invSearch').value || '').toLowerCase();
   const flt = document.getElementById('invAnnFilter').value;
   let rows = _invList;
-  if (q) rows = rows.filter(r => (r.invoice_number || '').toLowerCase().includes(q) || (r.company_name || '').toLowerCase().includes(q));
+  if (q) {
+    // 柜号比对忽略空格 / 横杠 / 大小写: "MSCU 123456-7" 和 "mscu1234567" 算同一个
+    const qc = _invContKey(q);
+    rows = rows.filter(r => (r.invoice_number || '').toLowerCase().includes(q) || (r.company_name || '').toLowerCase().includes(q)
+      || (qc.length >= 3 && _invContHits(r, qc).length > 0));
+  }
   if (flt === 'with') rows = rows.filter(r => r.annotation_count > 0);
   else if (flt === 'todo') rows = rows.filter(r => _acctPayStatus(r) === 'unpaid');
   else if (flt === 'review') rows = rows.filter(r => _acctPayStatus(r) === 'review');
@@ -9066,7 +9074,11 @@ function renderInvList() {
   document.getElementById('invCsfClear').style.display = csfActive('inv') ? '' : 'none';
   document.getElementById('invBody').innerHTML = rows.length ? rows.map(r => `<tr${r.abolished ? ' style="opacity:.5;background:#f1f5f9"' : ''}>
     <td style="white-space:nowrap"><button class="btn btn-view" onclick="openInvoice(${r.id})"><span class="ic">📄</span>查看 / 批注</button>${gaRunBadge(r.gusto_run, r.id)}</td>
-    <td style="font-weight:700;white-space:nowrap">${r.abolished ? `<span style="text-decoration:line-through">${esc(r.invoice_number)}</span> <span class="badge" style="color:#475569;background:#e2e8f0;border:1px solid #cbd5e1" data-tip="${esc('已作废，不计入合计' + (r.abolished_reason ? '\n原因：' + r.abolished_reason : '')).replace(/"/g, '&quot;')}">🚫 已作废</span>` : esc(r.invoice_number)}</td>
+    <td style="font-weight:700;white-space:nowrap">${r.abolished ? `<span style="text-decoration:line-through">${esc(r.invoice_number)}</span> <span class="badge" style="color:#475569;background:#e2e8f0;border:1px solid #cbd5e1" data-tip="${esc('已作废，不计入合计' + (r.abolished_reason ? '\n原因：' + r.abolished_reason : '')).replace(/"/g, '&quot;')}">🚫 已作废</span>` : esc(r.invoice_number)}${(() => {
+      const hits = _invContHits(r, _invContKey(document.getElementById('invSearch').value));
+      return hits.length && _invContKey(document.getElementById('invSearch').value).length >= 3
+        ? `<div style="font-size:.7rem;font-weight:600;color:#0f4c6b">📦 柜号 ${hits.map(esc).join('、')}</div>` : '';
+    })()}</td>
     <td>${_invLineBankState(r)[1]}</td>
     <td style="white-space:nowrap">${esc(r.invoice_date || '—')}</td>
     <td>${esc(r.company_name || '')}</td>
