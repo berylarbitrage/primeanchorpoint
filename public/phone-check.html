@@ -687,6 +687,12 @@ async function editEmpName(empId, subId) {
     if (d.pending) { pcToast(d.message || '已提交，等待审批', 'ok'); return; }
     if (!r.ok || !d.success) throw new Error(d.error || '修改失败');
     pcToast(d.unchanged ? '名字没有变化' : ('档案姓名已改为：' + d.name + (d.synced ? '（同步了 ' + d.synced + ' 条申请）' : '')), 'ok');
+    // 通知同一浏览器里已打开的管理后台 (员工档案页), 让它立刻显示新名字
+    if (!d.unchanged) try {
+      const bc = new BroadcastChannel('pa-employee');
+      bc.postMessage({ type: 'renamed', id: empId, first_name: d.first_name, middle_name: d.middle_name, last_name: d.last_name });
+      bc.close();
+    } catch (_) {}
     if (!d.unchanged) doSearch();
   } catch (e) { pcToast(e.message || '修改失败', 'err'); }
 }

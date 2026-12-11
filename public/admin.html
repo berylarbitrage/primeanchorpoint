@@ -15995,6 +15995,22 @@ async function loadEmployees() {
   filterEmployees();
 }
 
+// 别的页面 (电话 / 人名查询页) 改了档案姓名 → 这里已打开的员工列表和档案详情立刻跟着更新, 不用手动刷新
+try {
+  const _empBC = new BroadcastChannel('pa-employee');
+  _empBC.onmessage = ev => {
+    const m = ev.data || {};
+    if (m.type !== 'renamed' || !m.id) return;
+    const e = allEmployees.find(x => String(x.id) === String(m.id));
+    if (e) {
+      e.first_name = m.first_name; e.middle_name = m.middle_name; e.last_name = m.last_name;
+      filterEmployees();
+    }
+    const modal = document.getElementById('empDetailModal');
+    if (currentEmpForDetail && String(currentEmpForDetail.id) === String(m.id) && modal && modal.classList.contains('show')) viewEmployee(m.id);
+  };
+} catch (_) {}
+
 // 入职进度分页：'done' = 全部入职任务已完成(已入职/可入职)，'pending' = 还在走入职流程
 let _empOnboardTab = 'done';
 function setEmpOnboardTab(t) { _empOnboardTab = t; filterEmployees(); }
