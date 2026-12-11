@@ -159,7 +159,7 @@ const X = {
     planTitle: '方案自测', planLead: '回答几个问题，看看哪种方案可能适合您。只用来给您一个方向，结果不会保存；具体方案要医生看过检查结果才能定。',
     planHome: '不知道选哪个？', planHomeBody: '回答 4–5 个问题，1 分钟看看哪种方案可能适合您。', planGo: '开始自测',
     q: {
-      who: ['您是', [['single_f', '单身女性'], ['couple_mf', '夫妻 / 男女伴侣'], ['couple_mm', '两位男性伴侣'], ['single_m', '单身男性']]],
+      who: ['您是', [['single_f', '单身女性'], ['couple_mf', '夫妻 / 男女伴侣'], ['couple_ff', '两位女性伴侣'], ['couple_mm', '两位男性伴侣'], ['single_m', '单身男性']]],
       goal: ['现在最想做的是', [['preserve', '先把卵子保存起来，暂时不要孩子'], ['child', '想要孩子']]],
       age: ['准妈妈的年龄', [['u35', '35 岁以下'], ['35', '35–39 岁'], ['40', '40–44 岁'], ['45', '45 岁及以上']]],
       carry: ['准妈妈能自己怀孕吗', [['can', '可以'], ['cannot', '身体原因不能，或医生不建议'], ['unsure', '不确定']]],
@@ -175,6 +175,8 @@ const X = {
       unsure: '能不能自己怀孕需要医生评估。先约一次会议，顾问帮您看已有的检查报告，再一起决定方向。',
       embryos: '已经有冻好的胚胎，可以直接进入代母匹配，用现有胚胎移植。',
       eggs: '已经有冻好的卵子，可以解冻受精培养成胚胎，再由代母孕育。',
+      women2: '两位女性伴侣要孩子，需要捐精者提供精子。也可以一方提供卵子、另一方怀孕；能不能这样安排，会议里顾问和医生一起评估。',
+      singleF: '单身女性要孩子，需要捐精者提供精子，会议里顾问会介绍怎么选捐精者。',
       ownEggs: '用自己的卵子做胚胎，由代母完成怀孕。年龄还不大的话，自己的卵子通常是首先考虑的方案。',
       age40: '40–44 岁可以先做检查看看自己的卵子情况，再和医生决定用自己的卵子还是捐卵，两种方案会议里都会说明。',
       age45: '45 岁以后用自己的卵子成功的机会通常很低，医生一般会建议考虑捐卵。',
@@ -192,7 +194,7 @@ const X = {
     planTitle: 'Find my path', planLead: 'Answer a few questions to see which path may fit you. It only points you in a direction and isn’t saved; your actual plan depends on your physician’s review of your tests.',
     planHome: 'Not sure where to start?', planHomeBody: 'Answer 4–5 questions and see which path may fit you — about a minute.', planGo: 'Start',
     q: {
-      who: ['You are', [['single_f', 'A single woman'], ['couple_mf', 'A couple (woman and man)'], ['couple_mm', 'Two men'], ['single_m', 'A single man']]],
+      who: ['You are', [['single_f', 'A single woman'], ['couple_mf', 'A couple (woman and man)'], ['couple_ff', 'Two women'], ['couple_mm', 'Two men'], ['single_m', 'A single man']]],
       goal: ['Right now you’d like to', [['preserve', 'Preserve eggs — no baby yet'], ['child', 'Have a baby']]],
       age: ['Intended mother’s age', [['u35', 'Under 35'], ['35', '35–39'], ['40', '40–44'], ['45', '45 or older']]],
       carry: ['Can the intended mother carry a pregnancy?', [['can', 'Yes'], ['cannot', 'No, or her physician advises against it'], ['unsure', 'Not sure']]],
@@ -208,6 +210,8 @@ const X = {
       unsure: 'Whether you can carry is a medical assessment. Start with a meeting; your advisor will review your reports and decide next steps with you.',
       embryos: 'With frozen embryos, you can move straight to surrogate matching and transfer the embryos you have.',
       eggs: 'Frozen eggs can be thawed, fertilized and cultured into embryos, then carried by a surrogate.',
+      women2: 'Two women need donor sperm. One partner may provide the eggs while the other carries; your advisor and the doctor will assess this with you.',
+      singleF: 'A single woman will need donor sperm; your advisor will explain how sperm donors are chosen.',
       ownEggs: 'Create embryos with your own eggs and a surrogate carries the pregnancy. At younger ages, your own eggs are usually the first option.',
       age40: 'At 40–44, testing your own eggs first helps you and your physician choose between your eggs and donor eggs; we’ll cover both in your meeting.',
       age45: 'After 45, the chance of success with your own eggs is usually low and physicians commonly suggest donor eggs.',
@@ -225,7 +229,7 @@ const X = {
     planTitle: 'Mi opción', planLead: 'Responda unas preguntas para ver qué camino le puede convenir. Solo es una orientación y no se guarda; su plan real depende de la revisión médica de sus estudios.',
     planHome: '¿No sabe por dónde empezar?', planHomeBody: 'Responda 4–5 preguntas y vea qué camino le puede convenir, en un minuto.', planGo: 'Empezar',
     q: {
-      who: ['Usted es', [['single_f', 'Mujer soltera'], ['couple_mf', 'Pareja (mujer y hombre)'], ['couple_mm', 'Dos hombres'], ['single_m', 'Hombre soltero']]],
+      who: ['Usted es', [['single_f', 'Mujer soltera'], ['couple_mf', 'Pareja (mujer y hombre)'], ['couple_ff', 'Dos mujeres'], ['couple_mm', 'Dos hombres'], ['single_m', 'Hombre soltero']]],
       goal: ['Ahora quiere', [['preserve', 'Preservar óvulos, sin bebé por ahora'], ['child', 'Tener un bebé']]],
       age: ['Edad de la madre de intención', [['u35', 'Menos de 35'], ['35', '35–39'], ['40', '40–44'], ['45', '45 o más']]],
       carry: ['¿Puede la madre de intención llevar un embarazo?', [['can', 'Sí'], ['cannot', 'No, o su médico no lo recomienda'], ['unsure', 'No sé']]],
@@ -241,6 +245,8 @@ const X = {
       unsure: 'Saber si puede llevar un embarazo requiere evaluación médica. Empiece con una reunión y su asesora revisará sus estudios.',
       embryos: 'Con embriones congelados puede pasar directo al match con una gestante y transferir los embriones que ya tiene.',
       eggs: 'Los óvulos congelados se descongelan, se fecundan y se cultivan embriones que lleva una gestante.',
+      women2: 'Dos mujeres necesitan esperma de donante. Una puede aportar los óvulos y la otra llevar el embarazo; su asesora y el médico lo evaluarán con ustedes.',
+      singleF: 'Una mujer soltera necesitará esperma de donante; su asesora le explicará cómo se elige al donante.',
       ownEggs: 'Se crean embriones con sus óvulos y una gestante lleva el embarazo. A menor edad, sus propios óvulos suelen ser la primera opción.',
       age40: 'Entre 40 y 44, estudiar primero sus óvulos ayuda a decidir con su médico entre óvulos propios o donados; veremos ambas opciones.',
       age45: 'Después de los 45, la probabilidad con óvulos propios suele ser baja y los médicos suelen sugerir óvulos donados.',
@@ -424,6 +430,12 @@ async function libraryGate(el, t, lang) {
 
 /** 方案自测：按回答给出建议的服务和原因（只是方向，以医生意见为准） */
 export function planAdvice(a) {
+  const r = planAdvice0(a);
+  if (r && a.goal === 'child' && a.who === 'couple_ff') r.why.push('women2');
+  if (r && a.goal === 'child' && a.who === 'single_f') r.why.push('singleF');
+  return r;
+}
+function planAdvice0(a) {
   const men = a.who === 'couple_mm' || a.who === 'single_m';
   if (men) return { keys: ['donor_egg_surrogacy'], why: ['men'] };
   if (!a.goal) return null;
