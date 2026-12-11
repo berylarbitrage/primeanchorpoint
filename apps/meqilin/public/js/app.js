@@ -1,0 +1,139 @@
+// 外框 + 路由。两个门户共用一个单页：/ivf/... 和 /donor/...（正式环境是两个子域名）。
+import { api, portal } from './api.js';
+import { esc, toast, fmt, BJ } from './ui.js';
+import * as dashboard from './views/dashboard.js';
+import * as cases from './views/cases.js';
+import * as donors from './views/donors.js';
+import * as calendar from './views/calendar.js';
+import * as admin from './views/admin.js';
+
+const NAV = {
+  ivf: [
+    ['', '◈', '工作台'], ['cases', '▤', '案例看板'], ['catalog', '❖', '捐献者目录'], ['calendar', '▦', '日历'],
+    ['sep', '', '管理'], ['unfiled', '⊡', '待归档'], ['board', '◎', '缺件看板'],
+  ],
+  donor: [
+    ['', '◈', '工作台'], ['funnel', '⋮', '招募漏斗'], ['donors', '❖', '捐献者库'], ['calendar', '▦', '日历'],
+    ['sep', '', '管理'], ['board', '◎', '缺件看板'],
+  ],
+};
+
+const ROUTES = [
+  [/^$/, dashboard.render],
+  [/^cases$/, cases.renderBoard],
+  [/^cases\/(\d+)$/, cases.renderDetail],
+  [/^catalog$/, donors.renderCatalog],
+  [/^funnel$/, donors.renderFunnel],
+  [/^donors$/, donors.renderLibrary],
+  [/^donors\/(\d+)$/, donors.renderDonor],
+  [/^cycles\/(\d+)$/, donors.renderCycle],
+  [/^calendar$/, calendar.render],
+  [/^unfiled$/, admin.renderUnfiled],
+  [/^board$/, admin.renderBoard],
+];
+
+let me = null;
+const sub = () => location.pathname.replace(/^\/(ivf|donor)\/?/, '').replace(/\/$/, '');
+
+export function nav(path) {
+  history.pushState(null, '', path.startsWith('/') ? path : `/${portal()}/${path}`);
+  route();
+}
+window.addEventListener('popstate', () => route());
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[href^="/"]');
+  if (!a || e.metaKey || e.ctrlKey || a.target) return;
+  e.preventDefault();
+  nav(a.getAttribute('href'));
+});
+
+const logo = `<svg class="logo" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18.5" fill="none" stroke="#c49e64" stroke-width="1.2"/><circle cx="20" cy="20" r="15" fill="none" stroke="#c49e64" stroke-width=".5" opacity=".6"/><text x="20" y="26.5" text-anchor="middle" font-size="17" fill="#c49e64" font-family="Songti SC, Noto Serif SC, serif">麒</text></svg>`;
+
+function shell() {
+  const p = portal();
+  const cur = sub().split('/')[0];
+  const items = NAV[p].map(([k, ico, label]) => (k === 'sep'
+    ? `<div class="sep">${label}</div>`
+    : `<a href="/${p}/${k}" class="${cur === k || (k === 'cases' && cur === 'cases') || (k === 'donors' && ['donors', 'cycles'].includes(cur)) ? 'on' : ''}"><span class="ico">${ico}</span>${label}</a>`)).join('');
+  document.getElementById('root').innerHTML = `
+  <div class="app">
+    <aside class="side">
+      <div class="brand"><div class="mark">${logo}<div><div class="cn">美麒麟</div><div class="en">MEQILIN</div></div></div></div>
+      <div class="portal-switch"><a href="/ivf" class="${p === 'ivf' ? 'on' : ''}">IVF 客户</a><a href="/donor" class="${p === 'donor' ? 'on' : ''}">DONOR 捐献</a></div>
+      <div class="portal-host">${p}.meqilin.com</div>
+      <nav class="nav">${items}</nav>
+      <div class="me"><div class="avatar">${esc(me.display_name.slice(0, 1))}</div><div><div>${esc(me.display_name)}</div><div class="small" style="opacity:.55">${{ admin: '管理员', cs: '国内客服', ip_coord: 'IP 协调员' }[me.role] || me.role}</div></div><button id="logout">退出</button></div>
+    </aside>
+    <div class="main">
+      <header class="topbar"><div class="crumbs" id="crumbs"></div>
+        <div class="clocks"><span>北京<b id="clk-bj"></b></span><span>圣地亚哥<b id="clk-sd"></b></span><span>蒂华纳<b id="clk-tj"></b></span></div>
+      </header>
+      <main class="content" id="view"></main>
+    </div>
+  </div>`;
+  document.getElementById('logout').onclick = async () => { await api.post('/logout'); me = null; route(); };
+  tick();
+}
+
+function tick() {
+  const now = new Date().toISOString();
+  const set = (id, tz) => { const el = document.getElementById(id); if (el) el.textContent = fmt(now, tz); };
+  set('clk-bj', BJ); set('clk-sd', 'America/Los_Angeles'); set('clk-tj', 'America/Tijuana');
+}
+setInterval(tick, 30_000);
+
+export function crumbs(...parts) {
+  const el = document.getElementById('crumbs');
+  if (el) el.innerHTML = parts.map((p, i) => (i === parts.length - 1 ? `<b>${p}</b>` : p)).join(' &nbsp;/&nbsp; ');
+}
+
+function loginPage() {
+  const p = portal();
+  document.getElementById('root').innerHTML = `
+  <div class="login">
+    <div class="art">
+      <div class="row">${logo.replace('class="logo"', 'class="logo" style="width:44px;height:44px"')}<div><div style="font-family:var(--serif);font-size:22px;letter-spacing:.14em">美麒麟</div><div class="tag">MEQILIN</div></div></div>
+      <div><div class="tag">${p === 'ivf' ? 'IVF.MEQILIN.COM' : 'DONOR.MEQILIN.COM'}</div>
+        <h1>${p === 'ivf' ? '客户档案门户' : '捐献者门户'}</h1>
+        <p>${p === 'ivf' ? '每个客户一份档案，文件和沟通放在对应的位置。国内客服和美国团队看到的是同一份最新信息。' : '招募、建档、捐卵和捐精周期。和客户案例按编号联动，每件事只录一次。'}</p></div>
+      <div class="small" style="opacity:.5">内部系统 · 仅限员工使用</div>
+    </div>
+    <form id="login-form" class="stack">
+      <div><div class="eyebrow">Staff Sign-in</div><h2>员工登录</h2><div class="muted small">演示账号：cs / meqilin2026（国内客服）</div></div>
+      <label class="field"><span>用户名</span><input class="input" name="username" value="cs" autocomplete="username"></label>
+      <label class="field"><span>密码</span><input class="input" name="password" type="password" value="meqilin2026" autocomplete="current-password"></label>
+      <button class="btn" style="width:100%;justify-content:center;padding:10px">登录</button>
+      <div class="muted small">第一期上线前加两步验证（TOTP）。不使用 Google 登录，国内可直接打开。</div>
+    </form>
+  </div>`;
+  document.getElementById('login-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      await api.post('/login', { username: f.get('username'), password: f.get('password') });
+      route();
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
+export async function route() {
+  if (!location.pathname.match(/^\/(ivf|donor)/)) { history.replaceState(null, '', '/ivf'); }
+  if (!me) me = (await api.get('/me')).user;
+  if (!me) return loginPage();
+  shell();
+  const path = sub();
+  const view = document.getElementById('view');
+  const hit = ROUTES.find(([re]) => re.test(path));
+  if (!hit) { view.innerHTML = '<div class="empty">页面不存在</div>'; return; }
+  const params = path.match(hit[0]).slice(1);
+  view.innerHTML = '<div class="empty">加载中…</div>';
+  try {
+    await hit[1](view, params, { me, portal: portal(), nav, crumbs, refresh: route });
+  } catch (err) {
+    if (err.status === 401) { me = null; return loginPage(); }
+    view.innerHTML = `<div class="notice red">${esc(err.message)}</div>`;
+  }
+  window.scrollTo?.(0, 0);
+}
+
+route();

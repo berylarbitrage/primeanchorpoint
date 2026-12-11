@@ -1,0 +1,255 @@
+// 演示数据。所有步骤都通过流程引擎完成（会检查必传文件和关卡），所以跑通 seed 本身就是一次流程测试。
+// 用法：npm run seed（--reset 会清空 data/ 重建）
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { config } from '../config.js';
+import { migrate, one, many, query, tx, close } from './index.js';
+import { TEMPLATES } from '../templates/index.js';
+import { hashPassword } from '../auth.js';
+import { instantiate, latestTemplate, completeStep, createCycleForCase } from '../domain/workflow.js';
+import { storage, standardName } from '../domain/documents.js';
+import { beijingDayRange } from '../domain/time.js';
+
+const PLACEHOLDER = Buffer.from('%PDF-1.4\n% MeQilin demo placeholder\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
+const day = (n, hh = 18) => new Date(beijingDayRange()[0].getTime() + n * 864e5 + hh * 36e5);
+const dateOnly = (n) => day(n, 12).toISOString().slice(0, 10);
+
+export async function seed() {
+  await tx(async (q) => {
+    // ───── 员工 ─────
+    const admin = await one(`INSERT INTO users(username, display_name, role, password_hash) VALUES ('admin','管理员 Beryl','admin',$1) RETURNING *`, [hashPassword('meqilin2026')], q);
+    const cs = await one(`INSERT INTO users(username, display_name, role, password_hash) VALUES ('cs','林小美','cs',$1) RETURNING *`, [hashPassword('meqilin2026')], q);
+    await one(`INSERT INTO users(username, display_name, role, password_hash) VALUES ('us','Amy Chen','ip_coord',$1) RETURNING id`, [hashPassword('meqilin2026')], q);
+
+    // ───── 机构（演示名称） ─────
+    const org = async (kind, name, city, country = 'US', tz = 'America/Los_Angeles') =>
+      one(`INSERT INTO organizations(kind, name, city, country, timezone, contacts) VALUES ($1,$2,$3,$4,$5,'[]') RETURNING *`, [kind, name, city, country, tz], q);
+    const sd = await org('clinic', 'Coastal Fertility Center', 'San Diego');
+    const la = await org('clinic', 'Pacific Reproductive Clinic', 'Irvine');
+    const tj = await org('clinic', 'Clínica Frontera Fertilidad', 'Tijuana', 'MX', 'America/Tijuana');
+    await org('law', 'Harbor Family Law', 'San Diego');
+    await org('sperm_bank', 'West Coast Sperm Bank', 'Los Angeles');
+    const eggBank = await org('egg_bank', 'Golden State Egg Bank', 'Sacramento');
+    await org('hospital', 'Sharp Mary Birch (演示)', 'San Diego');
+    await org('insurance', 'Surrogacy Health Plan (演示)', 'Irvine');
+    const agency = await org('surrogacy_agency', 'Sunrise Surrogacy Partners', 'Orange County');
+
+    // ───── 模板 v1 ─────
+    for (const t of TEMPLATES) {
+      await query(`INSERT INTO workflow_templates(key, version, name, portal, subject, definition) VALUES ($1,1,$2,$3,$4,$5)`,
+        [t.key, t.name, t.portal, t.subject, JSON.stringify(t.definition)], q);
+    }
+
+    // ───── 帮手 ─────
+    const attachDocs = async (step) => {
+      const code = step.case_id ? (await one('SELECT code FROM cases WHERE id=$1', [step.case_id], q)).code
+        : step.donor_id ? (await one('SELECT code FROM donors WHERE id=$1', [step.donor_id], q)).code
+        : (await one('SELECT d.code FROM donor_cycles y JOIN donors d ON d.id=y.donor_id WHERE y.id=$1', [step.donor_cycle_id], q)).code;
+      for (const d of step.def.docs || []) {
+        const key = `demo/${code}-${step.id}-${d.label}.pdf`;
+        await storage.put(key, PLACEHOLDER);
+        await query(`INSERT INTO documents(case_id, donor_id, donor_cycle_id, step_id, category, label, file_name, original_name, storage_key, mime, size_bytes, uploaded_by, sensitive)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'application/pdf',$10,$11,$12)`,
+          [step.case_id, step.donor_id, step.donor_cycle_id, step.id, d.cat, d.label,
+            standardName({ code, category: d.cat, label: d.label, original: 'x.pdf' }), `${d.label}.pdf`, key, PLACEHOLDER.length, cs.id,
+            ['identity', 'ip_tests', 'verification', 'medical', 'psych'].includes(d.cat)], q);
+        const doc = await one('SELECT id, file_name FROM documents WHERE storage_key=$1', [key], q);
+        await query(`INSERT INTO audit_log(user_id, action, entity, entity_id, detail) VALUES ($1,'upload','documents',$2,$3)`,
+          [cs.id, doc.id, JSON.stringify({ file_name: doc.file_name, step_id: step.id })], q);
+      }
+    };
+    const col = { case: 'case_id', donor: 'donor_id', cycle: 'donor_cycle_id' };
+    /** 依次完成步骤（跳过镜像），直到 untilKey（含）。betas: 验孕结果依次取。 */
+    const advance = async (subject, id, untilKey, betas = []) => {
+      for (;;) {
+        const s = await one(`SELECT * FROM steps WHERE ${col[subject]}=$1 AND status='todo' AND mirror_of IS NULL ORDER BY COALESCE(attempt_no,1), seq LIMIT 1`, [id], q);
+        if (!s) return;
+        await attachDocs(s);
+        await completeStep(q, cs, s.id, { outcome: s.def.outcome === 'beta' ? betas.shift() : undefined });
+        if (s.step_key === untilKey && !(s.def.outcome === 'beta' && betas.length)) return;
+      }
+    };
+    const newCase = async ({ name, type, settings, clinic, owner = cs }) => {
+      const n = (await one(`SELECT nextval('client_code_seq') AS n`, [], q)).n;
+      const client = await one(`INSERT INTO clients(code, name_zh, wechat, source, owner_id) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+        [`K${String(n).padStart(4, '0')}`, name, `wx_${n}`, '网站', owner.id], q);
+      const t = await latestTemplate(type, q);
+      const cn = (await one(`SELECT nextval('case_code_seq') AS n`, [], q)).n;
+      const c = await one(`INSERT INTO cases(code, client_id, case_type, template_id, settings, clinic_id, owner_id, current_stage)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,'consult') RETURNING *`,
+        [`C${String(cn).padStart(4, '0')}`, client.id, type, t.id, JSON.stringify(settings), clinic.id, owner.id], q);
+      await instantiate(q, { subject: 'case', id: c.id, template: t, settings });
+      return c;
+    };
+    const newDonor = async ({ kind = 'egg', name, region, profile, fee }) => {
+      const n = (await one(`SELECT nextval('donor_code_seq') AS n`, [], q)).n;
+      const d = await one(`INSERT INTO donors(code, kind, region, profile, fee_cents, owner_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+        [`D${String(n).padStart(3, '0')}`, kind, region, JSON.stringify(profile), fee || null, cs.id], q);
+      await query(`INSERT INTO donor_identities(donor_id, legal_name, phone, email) VALUES ($1,$2,'(000) 000-0000','demo@example.com')`, [d.id, name], q);
+      await instantiate(q, { subject: 'donor', id: d.id, template: await latestTemplate('donor_onboarding', q) });
+      return d;
+    };
+    const surrogate = async (code, profile) =>
+      one(`INSERT INTO surrogates(code, source_org_id, profile) VALUES ($1,$2,$3) RETURNING *`, [code, agency.id, JSON.stringify(profile)], q);
+
+    // ───── 捐献者 ─────
+    // 序列从 50 开始；先建几个占位让编号和设计文档示例一致（D031、D045）
+    await query(`SELECT setval('donor_code_seq', 31, false)`, [], q);
+    const d031 = await newDonor({ name: 'Emily R.', region: 'CA', fee: 1500000, profile: { age: 26, height_cm: 168, blood: 'O+', education: '本科 · 心理学', ethnicity: '东亚裔', amh: 4.1, eyes: '棕', hair: '黑' } });
+    await query(`SELECT setval('donor_code_seq', 45, false)`, [], q);
+    const d045 = await newDonor({ name: 'Grace L.', region: 'CA', fee: 1800000, profile: { age: 24, height_cm: 165, blood: 'A+', education: '硕士 · 计算机', ethnicity: '东亚裔', amh: 5.3, eyes: '棕', hair: '黑' } });
+    await query(`SELECT setval('donor_code_seq', 52, false)`, [], q);
+    const d052 = await newDonor({ name: 'Sophia W.', region: 'WA', fee: 1600000, profile: { age: 27, height_cm: 170, blood: 'B+', education: '本科 · 护理', ethnicity: '东亚裔', amh: 3.6, eyes: '棕', hair: '黑' } });
+    const d053 = await newDonor({ name: 'Hannah K.', region: 'TX', fee: 1400000, profile: { age: 25, height_cm: 162, blood: 'O+', education: '本科 · 会计', ethnicity: '东亚裔 / 白人', amh: 4.8, eyes: '褐', hair: '棕' } });
+    const d054 = await newDonor({ name: 'Mia T.', region: 'CA', profile: { age: 23, height_cm: 166, blood: 'A-', education: '本科在读 · 生物', ethnicity: '东亚裔' } });
+    const d055 = await newDonor({ name: 'Chloe Z.', region: 'NV', profile: { age: 29, height_cm: 160, education: '硕士 · 教育', ethnicity: '东亚裔' } });
+    const d056 = await newDonor({ name: 'Olivia P.', region: 'CA', profile: { age: 22, height_cm: 171, ethnicity: '东南亚裔' } });
+    const d057 = await newDonor({ kind: 'sperm', name: 'Daniel H.', region: 'CA', profile: { age: 28, height_cm: 182, blood: 'O+', education: '博士 · 工程', ethnicity: '东亚裔', motility: '62%', count: '85M/mL' } });
+
+    for (const d of [d031, d045, d052, d053, d057]) await advance('donor', d.id, 'benefits');
+    await advance('donor', d054.id, 'interview');
+    await advance('donor', d055.id, 'prescreen');
+
+    // ───── 客户案例 ─────
+    await query(`SELECT setval('case_code_seq', 77, false)`, [], q);
+    const c077 = await newCase({ name: '陈先生 & 刘先生', type: 'donor_egg_surrogacy', settings: { sperm_source: 'partner', country: 'US' }, clinic: sd });
+    await query(`SELECT setval('case_code_seq', 98, false)`, [], q);
+    const c098 = await newCase({ name: '张先生 & 李女士', type: 'own_egg_surrogacy', settings: { sperm_source: 'partner', country: 'US' }, clinic: la });
+    await query(`SELECT setval('case_code_seq', 123, false)`, [], q);
+    const c123 = await newCase({ name: '王女士', type: 'freeze', settings: { country: 'US' }, clinic: sd });
+    const c124 = await newCase({ name: '赵女士 & 周先生', type: 'donor_egg_surrogacy', settings: { sperm_source: 'partner', country: 'US' }, clinic: sd });
+    const c125 = await newCase({ name: '孙女士', type: 'own_egg_surrogacy', settings: { sperm_source: 'donor', country: 'MX' }, clinic: tj });
+    const c126 = await newCase({ name: '吴先生 & 郑女士', type: 'freeze', settings: { country: 'US' }, clinic: la });
+
+    // C0077 捐卵 + 代孕：用了 D031（周期已结清），第 1 次移植阴性，现在第 2 次移植等验孕
+    await advance('case', c077.id, 'donor_choose');
+    const y077 = await createCycleForCase(q, cs, c077.id, d031.id, { travel: 'yes' });
+    await advance('case', c077.id, 'egg_payment_2');
+    await advance('cycle', y077.id, 'egg_settle');
+    await query(`INSERT INTO embryo_batches(case_id, donor_cycle_id, retrieved_on, eggs_retrieved, eggs_mature, embryos_day5, pgt_normal, frozen, remaining)
+                 VALUES ($1,$2,$3,22,18,9,5,5,4)`, [c077.id, y077.id, dateOnly(-150)], q);
+    const s077 = await surrogate('S012', { age: 31, state: 'CA', deliveries: 2, bmi: 24, notes: '曾成功代孕 1 次' });
+    await query(`INSERT INTO case_surrogate_matches(case_id, surrogate_id, status, matched_on) VALUES ($1,$2,'Matched',$3)`, [c077.id, s077.id, dateOnly(-120)], q);
+    await advance('case', c077.id, 'beta', ['negative']);
+    await advance('case', c077.id, 'transfer');
+    await query(`INSERT INTO trust_entries(case_id, entry_on, kind, amount_cents, memo) VALUES
+      ($1,$2,'deposit',9500000,'代孕信托入账'), ($1,$3,'disbursement',1500000,'捐卵补偿（D031 结清）'),
+      ($1,$4,'disbursement',650000,'代母补偿 · 移植津贴'), ($1,$5,'disbursement',120000,'代母保险')`,
+      [c077.id, dateOnly(-130), dateOnly(-110), dateOnly(-60), dateOnly(-100)], q);
+
+    // C0098 自卵 + 代孕：胚胎已冻，选好代母，第 1 期待付（逾期）
+    await advance('case', c098.id, 'gc_select');
+    const s098 = await surrogate('S015', { age: 29, state: 'CA', deliveries: 1, bmi: 23 });
+    await query(`INSERT INTO case_surrogate_matches(case_id, surrogate_id, status) VALUES ($1,$2,'Proposed')`, [c098.id, s098.id], q);
+    await query(`INSERT INTO embryo_batches(case_id, retrieved_on, eggs_retrieved, eggs_mature, embryos_day5, pgt_normal, frozen, remaining)
+                 VALUES ($1,$2,14,11,6,3,3,3)`, [c098.id, dateOnly(-40)], q);
+
+    // C0123 冻卵：促排中，这周取卵
+    await advance('case', c123.id, 'trip');
+
+    // C0124 捐卵 + 代孕：刚选定 D045，捐献者在筛查
+    await advance('case', c124.id, 'donor_choose');
+    const y124 = await createCycleForCase(q, cs, c124.id, d045.id, { travel: 'yes' });
+    await advance('cycle', y124.id, 'match_confirm');
+
+    // C0125 自卵 + 捐精（墨西哥）：检查阶段
+    await advance('case', c125.id, 'mom_tests');
+    // C0126：刚咨询
+    await advance('case', c126.id, 'consult_call');
+
+    // 蛋库周期：D052 配给蛋库
+    const eggT = await latestTemplate('egg_cycle', q);
+    const yb = await one(`INSERT INTO donor_cycles(code, donor_id, kind, template_id, match_target, bank_org_id, settings, clinic_id)
+      VALUES ('Y0202',$1,'egg',$2,'bank',$3,'{"match_target":"bank","travel":"no"}',$4) RETURNING *`, [d052.id, eggT.id, eggBank.id, sd.id], q);
+    await instantiate(q, { subject: 'donor_cycle', id: yb.id, template: eggT, settings: yb.settings });
+    await advance('cycle', yb.id, 'legal');
+
+    // 捐精：D057 一批在隔离
+    const spT = await latestTemplate('sperm_cycle', q);
+    const ys = await one(`INSERT INTO donor_cycles(code, donor_id, kind, template_id, match_target, settings, clinic_id, status)
+      VALUES ('Y0203',$1,'sperm',$2,'stock','{}',$3,'Proposed') RETURNING *`, [d057.id, spT.id, sd.id], q);
+    await instantiate(q, { subject: 'donor_cycle', id: ys.id, template: spT });
+    await advance('cycle', ys.id, 'collections');
+    await query(`SELECT setval('cycle_code_seq', 204, false)`, [], q);
+    await query(`INSERT INTO sperm_lots(donor_cycle_id, collected_on, vials, status) VALUES ($1,$2,6,'quarantine'),($1,$3,8,'quarantine'),($1,$4,5,'quarantine')`,
+      [ys.id, dateOnly(-75), dateOnly(-68), dateOnly(-61)], q);
+
+    // 让演示的"夜间更新"只显示最近几条：之前的日志都挪到 5 天前
+    await query(`UPDATE audit_log SET at = now() - interval '5 days'`, [], q);
+    await query(`UPDATE steps SET done_at = now() - interval '5 days' WHERE done_at IS NOT NULL`, [], q);
+    await query(`UPDATE documents SET uploaded_at = now() - interval '5 days'`, [], q);
+
+    // ───── 最近发生的事（显示在工作台） ─────
+    await advance('cycle', y124.id, 'medical');       // 捐献者团队完成医疗筛查
+    await advance('case', c124.id, 'egg_payment_2');   // 客户付了捐卵第 2 期 → 同步到捐献周期
+    const mon = await one(`SELECT * FROM steps WHERE case_id=$1 AND step_key='monitoring'`, [c123.id], q);
+    await attachDocs(mon);                            // 诊所发来监测结果，已上传，还没勾完成
+    await query(`UPDATE audit_log SET at = now() - interval '7 hours' WHERE at > now() - interval '1 minute'`, [], q);
+    await query(`UPDATE documents SET uploaded_at = now() - interval '7 hours' WHERE uploaded_at > now() - interval '1 minute'`, [], q);
+
+    // ───── 截止日：每个对象的前两个待办 ─────
+    const plan = [
+      [c123.id, 'case', [-0.3, 2]], [c098.id, 'case', [-2, 3]], [c077.id, 'case', [0, 5]], [c124.id, 'case', [1, 6]],
+      [c125.id, 'case', [-1, 4]], [c126.id, 'case', [0, 2]],
+      [y124.id, 'cycle', [0, 3]], [yb.id, 'cycle', [1, 4]], [ys.id, 'cycle', [12, 20]],
+      [d054.id, 'donor', [0, 3]], [d055.id, 'donor', [-1, 2]], [d056.id, 'donor', [0, 1]],
+    ];
+    for (const [id, subject, offs] of plan) {
+      const todo = await many(`SELECT id FROM steps WHERE ${col[subject]}=$1 AND status='todo' AND mirror_of IS NULL ORDER BY COALESCE(attempt_no,1), seq LIMIT $2`, [id, offs.length], q);
+      for (let i = 0; i < todo.length; i++) await query('UPDATE steps SET due_at=$2 WHERE id=$1', [todo[i].id, day(offs[i])], q);
+    }
+
+    // ───── 日程、付款、行程 ─────
+    const appt = (o) => query(`INSERT INTO appointments(case_id, donor_cycle_id, kind, title, starts_at, timezone, org_id, key_day) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [o.case_id || null, o.cycle_id || null, o.kind, o.title, o.at, o.tz || 'America/Los_Angeles', o.org || sd.id, Boolean(o.key)], q);
+    // 当地时间 = 北京时间 - 16 小时（太平洋时间冬令时）
+    await appt({ case_id: c123.id, kind: 'ultrasound', title: 'B 超监测', at: day(1, 1) });           // 当地前一天 09:00
+    await appt({ case_id: c123.id, kind: 'ultrasound', title: 'B 超监测', at: day(3, 1) });
+    await appt({ case_id: c123.id, kind: 'retrieval', title: '取卵', at: day(4, 0), key: true });       // 当地 08:00
+    await appt({ case_id: c077.id, kind: 'beta', title: '第 2 次移植 · 验孕 beta', at: day(5, 2) });
+    await appt({ cycle_id: y124.id, kind: 'injection', title: '首针（视频待上传）', at: day(8, 3) });
+    await appt({ cycle_id: y124.id, kind: 'ultrasound', title: '捐献者 B 超', at: day(2, 23.5) });
+    await appt({ case_id: c098.id, kind: 'call', title: '和代母方匹配通话', at: day(2, 10), tz: 'Asia/Shanghai' });
+    await appt({ case_id: c125.id, kind: 'ultrasound', title: '准妈妈面诊复查', at: day(6, 2), tz: 'America/Tijuana', org: tj.id });
+
+    await query(`INSERT INTO payments(case_id, direction, item, installment_no, label, amount_cents, due_on, paid_on) VALUES
+      ($1,'in','service',1,'服务费第 1 期',1500000,$4,$4),
+      ($1,'in','surrogacy',1,'代孕第 1 期',4500000,$5,NULL),
+      ($2,'in','monthly',3,'代孕月付 · 第 3 个月',100000,$6,NULL),
+      ($3,'in','egg_donation',2,'捐卵第 2 期',1800000,$7,$7)`,
+      [c098.id, c077.id, c124.id, dateOnly(-60), dateOnly(-2), dateOnly(4), dateOnly(-0.2)], q);
+    await query(`INSERT INTO payments(donor_cycle_id, direction, item, label, amount_cents, due_on) VALUES
+      ($1,'out','reimbursement','捐献者交通报销',38000,$2)`, [y124.id, dateOnly(3)], q);
+    await query(`INSERT INTO travel(donor_cycle_id, traveler, kind, depart_on, return_on, confirmation) VALUES ($1,'捐献者 D045','flight',$2,$3,'AS-1182')`,
+      [y124.id, dateOnly(9), dateOnly(13)], q);
+    await query(`INSERT INTO travel(case_id, traveler, kind, depart_on, return_on, confirmation) VALUES ($1,'王女士','flight',$2,$3,'UA-858')`,
+      [c123.id, dateOnly(-5), dateOnly(7)], q);
+    // 心理评估有效期（1 年）：演示一个快到期的
+    await query(`UPDATE documents SET expires_on=$2 WHERE donor_cycle_id=$1 AND label='心理报告'`, [y077.id, dateOnly(3)], q);
+
+    // ───── 沟通记录 ─────
+    const comm = (o) => query(`INSERT INTO communications(case_id, donor_cycle_id, channel, counterparty, summary_zh, needs_followup, followup_on, occurred_at, created_by)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [o.case_id || null, o.cycle_id || null, o.ch, o.cp, o.text, Boolean(o.fu), o.fu || null, o.at || new Date(), cs.id], q);
+    await comm({ case_id: c123.id, ch: 'wechat', cp: 'client', text: '王女士确认周四到圣地亚哥，酒店已订好；提醒她晚上 9 点打夜针。', at: day(-1, 21) });
+    await comm({ case_id: c123.id, ch: 'email', cp: 'clinic', text: '诊所发来最新监测结果：右侧 8 个、左侧 7 个卵泡，E2 1850，按原计划周四取卵。', at: day(0, 2) });
+    await comm({ case_id: c098.id, ch: 'whatsapp', cp: 'surrogate_side', text: 'Sunrise 确认 S015 愿意匹配，等客户付代孕第 1 期后安排见面。', fu: dateOnly(1), at: day(-2, 3) });
+    await comm({ case_id: c077.id, ch: 'phone', cp: 'client', text: '陈先生询问第 2 次移植后的注意事项，已转告代母方；下周验孕后再沟通。', at: day(-3, 20) });
+    await comm({ cycle_id: y124.id, ch: 'whatsapp', cp: 'donor', text: 'D045 已完成全部抽血，心理评估约在下周二。', at: day(0, 1) });
+
+    await query(`UPDATE cases SET key_dates = jsonb_build_object('retrieval', $2::text) WHERE id=$1`, [c123.id, dateOnly(4)], q);
+    await query(`UPDATE cases SET key_dates = jsonb_build_object('beta', $2::text) WHERE id=$1`, [c077.id, dateOnly(5)], q);
+    await query(`UPDATE cases SET status='Lead' WHERE id=$1`, [c126.id], q);
+    void admin;
+  });
+  console.log('[seed] demo data ready · 登录：cs / meqilin2026（国内客服）  admin / meqilin2026（管理员）');
+}
+
+// 直接运行：node src/db/seed.js --reset
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (process.argv.includes('--reset') && !config.databaseUrl) fs.rmSync(config.dataDir, { recursive: true, force: true });
+  await migrate();
+  await seed();
+  await close();
+  void path;
+}

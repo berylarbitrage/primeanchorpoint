@@ -1,0 +1,132 @@
+// donor 门户：招募漏斗、捐献者库、捐献者档案、周期详情；ivf 门户：捐献者目录（去身份化）。
+import { api } from '../api.js';
+import { esc, dual, fmt, fmtDate, money, toast, modal, opts } from '../ui.js';
+import { DONOR_STATUS, CYCLE_STATUS, ALL_CATEGORIES } from '../categories.js';
+import { renderSteps, bindSteps } from './steps.js';
+
+const kindPill = (k) => `<span class="pill ${k === 'egg' ? 'gold' : 'blue'}">${k === 'egg' ? '卵' : '精'}</span>`;
+const dStatus = (s) => `<span class="pill ${s === 'Candidate' ? '' : s === 'Active Donor' ? 'gold' : ['Disqualified', 'Paused', 'Retired'].includes(s) ? 'red' : 'grey'}">${esc(DONOR_STATUS[s] || s)}</span>`;
+const attrs = (p, kind) => [
+  ['年龄', p.age], ['身高', p.height_cm && `${p.height_cm} cm`], ['血型', p.blood], ['学历', p.education], ['族裔', p.ethnicity],
+  ...(kind === 'sperm' ? [['活力', p.motility], ['密度', p.count]] : [['AMH', p.amh], ['眼 / 发', p.eyes && `${p.eyes} / ${p.hair}`]]),
+].filter(([, v]) => v).map(([k, v]) => `<span class="k">${k}</span><span>${esc(v)}</span>`).join('');
+
+// ───────── ivf：捐献者目录 ─────────
+export async function renderCatalog(view, _p, ctx) {
+  ctx.crumbs('ivf.meqilin', '捐献者目录');
+  const list = await api.get('/catalog');
+  view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Donor Catalog</div><h1>捐献者目录</h1>
+    <div class="sub">从 donor 库读取已上架的捐献者，只显示编号和去身份化资料。到案例详情的"匹配"里给客户选定。</div></div></div>
+    <div class="dcards">${list.map((x) => `<div class="dcard"><div class="ph"><span class="code">${esc(x.code)}</span><span class="k">${x.proven ? `<span class="pill gold">Proven · ${x.cycles_done} 次</span>` : '<span class="pill outline" style="color:#fff">首次</span>'}</span></div>
+      <div class="bd"><div class="attrs">${attrs(x.profile, x.kind)}<span class="k">地区</span><span>${esc(x.region || '')}</span><span class="k">报价</span><span>${money(x.fee_cents)}</span></div></div></div>`).join('') || '<div class="empty">目前没有上架的捐献者</div>'}</div>`;
+}
+
+// ───────── 招募漏斗 ─────────
+const FUNNEL_COLS = [['lead', '线索 · 待预审'], ['application', '完整申请'], ['interview', '视频面试'], ['aspirant', 'Aspirant · 建档中'], ['candidate', 'Candidate · 已上架']];
+export async function renderFunnel(view, _p, ctx) {
+  ctx.crumbs('donor.meqilin', '招募漏斗');
+  const rows = await api.get('/funnel');
+  view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Recruiting</div><h1>招募漏斗</h1><div class="sub">线索 → 预审 → 完整申请 → 视频面试 → Aspirant → Candidate。捐卵和捐精共用一个漏斗。</div></div>
+    <div class="actions"><button class="btn" id="new-donor">＋ 新线索</button></div></div>
+    <div class="board">${FUNNEL_COLS.map(([k, name]) => {
+      const list = rows.filter((r) => r.funnel_stage === k || (k === 'lead' && r.funnel_stage === 'prescreen'));
+      return `<div class="col"><h3>${name}<span class="n">${list.length}</span></h3>${list.map((r) => `<div class="kcard" data-href="/donor/donors/${r.id}">
+        <div class="t"><span class="code">${esc(r.code)}</span>${kindPill(r.kind)}${dStatus(r.status)}</div>
+        <div class="nm">${esc(r.legal_name || '')} · ${esc(r.region || '')} · ${esc(r.profile.age || '')} 岁</div>
+        <div class="nx">${r.next_step ? `下一步：${esc(r.next_step)}` : '<span class="muted">建档完成</span>'}</div></div>`).join('')}</div>`;
+    }).join('')}</div>`;
+  view.addEventListener('click', (e) => { const h = e.target.closest('[data-href]'); if (h) ctx.nav(h.dataset.href); });
+  view.querySelector('#new-donor').onclick = () => modal({ title: '新线索', submit: '建档',
+    body: `<div class="stack"><div class="grid g2"><label class="field"><span>类型</span><select class="input" name="kind">${opts({ egg: '捐卵', sperm: '捐精' })}</select></label>
+      <label class="field"><span>地区（州）</span><input class="input" name="region" placeholder="CA"></label></div>
+      <label class="field"><span>姓名（真实身份只有捐献者团队能看）</span><input class="input" name="legal_name" required></label>
+      <div class="grid g2"><label class="field"><span>电话</span><input class="input" name="phone"></label><label class="field"><span>年龄</span><input class="input" name="age" type="number"></label></div>
+      <div class="muted small">第二期：网站申请表提交后直接生成线索，不用手抄。</div></div>`,
+    onSubmit: async (f) => {
+      const d = await api.post('/donors', { kind: f.kind.value, region: f.region.value, legal_name: f.legal_name.value, phone: f.phone.value, profile: f.age.value ? { age: Number(f.age.value) } : {} });
+      toast(`已建档 ${d.code}`); ctx.nav(`/donor/donors/${d.id}`);
+    } });
+}
+
+// ───────── 捐献者库 ─────────
+export async function renderLibrary(view, _p, ctx) {
+  ctx.crumbs('donor.meqilin', '捐献者库');
+  const state = { kind: '', status: '', q: '' };
+  view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Donor Masterlist</div><h1>捐献者库</h1><div class="sub">所有捐献者；真实姓名只在 donor 门户显示</div></div></div>
+    <div class="filters"><select class="input" id="f-kind"><option value="">卵 + 精</option>${opts({ egg: '捐卵', sperm: '捐精' })}</select>
+      <select class="input" id="f-status"><option value="">全部状态</option>${opts(DONOR_STATUS)}</select>
+      <input class="input" id="f-q" placeholder="搜编号、学历、族裔…" style="width:220px"></div>
+    <div class="card"><table class="tbl"><thead><tr><th>编号</th><th>类型</th><th>姓名</th><th>年龄</th><th>身高</th><th>血型</th><th>学历</th><th>AMH / 精液</th><th>状态</th><th>周期</th><th>上架</th></tr></thead><tbody id="rows"></tbody></table></div>`;
+  const draw = async () => {
+    const rows = await api.get(`/donors?${new URLSearchParams(Object.fromEntries(Object.entries(state).filter(([, v]) => v)))}`);
+    view.querySelector('#rows').innerHTML = rows.map((r) => `<tr class="click" data-href="/donor/donors/${r.id}"><td class="code">${esc(r.code)}</td><td>${kindPill(r.kind)}</td>
+      <td>${esc(r.legal_name || '')}</td><td>${esc(r.profile.age || '')}</td><td>${esc(r.profile.height_cm || '')}</td><td>${esc(r.profile.blood || '')}</td><td class="small">${esc(r.profile.education || '')}</td>
+      <td>${esc(r.kind === 'egg' ? r.profile.amh || '' : r.profile.motility || '')}</td><td>${dStatus(r.status)}${r.proven ? ' <span class="pill gold">Proven</span>' : ''}</td>
+      <td class="small">${r.cycles_done} 次${r.active_cycle ? ` · 进行中 ${esc(r.active_cycle)}` : ''}</td><td>${r.listed ? '✓' : ''}</td></tr>`).join('') || '<tr><td colspan="11" class="empty">没有符合条件的</td></tr>';
+  };
+  view.querySelector('#f-kind').onchange = (e) => { state.kind = e.target.value; draw(); };
+  view.querySelector('#f-status').onchange = (e) => { state.status = e.target.value; draw(); };
+  view.querySelector('#f-q').oninput = (e) => { state.q = e.target.value.trim(); clearTimeout(state.t); state.t = setTimeout(draw, 250); };
+  view.addEventListener('click', (e) => { const h = e.target.closest('[data-href]'); if (h) ctx.nav(h.dataset.href); });
+  await draw();
+}
+
+// ───────── 捐献者档案 ─────────
+const DONOR_FLOW = ['Lead', 'Qualified', 'Aspirant', 'Candidate', 'Active Donor'];
+export async function renderDonor(view, [id], ctx) {
+  const d = await api.get(`/donors/${id}`);
+  const x = d.donor;
+  ctx.crumbs('donor.meqilin', '<a href="/donor/donors">捐献者库</a>', esc(x.code));
+  const reload = async () => { const y = window.scrollY; await renderDonor(view, [id], ctx); window.scrollTo(0, y); };
+  const cur = DONOR_FLOW.indexOf(x.status);
+  const root = document.createElement('div');
+  root.innerHTML = `
+  <div class="card" style="margin-bottom:18px"><div class="summary">
+    <div class="who"><div class="eyebrow">${x.kind === 'egg' ? 'Egg Donor' : 'Sperm Donor'}</div><div class="code">${esc(x.code)}</div>
+      <div class="name">${d.identity ? esc(d.identity.legal_name) : '（身份不可见）'}</div><div class="small muted">${esc(x.region || '')} · 已完成 ${x.cycles_done} 个周期</div></div>
+    <div><div class="k">状态</div><div class="v">${dStatus(x.status)} ${x.proven ? '<span class="pill gold">Proven</span>' : ''}</div><div class="k" style="margin-top:10px">目录</div><div class="v small">${x.listed ? '已上架' : '未上架'}</div></div>
+    <div class="grow" style="grid-column: span 2"><div class="k">资料（客户看到的去身份化部分）</div><div class="attrs" style="margin-top:6px">${attrs(x.profile, x.kind)}</div></div>
+    <div><div class="k">身份（敏感）</div><div class="v small">${d.identity ? `${esc(d.identity.phone || '')}<br>${esc(d.identity.email || '')}` : '—'}</div></div>
+  </div><div style="padding:4px 22px 18px"><div class="stepper">${DONOR_FLOW.map((s, i) => `<div class="s ${i < cur ? 'done' : i === cur ? 'cur' : ''}">${esc(DONOR_STATUS[s])}<span class="en">${s}</span></div>`).join('')}</div></div></div>
+  <div class="grid g-main"><div><h2 style="margin-bottom:10px">建档流程 <span class="muted small" style="font-family:var(--sans);font-weight:400">每人一次 · SOP 第 1–11 步</span></h2>
+    <div id="steps">${renderSteps({ steps: d.steps, stages: [['recruit', '招募'], ['onboard', '建档']], tz: 'America/Los_Angeles', me: ctx.me })}</div></div>
+  <div class="stack"><div class="card"><div class="hd"><h2>周期历史</h2></div><div class="list">${d.cycles.length ? d.cycles.map((y) => `<a class="item click" href="/donor/cycles/${y.id}">
+    <span class="code">${esc(y.code)}</span><div class="grow small">${y.match_target === 'ip' ? `IP 案例 ${esc(y.case_code)}` : y.match_target === 'bank' ? `蛋库 · ${esc(y.bank)}` : '入库'}<div class="muted">${fmtDate(String(y.opened_at).slice(0, 10))} 开始</div></div>
+    <span class="pill ${y.status === 'Closed' ? '' : y.status === 'Cancelled' ? 'grey' : 'gold'}">${esc(CYCLE_STATUS[y.status])}</span></a>`).join('') : '<div class="empty">还没有周期</div>'}</div></div>
+    <div class="card"><div class="hd"><h2>文件</h2><span class="muted small">${d.docs.length}</span></div><div class="list">${d.docs.slice(0, 12).map((f) => `<a class="item click" href="/api/documents/${f.id}/download" target="_blank"><span class="mono grow small">${esc(f.file_name)}</span>${f.sensitive ? '🔒' : ''}</a>`).join('') || '<div class="empty">暂无</div>'}</div></div></div></div>`;
+  view.replaceChildren(root);
+  bindSteps(root.querySelector('#steps'), { me: ctx.me, reload });
+}
+
+// ───────── 周期详情 ─────────
+export async function renderCycle(view, [id], ctx) {
+  const d = await api.get(`/cycles/${id}`);
+  const y = d.cycle;
+  ctx.crumbs('donor.meqilin', `<a href="/donor/donors/${y.donor_id}">${esc(y.donor_code)}</a>`, `周期 ${esc(y.code)}`);
+  const reload = async () => { const s = window.scrollY; await renderCycle(view, [id], ctx); window.scrollTo(0, s); };
+  const flow = y.kind === 'egg' ? ['Proposed', 'Matched', 'Cleared', 'In Cycle', 'Retrieved', 'Closed'] : ['Proposed', 'Collecting', 'Quarantine', 'Released', 'Closed'];
+  const cur = flow.indexOf(y.status);
+  const stages = d.stages.filter(([k]) => d.steps.some((s) => s.stage === k));
+  const root = document.createElement('div');
+  root.innerHTML = `
+  <div class="card" style="margin-bottom:18px"><div class="summary">
+    <div class="who"><div class="eyebrow">${y.kind === 'egg' ? 'Egg Cycle' : 'Sperm Cycle'}</div><div class="code">${esc(y.code)}</div>
+      <div class="name"><a href="/donor/donors/${y.donor_id}">捐献者 ${esc(y.donor_code)}</a></div></div>
+    <div><div class="k">匹配对象</div><div class="v">${y.match_target === 'ip' ? `<a href="/ivf/cases/${y.case_id}" class="code">${esc(y.case_code)}</a> <span class="tag-side ivf">ivf</span>` : y.match_target === 'bank' ? esc(y.bank) : '捐精入库'}</div>
+      ${y.match_target === 'ip' ? `<div class="small muted">IP 协调员：${esc(y.ip_coordinator || '')}</div><div class="small muted">不显示客户隐私信息</div>` : ''}</div>
+    <div><div class="k">诊所</div><div class="v small">${esc(y.clinic || '—')}</div><div class="k" style="margin-top:10px">设置</div><div class="v small">${y.settings.travel === 'yes' ? '需要出行' : y.kind === 'egg' ? '本地' : '—'}</div></div>
+    <div><div class="k">状态</div><div class="v"><span class="pill ${y.status === 'Cancelled' ? 'grey' : 'gold'}">${esc(CYCLE_STATUS[y.status])}</span></div></div>
+    <div><div class="k">进度 ${d.progress.done}/${d.progress.total}</div><div class="progress" style="margin-top:6px"><i style="width:${(d.progress.done / d.progress.total) * 100}%"></i></div></div>
+  </div><div style="padding:4px 22px 18px"><div class="stepper">${flow.map((s, i) => `<div class="s ${i < cur ? 'done' : i === cur ? 'cur' : ''}">${esc(CYCLE_STATUS[s])}<span class="en">${s}</span></div>`).join('')}</div></div></div>
+  <div class="grid g-main"><div><div class="muted small" style="margin-bottom:10px">带 <span class="tag-side ivf">ivf</span> 标记的是和客户案例共享的步骤：由 IP 那边勾完自动同步过来，这里只读。</div>
+    <div id="steps">${renderSteps({ steps: d.steps, stages, tz: 'America/Los_Angeles', me: ctx.me })}</div></div>
+  <div class="stack">
+    <div class="card"><div class="hd"><h2>预约</h2></div><div class="list">${d.appts.map((a) => `<div class="item"><div class="grow"><div style="${a.key_day ? 'font-weight:700' : ''}">${esc(a.title)}</div><div class="small">${dual(a.starts_at, a.timezone)}</div></div></div>`).join('') || '<div class="empty">暂无</div>'}</div></div>
+    <div class="card"><div class="hd"><h2>补偿与报销</h2></div><div class="list">${d.payments.map((p) => `<div class="item"><div class="grow">${esc(p.label)}<div class="small muted">到期 ${fmtDate(p.due_on)}</div></div><div class="num">${money(p.amount_cents)}<br>${p.paid_on ? '<span class="pill">已付</span>' : '<span class="pill amber">待付</span>'}</div></div>`).join('') || '<div class="empty">暂无</div>'}</div></div>
+    ${y.kind === 'sperm' ? `<div class="card"><div class="hd"><h2>精子库存</h2></div><table class="tbl"><thead><tr><th>取精日</th><th class="num">份数</th><th class="num">已分配</th><th>状态</th></tr></thead><tbody>
+      ${d.lots.map((l) => `<tr><td>${fmtDate(l.collected_on)}</td><td class="num">${l.vials}</td><td class="num">${l.allocated}</td><td><span class="pill ${l.status === 'quarantine' ? 'amber' : ''}">${{ quarantine: '隔离中', released: '已放行', allocated: '已分配', used: '已使用', discarded: '已销毁' }[l.status]}</span></td></tr>`).join('')}</tbody></table></div>` : ''}
+  </div></div>`;
+  view.replaceChildren(root);
+  bindSteps(root.querySelector('#steps'), { me: ctx.me, reload });
+}
+void fmt; void ALL_CATEGORIES;

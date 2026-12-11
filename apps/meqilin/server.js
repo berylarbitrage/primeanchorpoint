@@ -1,0 +1,38 @@
+// 美麒麟内部门户入口。ivf.meqilin.com 和 donor.meqilin.com 都指向这个服务，按域名分门户。
+// 本地：http://localhost:4100/ivf  和  http://localhost:4100/donor
+import express from 'express';
+import path from 'node:path';
+import { config } from './src/config.js';
+import { migrate, one } from './src/db/index.js';
+import { loadUser, detectPortal, requireUser } from './src/auth.js';
+import { router as authRoutes } from './src/routes/auth.js';
+import { router as caseRoutes } from './src/routes/cases.js';
+import { router as donorRoutes } from './src/routes/donors.js';
+import { router as dashRoutes } from './src/routes/dashboard.js';
+import { seed } from './src/db/seed.js';
+
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '1mb' }));
+app.use(detectPortal, loadUser);
+
+app.use('/api', authRoutes);
+app.use('/api', requireUser, caseRoutes, donorRoutes, dashRoutes);
+app.use('/api', (_req, res) => res.status(404).json({ error: '接口不存在' }));
+
+// 前端：同一个单页，按门户显示不同菜单
+app.use(express.static(config.publicDir, { index: false }));
+app.get(['/', '/ivf', '/ivf/*rest', '/donor', '/donor/*rest'], (_req, res) =>
+  res.sendFile(path.join(config.publicDir, 'index.html')));
+
+// 统一错误：业务规则错误（如缺文件、关卡未过）返回 409 和中文提示
+app.use((err, _req, res, _next) => {
+  const status = err.status || 500;
+  if (status >= 500) console.error(err);
+  res.status(status).json({ error: status >= 500 ? '服务器出错了' : err.message, detail: err.detail });
+});
+
+await migrate();
+if (!(await one('SELECT 1 FROM users LIMIT 1'))) await seed();
+app.listen(config.port, () => console.log(`MeQilin portal on http://localhost:${config.port}/ivf  ·  /donor`));
