@@ -13,6 +13,7 @@ export const LANES = [
   ['client', '客户日程', 'B 超、取卵、移植、验孕、产检'],
   ['donor', '捐献者日程', '捐献者的预约'],
   ['med', '打针用药', '按人按天；可复制、上传凭证'],
+  ['call', '视频通话', 'Zoom；结束后文字记录自动存档'],
   ['payment', '付款', '到期的款项'],
   ['deadline', '上传 / 文件截止', '步骤到期要传的文件、证件过期'],
   ['travel', '出行', '航班、酒店、接送'],
@@ -54,13 +55,14 @@ export async function render(view, _p, ctx) {
   const link = (e) => (e.case_id ? `/ivf/cases/${e.case_id}` : e.donor_cycle_id ? `/donor/cycles/${e.donor_cycle_id}` : e.donor_id ? `/donor/donors/${e.donor_id}` : '#');
   const when = (e) => {
     if (e.upload) return '今天要传';
+    if (e.color === 'call') return `${TZ_NAME[e.timezone] || '当地'} ${fmt(e.at, e.timezone, { week: false })}${e.call_status === 'transcribed' ? ' · 已存文字记录' : ''}`;
     if (e.color === 'client' || e.color === 'donor') return e.timezone === 'Asia/Shanghai' ? `北京 ${fmt(e.at, 'Asia/Shanghai', { week: false }).split(' ')[1]}` : `${TZ_NAME[e.timezone] || '当地'} ${fmt(e.at, e.timezone, { week: false })}`;
     if (e.color === 'med') return `${TZ_NAME[e.timezone] || '当地'} ${fmt(e.at, e.timezone, { week: false }).split(' ')[1] || ''} · 北京 ${fmt(e.at, 'Asia/Shanghai', { week: false }).split(' ')[1] || ''}`;
     return { payment: '付款到期', deadline: '文件到期', travel: '出行' }[e.color] || '';
   };
   const ev = (e) => {
     if (e.color === 'med') return '';
-    return `<a class="ev ${e.color} ${e.key_day ? 'key' : ''}" href="${link(e)}"><b>${esc(e.ref || '')} ${esc(e.title)}</b><span>${esc(when(e))}${e.clinic ? ` · ${esc(e.clinic)}` : ''}</span></a>`;
+    return `<a class="ev ${e.color} ${e.key_day ? 'key' : ''}" href="${link(e)}"><b>${e.color === 'call' ? '🎥 ' : ''}${esc(e.ref || '')} ${esc(e.title)}</b><span>${esc(when(e))}${e.clinic ? ` · ${esc(e.clinic)}` : ''}</span></a>`;
   };
   // 打针：一个人一天一张卡，里面每针一行；颜色：待打紫、已打灰绿、有凭证绿、漏打红
   const medCards = (list) => groupDosesByDay(list.map((e) => ({ ...e, starts_at: e.starts_at || e.at, timezone: e.timezone, person_id: e.person_id || `${e.ref}` , on_date: key(e.at) })))

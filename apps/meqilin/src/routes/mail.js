@@ -5,7 +5,8 @@ import { one, many, tx, query } from '../db/index.js';
 import { requirePerm, can } from '../auth.js';
 import { audit } from '../domain/audit.js';
 import { loadSteps } from '../domain/steps-view.js';
-import { sendClinicMail, receiveClinicMail, autoParseIfInstruction, fileDocument, loadMessages, subjectInfo, ownerOf, hasOwner, mailMode, relatedOrgs } from '../domain/mail.js';
+import { shareUpdate, listUpdates, linkedCases } from '../domain/client-updates.js';
+import { sendClinicMail, receiveClinicMail, autoParseIfInstruction, fileDocument, loadMessages, subjectInfo, ownerOf, hasOwner, mailMode, directRecipients, relatedOrgs } from '../domain/mail.js';
 import { parseInstruction, importParse, loadDoses } from '../domain/instructions.js';
 import { onDoseStatus, dueReminders, markReminder, wechatMode, scheduleReminders } from '../domain/wechat.js';
 import { config } from '../config.js';
@@ -57,7 +58,11 @@ router.get('/clinic-mail/context', async (req, res) => {
   const docs = await many(`SELECT id, file_name, original_name, label, category, sensitive, status, person_id FROM documents WHERE ${col}=$1 ORDER BY uploaded_at DESC LIMIT 80`,
     [owner[col]]);
   const orgs = await relatedOrgs(owner);
-  res.json({ ...info, clinic, orgs, missing, docs, people, patients, sender: req.user.display_name, mode: mailMode(), ai: config.ai.enabled,
+  // 也可以直接发给本人：捐献者 / 客户家庭成员（没权限看联系方式的不列）
+  const direct = {};
+  for (const k of ['donor', 'client']) direct[k] = await directRecipients(owner, k, req.user).catch(() => null);
+  const share_cases = owner.case_id ? [] : await linkedCases(owner);
+  res.json({ ...info, clinic, orgs, direct, share_cases, missing, docs, people, patients, sender: req.user.display_name, mode: mailMode(), ai: config.ai.enabled,
     steps: steps.filter((s) => !s.mirror).map((s) => ({ id: s.id, name: s.name, status: s.status, person_id: s.person_id, required: s.required, missing: s.missing.map((m) => m.label) })) });
 });
 
@@ -83,8 +88,19 @@ router.post('/clinic-messages', requirePerm('mail.send'), upload.array('files', 
 
 // 归档一个待归档的文件（诊所来件）：选步骤 + 必传文件，或选类别
 router.post('/documents/:id/file', requirePerm('step.work'), async (req, res) => {
-  const row = await tx((q) => fileDocument(q, req.user, Number(req.params.id), req.body || {}));
+  const row = await tx((q) => fileDocument(q, req.user, Number(req.params.id), req.body || {}, origin(req)));
   res.json(row);
+});
+
+// ───────── 给客户看的进展 ─────────
+const origin = (req) => `${req.protocol}://${req.get('host')}`;
+router.get('/cases/:id/updates', async (req, res) => { res.json(await listUpdates(Number(req.params.id))); });
+router.post('/cases/:id/updates', requirePerm('step.work'), async (req, res) => {
+  res.json(await tx((q) => shareUpdate(q, req.user, { ...(req.body || {}), case_id: Number(req.params.id) }, origin(req))));
+});
+// 已经归好档的文件（比如捐献者的体检报告）同步给某个客户案例
+router.post('/documents/:id/share', requirePerm('step.work'), async (req, res) => {
+  res.json(await tx((q) => shareUpdate(q, req.user, { ...(req.body || {}), document_id: Number(req.params.id) }, origin(req))));
 });
 
 // 收信：邮件服务商的 inbound webhook 转发过来（JSON：from, to[], subject, text, attachments[{filename, contentType, content(base64)}]）

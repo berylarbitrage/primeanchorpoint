@@ -39,6 +39,15 @@ export const LANGUAGES = {
   vi: 'Tiếng Việt 越南语', th: 'ไทย 泰语', fr: 'Français 法语', de: 'Deutsch 德语', pt: 'Português 葡萄牙语', ru: 'Русский 俄语',
 };
 
+/** 多选语言：数组或 "zh,en" 都行，去掉不认识的、去重，第一个是主要语言 */
+export const langList = (v) => [...new Set((Array.isArray(v) ? v : String(v ?? '').split(/[,\s]+/)).map((x) => String(x).trim()).filter((x) => LANGUAGES[x]))];
+/** 显示用：中文（普通话）· English 英语 */
+export const langNames = (list, sep = ' · ') => langList(list).map((k) => LANGUAGES[k]).join(sep);
+/** 一条记录的语言列表（新数据有 languages，老数据只有 language） */
+export const langsOf = (x) => (x?.languages?.length ? langList(x.languages) : langList(x?.language));
+/** 发给这个人的文字用中文还是英文：会中文（普通话 / 粤语）就用中文 */
+export const prefersChinese = (x) => { const l = langsOf(x); return !l.length || l.some((k) => k === 'zh' || k === 'yue'); };
+
 /** 州 / 省列表：有列表的国家地址里用下拉，存代码 */
 export const STATES = {
   US: { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', DC: 'District of Columbia',

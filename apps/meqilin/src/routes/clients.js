@@ -5,8 +5,9 @@ import { one, many, tx, query } from '../db/index.js';
 import { can, requirePerm } from '../auth.js';
 import { audit } from '../domain/audit.js';
 import { syncPersonReminders } from '../domain/wechat.js';
-import { normalizePerson as checkPerson, PERSON_CONTACT } from '../../public/js/validate.js';
+import { normalizePerson as checkPerson, PERSON_CONTACT, langPair } from '../../public/js/validate.js';
 import { createInvite, INVITE_DAYS } from './portal.js';
+import { inviteText } from '../domain/portal-text.js';
 import { validateAddress } from '../domain/address.js';
 import { sendNotice } from '../domain/mail.js';
 
@@ -17,7 +18,7 @@ export const maskContact = (row) => Object.fromEntries(CONTACT.filter((k) => k i
 const maskPeople = (people) => people.map((p) => ({ ...p, ...maskContact(p), address: p.address ? { masked: true } : null, wecom_external_userid: p.wecom_external_userid ? '***' : null }));
 
 export const PEOPLE_SQL = `COALESCE((SELECT json_agg(json_build_object('id', p.id, 'sort', p.sort, 'sex', p.sex, 'name_zh', p.name_zh, 'name_en', p.name_en,
-  'cn_last', p.cn_last, 'cn_first', p.cn_first, 'en_first', p.en_first, 'en_last', p.en_last, 'language', p.language, 'whatsapp', p.whatsapp, 'address', p.address,
+  'cn_last', p.cn_last, 'cn_first', p.cn_first, 'en_first', p.en_first, 'en_last', p.en_last, 'language', p.language, 'languages', p.languages, 'whatsapp', p.whatsapp, 'address', p.address,
   'birth_date', p.birth_date, 'wechat', p.wechat, 'phone', p.phone, 'email', p.email, 'remind', p.remind, 'remind_lead_min', p.remind_lead_min,
   'wecom_external_userid', p.wecom_external_userid, 'notes', p.notes,
   'portal', (SELECT json_build_object('invited_at', a.invited_at, 'activated_at', a.activated_at, 'last_login_at', a.last_login_at, 'expires', a.invite_expires_at, 'active', a.active)
@@ -29,7 +30,7 @@ export const viewPeople = (user, people) => (can(user, 'client.contact') ? peopl
 router.get('/clients', async (req, res) => {
   const { q } = req.query;
   const rows = await many(
-    `SELECT cl.id, cl.code, cl.name_zh, cl.name_en, cl.country, cl.language, cl.source, cl.notes, cl.created_at,
+    `SELECT cl.id, cl.code, cl.name_zh, cl.name_en, cl.country, cl.language, cl.languages, cl.source, cl.notes, cl.created_at,
             u.display_name AS owner, ${PEOPLE_SQL} AS people,
             COALESCE((SELECT json_agg(json_build_object('id', c.id, 'code', c.code, 'case_type', c.case_type, 'status', c.status, 'clinic', o.name) ORDER BY c.code)
                       FROM cases c LEFT JOIN organizations o ON o.id=c.clinic_id WHERE c.client_id=cl.id), '[]') AS cases,
@@ -45,7 +46,7 @@ router.get('/clients', async (req, res) => {
   res.json(rows);
 });
 
-const FAMILY = ['name_zh', 'name_en', 'country', 'language', 'source', 'notes'];
+const FAMILY = ['name_zh', 'name_en', 'country', 'language', 'languages', 'source', 'notes'];
 void PERSON_CONTACT;
 /** 校验一个成员；返回 { person, error }。canContact=false 时联系方式字段不收（防止 *** 写回去） */
 export const normalizePerson = (b, canContact = true, countryHint = '') => checkPerson(b, { canContact, countryHint });
@@ -55,6 +56,8 @@ router.patch('/clients/:id', requirePerm('client.edit'), async (req, res) => {
   const id = Number(req.params.id);
   if ('name_zh' in b && !String(b.name_zh).trim()) return res.status(400).json({ error: '家庭名称不能为空' });
   const fields = FAMILY.filter((k) => k in b);
+  const vals = Object.fromEntries(fields.map((k) => [k, String(b[k] ?? '').trim() || null]));
+  if ('language' in b || 'languages' in b) { Object.assign(vals, langPair(b, 'zh')); for (const k of ['language', 'languages']) if (!fields.includes(k)) fields.push(k); }
   const canContact = can(req.user, 'client.contact');
   // people：[{id?, ...}] 整组提交；没出现的旧成员不删（有步骤和文件挂着），删除走单独的接口
   const people = [];
@@ -69,7 +72,7 @@ router.patch('/clients/:id', requirePerm('client.edit'), async (req, res) => {
     if (!cl) return null;
     if (fields.length) {
       await query(`UPDATE clients SET ${fields.map((k, i) => `${k}=$${i + 2}`).join(', ')} WHERE id=$1`,
-        [id, ...fields.map((k) => String(b[k] ?? '').trim() || null)], q);
+        [id, ...fields.map((k) => vals[k])], q);
     }
     const touched = [];
     for (const [i, p] of people.entries()) {
@@ -129,7 +132,7 @@ void many;
 // body.email = true：直接把链接发到这个人登记的邮箱（中文客户发中文，其他语言发英文）
 router.post('/people/:id/invite', requirePerm('client.edit'), async (req, res) => {
   const id = Number(req.params.id);
-  const p = await one('SELECT id, name_zh, name_en, cn_last, cn_first, email, language FROM client_people WHERE id=$1', [id]);
+  const p = await one('SELECT id, name_zh, name_en, cn_last, cn_first, email, language, languages FROM client_people WHERE id=$1', [id]);
   if (!p) return res.status(404).json({ error: '成员不存在' });
   if (req.body?.email && !p.email) return res.status(400).json({ error: '这个人没有登记邮箱，请先补上，或复制链接用微信发' });
   const inv = await tx((q) => createInvite(q, id, req.user, `${req.protocol}://${req.get('host')}`));
@@ -139,21 +142,6 @@ router.post('/people/:id/invite', requirePerm('client.edit'), async (req, res) =
   await audit(null, req.user.id, inv.reset ? 'portal_reset_link' : 'portal_invite', 'client_people', id, { expires_at: inv.expires_at, emailed: emailed?.to || null });
   res.json({ url: inv.url, expires_at: inv.expires_at, reset: inv.reset, days: INVITE_DAYS, message: text.wechat, emailed });
 });
-
-/** 邀请 / 重设密码的文字：微信一段、邮件一封 */
-function inviteText(p, inv) {
-  const zh = !p.language || ['zh', 'yue'].includes(p.language);
-  const name = zh ? (p.name_zh || `${p.cn_last || ''}${p.cn_first || ''}`) : (p.name_en || p.name_zh);
-  const until = new Date(inv.expires_at).toLocaleDateString(zh ? 'zh-CN' : 'en-US', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' });
-  if (zh) {
-    const what = inv.reset ? '重新设置您的客户门户密码' : '开通您的美麒麟客户门户（查看进度、打针日历、上传打针照片和文件）';
-    const body = `${name}您好：\n\n请点下面的链接${what}：\n${inv.url}\n\n链接 ${INVITE_DAYS} 天内有效（到 ${until}），只能用一次。如果不是您本人申请，请忽略并联系我们。\n\n美麒麟客服`;
-    return { subject: inv.reset ? '美麒麟客户门户：重设密码' : '美麒麟客户门户：开通邀请', body, wechat: `${name}您好，请点链接${what}：${inv.url}（${INVITE_DAYS} 天内有效，只能用一次）` };
-  }
-  const what = inv.reset ? 'reset your MeQilin client portal password' : 'set up your MeQilin client portal (progress, injection calendar, photo / video uploads)';
-  const body = `Hi ${name},\n\nPlease use the link below to ${what}:\n${inv.url}\n\nThe link works once and expires in ${INVITE_DAYS} days (${until}). If you did not expect this, please ignore it and let us know.\n\nMeQilin Care Team`;
-  return { subject: inv.reset ? 'MeQilin client portal: reset your password' : 'MeQilin client portal: your invitation', body, wechat: `Hi ${name}, please use this link to ${what}: ${inv.url} (valid ${INVITE_DAYS} days, one use)` };
-}
 
 // 停用 / 恢复门户：停用后马上退出所有设备
 router.patch('/people/:id/portal', requirePerm('client.edit'), async (req, res) => {

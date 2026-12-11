@@ -376,6 +376,14 @@ export async function seed() {
     void admin;
   });
   await seedClinicMail();
+  // 多语言：主要语言放第一个；几条演示数据会两种语言
+  for (const t of ['clients', 'client_people', 'donors', 'organizations']) await query(`UPDATE ${t} SET languages=ARRAY[language] WHERE languages='{}' AND language IS NOT NULL`);
+  await query(`UPDATE organizations SET contacts = (SELECT COALESCE(jsonb_agg(c || jsonb_build_object('languages',
+    CASE WHEN COALESCE(c->>'language','') = '' THEN '[]'::jsonb ELSE jsonb_build_array(c->>'language') END)), '[]'::jsonb) FROM jsonb_array_elements(contacts) c)`);
+  await query(`UPDATE client_people SET languages='{zh,en}' WHERE id IN (SELECT id FROM client_people WHERE language='zh' ORDER BY id LIMIT 2)`);
+  await query(`UPDATE clients SET languages='{zh,en}' WHERE id = (SELECT client_id FROM client_people WHERE languages='{zh,en}' ORDER BY id LIMIT 1)`);
+  await query(`UPDATE donors SET languages='{en,es}' WHERE id IN (SELECT id FROM donors ORDER BY id LIMIT 3 OFFSET 1)`);
+  await query(`UPDATE organizations SET languages='{es,en}' WHERE country='MX'`);
   console.log('[seed] demo data ready · 登录：cs / meqilin2026（国内客服）  admin / meqilin2026（管理员）');
 }
 

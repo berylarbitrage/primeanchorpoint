@@ -123,6 +123,17 @@ router.get('/calendar', async (req, res) => {
      LEFT JOIN users cu ON cu.id=c.owner_id LEFT JOIN users du ON du.id=dn.owner_id
      LEFT JOIN med_doses m ON e.id = 'med-'||m.id LEFT JOIN client_people p ON p.id=m.person_id
      WHERE e.at >= $1 AND e.at < $2 ORDER BY e.at`, [from, to]);
+  // 视频通话（Zoom / 手动）也进日历
+  const calls = await many(
+    `SELECT 'call-'||mt.id AS id, mt.starts_at AS at, mt.timezone, 'call' AS color, COALESCE(c.code, d.code, yd.code) AS ref, mt.topic AS title, false AS key_day,
+            mt.case_id, mt.donor_cycle_id, COALESCE(mt.donor_id, y.donor_id) AS donor_id, mt.join_url, mt.status AS call_status, mt.with_whom,
+            COALESCE(cu.display_name, du.display_name) AS owner, cl.name_zh AS client_name, COALESCE(c.clinic_id, y.clinic_id, d.clinic_id) AS clinic_id
+     FROM meetings mt LEFT JOIN cases c ON c.id=mt.case_id LEFT JOIN clients cl ON cl.id=c.client_id LEFT JOIN donors d ON d.id=mt.donor_id
+     LEFT JOIN donor_cycles y ON y.id=mt.donor_cycle_id LEFT JOIN donors yd ON yd.id=y.donor_id
+     LEFT JOIN users cu ON cu.id=c.owner_id LEFT JOIN users du ON du.id=COALESCE(d.owner_id, yd.owner_id)
+     WHERE mt.status <> 'cancelled' AND mt.starts_at >= $1 AND mt.starts_at < $2`, [from, to]);
+  events.push(...calls);
+  events.sort((a, b) => new Date(a.at) - new Date(b.at));
   const due = await many(
     `SELECT s.id, s.name, s.due_at, COALESCE(c.code, d.code, yd.code) AS ref, s.case_id, s.donor_id, s.donor_cycle_id,
             COALESCE(c.clinic_id, y.clinic_id, d.clinic_id) AS clinic_id, COALESCE(cu.display_name, du.display_name, yu.display_name) AS owner

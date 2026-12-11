@@ -6,8 +6,10 @@ import { DONOR_STATUS, CYCLE_STATUS, ALL_CATEGORIES } from '../categories.js';
 import { renderSteps, bindSteps } from './steps.js';
 import { renderMailPanel } from './mail.js';
 import { renderMedsPanel } from './meds.js';
-import { COUNTRY_NAMES, LANGUAGES, prettyPhone, whatsappLink, formatAddress } from '../intl.js';
-import { phoneField, readPhone, addressFields, readAddress, bindAddresses, langSelect, nameFields } from './fields.js';
+import { renderCallsPanel } from './calls.js';
+import { portalStatus, inviteModal } from './people-form.js';
+import { COUNTRY_NAMES, LANGUAGES, prettyPhone, whatsappLink, formatAddress, langsOf, langNames } from '../intl.js';
+import { phoneField, readPhone, addressFields, readAddress, bindAddresses, langPick, nameFields } from './fields.js';
 
 /** 捐献者真实身份表单：名 / 姓分开、电话和 WhatsApp 带区号、地址分字段 */
 const identityFields = (idn = {}, country = 'US', language = 'en') => `
@@ -16,7 +18,7 @@ const identityFields = (idn = {}, country = 'US', language = 'en') => `
     ${phoneField('i_phone', '电话', idn.phone, { country })}
     ${phoneField('i_whatsapp', 'WhatsApp', idn.whatsapp, { country })}
     <label class="field"><span>邮箱</span><input class="input" name="i_email" value="${esc(idn.email || '')}"></label>
-    <label class="field"><span>沟通语言</span>${langSelect('language', language)}</label></div>
+    <div class="field" style="grid-column:1/-1"><span>沟通语言 <span class="muted small">可多选，先点的是主要语言</span></span>${langPick('language', language)}</div></div>
   ${addressFields('i_addr_', idn.addr, { country, title: '住址' })}`;
 const readIdentity = (f) => {
   const addr = readAddress(f, 'i_addr_');
@@ -117,7 +119,10 @@ export async function renderDonor(view, [id], ctx) {
       d.identity.phone && `<a href="tel:${esc(d.identity.phone.replace(/\s/g, ''))}">${esc(prettyPhone(d.identity.phone))}</a>`,
       d.identity.whatsapp && `<a href="${esc(whatsappLink(d.identity.whatsapp))}" target="_blank" rel="noopener">WhatsApp ${esc(prettyPhone(d.identity.whatsapp))}</a>`,
       d.identity.email && esc(d.identity.email), d.identity.addr && esc(formatAddress(d.identity.addr)),
-      `${esc(COUNTRY_NAMES[x.country] || '')} · ${esc(LANGUAGES[x.language] || '')}`].filter(Boolean).join('<br>') : '—'}</div></div>
+      `${esc(COUNTRY_NAMES[x.country] || '')} · ${esc(langNames(langsOf(x)))}`].filter(Boolean).join('<br>') : '—'}</div>
+      ${d.identity ? `<div class="k" style="margin-top:10px">捐献者门户</div><div class="v small">${portalStatus(d, '捐献者')}
+        <div class="row wrap" style="gap:6px;margin-top:6px"><button class="btn sm ghost" id="donor-invite">${d.portal?.activated_at ? '重设密码链接' : d.portal ? '重新生成链接' : '生成邀请链接'}</button>
+        ${d.portal ? `<button class="btn sm ghost" id="donor-portal-active" data-on="${d.portal.active === false ? 1 : 0}">${d.portal.active === false ? '恢复' : '停用'}</button>` : ''}</div></div>` : ''}</div>
   </div><div style="padding:4px 22px 18px"><div class="stepper">${DONOR_FLOW.map((s, i) => `<div class="s ${i < cur ? 'done' : i === cur ? 'cur' : ''}">${esc(DONOR_STATUS[s])}<span class="en">${s}</span></div>`).join('')}</div></div></div>
   <div class="grid g-main"><div><h2 style="margin-bottom:10px">建档流程 <span class="muted small" style="font-family:var(--sans);font-weight:400">每人一次 · SOP 第 1–11 步</span></h2>
     <div id="steps">${renderSteps({ steps: d.steps, stages: [['recruit', '招募'], ['onboard', '建档']], tz: 'America/Los_Angeles', me: ctx.me })}</div></div>
@@ -129,21 +134,27 @@ export async function renderDonor(view, [id], ctx) {
   view.replaceChildren(root);
   bindSteps(root.querySelector('#steps'), { me: ctx.me, reload });
   root.querySelector('#edit-identity')?.addEventListener('click', () => {
-    const { el: m } = modal({ title: `${x.code} 真实身份`, submit: '保存', wide: true, body: `<div class="stack">${identityFields(d.identity, d.identity.addr?.country || x.country || 'US', x.language || 'en')}</div>`,
+    const { el: m } = modal({ title: `${x.code} 真实身份`, submit: '保存', wide: true, body: `<div class="stack">${identityFields(d.identity, d.identity.addr?.country || x.country || 'US', langsOf(x).length ? langsOf(x) : ['en'])}</div>`,
       onSubmit: async (f) => { await api.patch(`/donors/${x.id}/identity`, readIdentity(f)); toast('已保存'); reload(); } });
     bindAddresses(m);
+  });
+  root.querySelector('#donor-invite')?.addEventListener('click', () => inviteModal({ url: `/donors/${x.id}/invite`, donor: true }, d.identity.email, reload));
+  root.querySelector('#donor-portal-active')?.addEventListener('click', async (e) => {
+    const on = e.target.dataset.on === '1';
+    if (!on && !confirm('停用后这位捐献者马上退出、不能再登录门户。确定？')) return;
+    try { await api.patch(`/donors/${x.id}/portal`, { active: on }); toast(on ? '已恢复' : '已停用'); reload(); } catch (err) { toast(err.message, true); }
   });
   mountPanels(root, { donor_id: Number(id) });
 }
 
 // 诊所邮件 + 打针日历（捐献者页包含她所有周期的）
-const panels = () => `<div class="tabs" id="ptabs" style="margin-top:26px"><button data-p="mail" class="on">诊所邮件</button><button data-p="meds">打针日历</button></div><div id="panel"></div>`;
+const panels = () => `<div class="tabs" id="ptabs" style="margin-top:26px"><button data-p="mail" class="on">邮件（诊所 / 捐献者）</button><button data-p="meds">打针日历</button><button data-p="calls">视频通话</button></div><div id="panel"></div>`;
 function mountPanels(root, owner) {
   const el = root.querySelector('#panel');
   const show = (p) => {
     root.querySelectorAll('#ptabs button').forEach((b) => b.classList.toggle('on', b.dataset.p === p));
     el.onclick = null;
-    (p === 'mail' ? renderMailPanel(el, owner) : renderMedsPanel(el, owner)).catch((e) => toast(e.message, true));
+    ({ mail: renderMailPanel, meds: renderMedsPanel, calls: renderCallsPanel }[p])(el, owner).catch((e) => toast(e.message, true));
   };
   root.querySelector('#ptabs').onclick = (e) => { const b = e.target.closest('button'); if (b) show(b.dataset.p); };
   show('mail');

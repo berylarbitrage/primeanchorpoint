@@ -3,7 +3,7 @@
 import { api } from '../api.js';
 import { currentPath } from '../router.js';
 import { esc, toast } from '../ui.js';
-import { COUNTRY_LIST, COUNTRY, LANGUAGES, STATES, parsePhone, formatPhone, emptyAddress, checkAddress } from '../intl.js';
+import { COUNTRY_LIST, COUNTRY, LANGUAGES, STATES, parsePhone, formatPhone, emptyAddress, checkAddress, langList } from '../intl.js';
 
 const dialOpts = (sel) => {
   const seen = new Set();
@@ -31,6 +31,34 @@ export function readPhone(root, name) {
   return formatPhone(dial, raw.replace(/\D/g, '').replace(/^0+/, '')); // 去掉国内拨号的 0
 }
 
+/**
+ * 语言多选：点选，先点的是主要语言（标"主"）。值存在隐藏输入框里，比如 "zh,en"，后端拆成 language + languages。
+ * vals：数组或 "zh,en"。attrs 里有 disabled 就不能改。
+ */
+export const langPick = (name, vals, attrs = '') => {
+  const list = langList(vals);
+  const off = /\bdisabled\b/.test(attrs);
+  const order = [...list, ...Object.keys(LANGUAGES).filter((k) => !list.includes(k))];
+  return `<div class="lang-pick" data-lang-pick><input type="hidden" name="${name}" value="${esc(list.join(','))}">
+    ${order.map((k) => `<button type="button" data-l="${k}" class="${list.includes(k) ? 'on' : ''}" ${off ? 'disabled' : ''}>${esc(LANGUAGES[k])}${list[0] === k ? '<i>主</i>' : ''}</button>`).join('')}</div>`;
+};
+if (typeof document !== 'undefined' && !window.__langPick) {
+  window.__langPick = true;
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-lang-pick] button[data-l]');
+    if (!b || b.disabled) return;
+    const box = b.closest('[data-lang-pick]');
+    const input = box.querySelector('input[type=hidden]');
+    let list = langList(input.value);
+    list = list.includes(b.dataset.l) ? list.filter((x) => x !== b.dataset.l) : [...list, b.dataset.l];
+    input.value = list.join(',');
+    box.querySelectorAll('button[data-l]').forEach((x) => {
+      x.classList.toggle('on', list.includes(x.dataset.l));
+      x.innerHTML = `${esc(LANGUAGES[x.dataset.l])}${list[0] === x.dataset.l ? '<i>主</i>' : ''}`;
+    });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
 export const langSelect = (name, val, attrs = '') => `<select class="input" name="${name}" ${attrs}>${Object.entries(LANGUAGES).map(([k, v]) => `<option value="${k}" ${val === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
 export const countrySelect = (name, val, attrs = '', { blank = false } = {}) => `<select class="input" name="${name}" ${attrs}>${blank ? '<option value="">—</option>' : ''}${COUNTRY_LIST.map((c) => `<option value="${c.code}" ${val === c.code ? 'selected' : ''}>${esc(c.zh)}</option>`).join('')}</select>`;
 

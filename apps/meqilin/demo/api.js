@@ -5,7 +5,8 @@
 import { portal } from './router.js';
 import { toast } from './ui.js';
 import { ALL_CATEGORIES, PERMISSION_KEYS } from './categories.js';
-import { normalizeOrg, normalizePerson, normalizeIdentity } from './validate.js';
+import { normalizeOrg, normalizePerson, normalizeIdentity, langPair } from './validate.js';
+import { vttToText } from './vtt.js';
 import { makeCode, ymdBeijing, countryCode, checkAddress, LANGUAGES, splitNameEn } from './intl.js';
 import { reminderText, groupDosesByDay, dayReminderText } from './med-text.js';
 import { looksLikeInstruction } from './mail-templates.js';
@@ -566,7 +567,7 @@ function mailContext(o) {
     steps: steps.map((s) => ({ id: s.id, name: s.name, status: s.status, person_id: s.person_id || null, required: s.required, missing: s.missing.map((m) => m.label) })),
     people: peopleOfOwner(o).map((x) => ({ id: x.id, sex: x.sex, name_zh: x.name_zh, name_en: x.name_en, cn_last: x.cn_last, cn_first: x.cn_first, en_first: x.en_first, en_last: x.en_last })),
     patients: Object.fromEntries(peopleOfOwner(o).map((x) => [x.id, `${x.name_en || d.case?.name_en || 'our client'} (ref ${codeOf(d)})`])),
-    sender: ME.display_name, mode: 'outbox', ai: false, orgs: relatedOrgs(o, d),
+    sender: ME.display_name, mode: 'outbox', ai: false, orgs: relatedOrgs(o, d), direct: directOf(o), share_cases: o.case_id ? null : shareCasesOf(o),
   };
 }
 const messagesOf = (o) => MAIL.filter((m) => belongs(m, o)).sort((a, b) => (b.thread_id || b.id) - (a.thread_id || a.id) || a.id - b.id)
@@ -590,13 +591,16 @@ function sendMail(form) {
   const b = JSON.parse(form.get('data') || '{}');
   const o = ownerOf(b);
   const ctx = mailContext(o);
-  const org = DATA['/orgs'].find((x) => x.id === (Number(b.org_id) || ctx.clinic?.id) && x.active !== false);
+  const toKind = ['donor', 'client'].includes(b.to_kind) ? b.to_kind : 'org';
+  if (toKind !== 'org' && !ctx.direct[toKind]) throw new DemoError(toKind === 'donor' ? '需要"看捐献者真实身份"权限才能直接给捐献者发邮件' : '需要"看客户联系方式"权限才能直接给客户发邮件', null, 403);
+  const org = toKind === 'org' ? DATA['/orgs'].find((x) => x.id === (Number(b.org_id) || ctx.clinic?.id) && x.active !== false)
+    : { id: null, name: toKind === 'donor' ? '捐献者本人' : '客户本人', contacts: ctx.direct[toKind] };
   if (!org) throw new DemoError('还没设置对接诊所，请先选诊所或选一家机构', null, 400);
   const allowed = org.contacts.map((c) => String(c.email || '').toLowerCase()).filter(Boolean);
   const to = [...new Set((b.to || []).map((e) => String(e).trim().toLowerCase()).filter(Boolean))];
-  if (!to.length) throw new DemoError('请选收件人（这家联系人里有邮箱的）', null, 400);
+  if (!to.length) throw new DemoError('请选收件人（有邮箱的）', null, 400);
   const outside = to.filter((e) => !allowed.includes(e));
-  if (outside.length) throw new DemoError(`只能发给 ${org.name} 登记的联系人：${outside.join('、')} 不在联系人里`, null, 400);
+  if (outside.length) throw new DemoError(toKind === 'org' ? `只能发给 ${org.name} 登记的联系人：${outside.join('、')} 不在联系人里` : `${outside.join('、')} 不在档案里登记的邮箱里`, null, 400);
   if (!String(b.subject || '').trim() || !String(b.body || '').trim()) throw new DemoError('主题和正文都要写', null, 400);
   const files = form.getAll('files');
   if (files.length) need('step.work');
@@ -611,12 +615,12 @@ function sendMail(form) {
     DOCS.set(doc.id, doc); MAILCTX[ownerStr(o)].docs.unshift(doc); detailOf(o).docs?.unshift(doc);
     return doc;
   });
-  const msg = { id: nextId++, ...o, org_id: org.id, org_name: org.name, thread_id: b.thread_id || null, direction: 'out', kind: b.kind || 'other',
+  const msg = { id: nextId++, ...o, to_kind: toKind, org_id: org.id, org_name: org.name, thread_id: b.thread_id || null, direction: 'out', kind: b.kind || 'other',
     ref_token: Math.random().toString(36).slice(2, 12), from_addr: 'care@meqilin.com', to_addrs: to, cc_addrs: [], subject: b.subject.trim(), body: b.body,
     requested: b.requested || [], status: 'outbox', by_name: ME.display_name, created_at: nowIso(), files: [...attached, ...fresh], person_id: personId, person_name: personName };
   MAIL.push(msg);
   const d = detailOf(o);
-  d.comms?.unshift({ id: nextId++, channel: 'email', counterparty: 'clinic', summary_zh: `发邮件给 ${org.name}：${msg.subject}`, occurred_at: nowIso(), by_name: ME.display_name });
+  d.comms?.unshift({ id: nextId++, channel: 'email', counterparty: toKind === 'org' ? 'clinic' : toKind, summary_zh: `发邮件给 ${org.name}：${msg.subject}`, occurred_at: nowIso(), by_name: ME.display_name });
   if (d.case) d.mail_count = (d.mail_count || 0) + 1;
   return msg;
 }
@@ -639,24 +643,24 @@ function makeParse(o, { text, document_id, message_id, person_id }, auto = false
 function simulateReply(id) {
   const orig = MAIL.find((m) => m.id === id);
   if (!orig || orig.direction !== 'out') throw new DemoError('只能模拟对已发邮件的回信', null, 404);
-  const org = DATA['/orgs'].find((x) => x.id === orig.org_id);
+  const org = DATA['/orgs'].find((x) => x.id === orig.org_id) || { id: null, name: orig.org_name, timezone: 'America/Los_Angeles', contacts: (orig.to_addrs || []).map((e) => ({ email: e, name: orig.org_name })) };
   const contact = org.contacts.find((c) => c.email && orig.to_addrs.includes(c.email.toLowerCase())) || org.contacts[0] || {};
   const reply = simulatedReply(orig, contact, localToday(org.timezone));
   const o = ownerOf(orig);
   const code = codeFor(o);
   const docs = reply.files.map((f) => {
     const doc = { id: nextId++, ...o, person_id: orig.person_id || null, category: 'unfiled', label: f.name, original_name: f.name, status: 'unfiled', sensitive: false, mime: f.mime, step_id: null,
-      file_name: `${code}_待归档_诊所来件_${f.name}`, uploaded_at: nowIso(), case_code: code, source_org: org.name };
+      file_name: `${code}_待归档_${{ donor: '捐献者', client: '客户' }[orig.to_kind] || '诊所'}来件_${f.name}`, uploaded_at: nowIso(), case_code: code, source_org: org.name };
     DOCS.set(doc.id, doc); MAILCTX[ownerStr(o)].docs.unshift(doc); detailOf(o).docs?.unshift(doc); DATA['/documents/unfiled'].unshift(doc);
     return doc;
   });
-  const msg = { id: nextId++, ...o, org_id: org.id, thread_id: orig.thread_id || orig.id, direction: 'in', kind: 'reply', ref_token: null,
+  const msg = { id: nextId++, ...o, to_kind: orig.to_kind || 'org', org_id: org.id, org_name: org.name, thread_id: orig.thread_id || orig.id, direction: 'in', kind: 'reply', ref_token: null,
     from_addr: `${contact.name || 'Clinic'} <${contact.email || ''}>`, to_addrs: ['care@meqilin.com'], cc_addrs: [], subject: `Re: ${orig.subject}`, body: reply.body,
     requested: [], status: 'received', by_name: null, created_at: nowIso(), files: docs, person_id: orig.person_id || null, person_name: orig.person_name || null };
   MAIL.push(msg);
   const d = detailOf(o);
   if (d.case) d.mail_count = (d.mail_count || 0) + 1;
-  pushUpdate(d.case ? 'ivf' : 'donor', code, { step: `诊所回信：${msg.subject}${docs.length ? ` · ${docs.length} 个附件待归档` : ''}` });
+  pushUpdate(d.case ? 'ivf' : 'donor', code, { step: `${{ donor: '捐献者', client: '客户' }[orig.to_kind] || '诊所'}回信：${msg.subject}${docs.length ? ` · ${docs.length} 个附件待归档` : ''}` });
   const looks = looksLikeInstruction(`${msg.subject}\n${msg.body}`) || docs.some((x) => looksLikeInstruction(x.original_name));
   const parse = looks ? makeParse(o, { message_id: msg.id }, true) : null;
   return { message_id: msg.id, attachments: docs.length, parse_id: parse?.id || null };
@@ -689,6 +693,7 @@ function fileDoc(id, b) {
     for (const db of dashboards()) for (const t of [...db.todo.overdue, ...db.todo.today, ...db.uploads]) if (t.id === step.id) t.missing = step.missing.map((m) => m.label);
   }
   uploadedToday.push(doc.file_name);
+  if (b.share?.case_id) return { ...doc, shared: shareUpdate({ ...b.share, document_id: doc.id }, 'donor') };
   return doc;
 }
 
@@ -865,13 +870,13 @@ function portalApi(method, path, body) {
     if (pw.length < 8 || !/\d/.test(pw) || !/[a-z]/i.test(pw)) throw new DemoError('密码至少 8 位，要有字母和数字', null, 400);
     if ([...ACCOUNTS.entries()].some(([id, x]) => id !== pid && x.login === login)) throw new DemoError('这个登录名已经有人用了，换一个', null, 400);
     Object.assign(a, { login, password: pw, token: null, activated_at: a.activated_at || nowIso(), last_login_at: nowIso() });
-    p.portal = portalOf(pid); CLIENT = pid;
+    p.portal = portalOf(pid); CLIENT = pid; DONOR = null;
     return { ok: true };
   }
   if (path === '/portal/login') {
     const hit = [...ACCOUNTS.entries()].find(([, a]) => a.login === String(body.login || '').trim().toLowerCase() && a.active && a.activated_at);
     if (!hit || hit[1].password !== body.password) throw new DemoError('登录名或密码不对', null, 401);
-    hit[1].last_login_at = nowIso(); CLIENT = hit[0]; personById(hit[0]).person.portal = portalOf(hit[0]);
+    hit[1].last_login_at = nowIso(); CLIENT = hit[0]; DONOR = null; personById(hit[0]).person.portal = portalOf(hit[0]);
     return { ok: true };
   }
   if (path === '/portal/logout') { CLIENT = null; return { ok: true }; }
@@ -891,7 +896,8 @@ function portalApi(method, path, body) {
           return { id: x.id, name: x.name, stage: x.stage, status: x.status, person_id: x.person_id || null, due_at: x.due_at, mine: isMine,
             missing: isMine ? (x.missing || []).filter((y) => UP.has(y.cat)).map((y) => y.label) : [] };
         }),
-        uploads: (d.docs || []).filter((x) => x.by_client && !x.dose_id).slice(0, 30) };
+        uploads: (d.docs || []).filter((x) => x.by_client && !x.dose_id).slice(0, 30),
+        updates: UPDATES.filter((u) => u.case_id === d.case.id).map((u) => ({ id: u.id, text: u.text, source: u.source, created_at: u.created_at, document_id: u.document_id, file: u.file })) };
     });
     const me = who.person;
     return { account, me: { ...me, notes: undefined }, people: who.client.people.map((x) => ({ id: x.id, sex: x.sex, name_zh: x.name_zh })), cases };
@@ -913,13 +919,206 @@ function portalApi(method, path, body) {
   }
   if (path === '/portal/address/validate') return validateAddress(body);
   if (path === '/portal/me' && method === 'PATCH') {
-    const allowed = ['wechat', 'phone', 'whatsapp', 'email', 'address', 'language', 'remind', 'remind_lead_min'];
+    const allowed = ['wechat', 'phone', 'whatsapp', 'email', 'address', 'language', 'languages', 'remind', 'remind_lead_min'];
     const { person, error } = normalizePerson(Object.fromEntries(Object.entries(body).filter(([k]) => allowed.includes(k))), { canContact: true, countryHint: 'CN' });
     if (error) throw new DemoError(error, null, 400);
     Object.assign(who.person, person); syncPerson(who.person);
     return { ok: true };
   }
   throw new DemoError('在线演示版不支持这个操作', null, 400);
+}
+
+// ───────── 视频通话、客户看到的进展、捐献者门户（在线演示：只存在浏览器内存里） ─────────
+const MEETINGS = [];
+const UPDATES = []; // { id, case_id, source, text, document_id, file, created_at, by_name, notified }
+const DONOR_ACCOUNTS = new Map(); // donor_id → 和 ACCOUNTS 一样的结构
+let DONOR = null; // 门户里当前登录的捐献者 donor_id
+const donorPortalOf = (id) => { const a = DONOR_ACCOUNTS.get(id); return a ? { invited_at: a.invited_at, activated_at: a.activated_at || null, last_login_at: a.last_login_at || null, expires: a.expires, active: a.active } : null; };
+const donorIdOf = (o) => o.donor_id || DATA[`/cycles/${o.donor_cycle_id}`]?.cycle.donor_id || null;
+const meetingOwnerOk = (m, o) => (o.case_id ? m.case_id === o.case_id : o.donor_cycle_id ? m.donor_cycle_id === o.donor_cycle_id
+  : m.donor_id === o.donor_id || cyclesOfDonor(o.donor_id).includes(m.donor_cycle_id));
+function directOf(o) {
+  const out = { donor: null, client: null };
+  if (can('donor.identity')) {
+    const id = donorIdOf(o);
+    const x = id && DATA[`/donors/${id}`]?.identity;
+    out.donor = x?.email ? [{ key: 'donor', name: x.first_name || x.legal_name, full_name: x.legal_name, email: x.email, languages: DATA[`/donors/${id}`].donor.languages || [DATA[`/donors/${id}`].donor.language || 'en'] }] : [];
+  }
+  if (can('client.contact')) out.client = o.case_id ? casePeople(o.case_id).filter((p) => p.email).map((p) => ({ key: `person:${p.id}`, person_id: p.id, name: p.name_zh, name_en: p.name_en, email: p.email, languages: p.languages || [p.language].filter(Boolean) })) : [];
+  return out;
+}
+function shareCasesOf(o) {
+  if (o.case_id) return [];
+  const ids = o.donor_cycle_id ? [o.donor_cycle_id] : cyclesOfDonor(o.donor_id);
+  return [...new Set(ids.map((y) => DATA[`/cycles/${y}`]?.cycle.case_id).filter(Boolean))].map((cid) => DATA[`/cases/${cid}`]?.case).filter(Boolean).map((c) => ({ id: c.id, code: c.code, name_zh: c.name_zh }));
+}
+function shareUpdate(b, source = 'staff') {
+  const d = DATA[`/cases/${b.case_id}`];
+  if (!d) throw new DemoError('客户案例不存在', null, 404);
+  const text = String(b.text || '').trim();
+  if (!text) throw new DemoError('写一句给客户看的话', null, 400);
+  const doc = b.document_id && b.attach ? DOCS.get(Number(b.document_id)) : null;
+  if (doc?.sensitive && !can('doc.sensitive')) throw new DemoError('敏感文件需要"打开敏感文件"权限才能给客户看', null, 403);
+  const notified = b.notify ? casePeople(d.case.id).filter((p) => p.email).map((p) => p.name_zh) : [];
+  const row = { id: nextId++, case_id: d.case.id, source, text, document_id: doc?.id || null, file: doc?.file_name || null, created_at: nowIso(), by_name: ME.display_name, notified };
+  UPDATES.unshift(row);
+  d.comms?.unshift({ id: nextId++, channel: notified.length ? 'email' : 'portal', counterparty: 'client', summary_zh: `同步给客户：${text}`, occurred_at: nowIso(), by_name: ME.display_name });
+  pushUpdate('ivf', d.case.code, { step: `同步给客户：${text}` });
+  return row;
+}
+function addMeetingEvent(m) {
+  const o = ownerOf(m);
+  const ref = codeOf(detailOf(o));
+  DATA['/calendar'].events.push({ id: `call-${m.id}`, at: m.starts_at, timezone: m.timezone, color: 'call', ref, title: m.topic, join_url: m.join_url, call_status: m.status, ...o });
+}
+async function extraApi(method, path, q, body) {
+  let m;
+  if (path === '/meetings' && method === 'GET') {
+    const o = ownerOf(q);
+    return { meetings: MEETINGS.filter((x) => meetingOwnerOk(x, o)).sort((a, b) => b.starts_at.localeCompare(a.starts_at))
+      .map((x) => ({ ...x, transcript: undefined, chat: undefined, transcript_len: x.transcript?.length || 0, chat_len: x.chat?.length || 0 })), zoom: false, ai: false };
+  }
+  if (path === '/meetings' && method === 'POST') {
+    need('step.work');
+    const o = ownerOf(body);
+    if (!String(body.topic || '').trim()) throw new DemoError('写一下主题', null, 400);
+    if (!body.join_url || !/^https:\/\//.test(body.join_url)) throw new DemoError('演示版没接 Zoom，请贴会议链接（https 开头）', null, 400);
+    const row = { id: nextId++, ...o, topic: body.topic.trim(), with_whom: body.with_whom || 'client', starts_at: body.starts_at, duration_min: Number(body.duration_min) || 30, timezone: body.timezone,
+      provider: 'manual', join_url: body.join_url, passcode: body.passcode || null, status: 'scheduled', by_name: ME.display_name, created_at: nowIso() };
+    MEETINGS.push(row); addMeetingEvent(row);
+    return row;
+  }
+  if ((m = path.match(/^\/meetings\/(\d+)(\/invite|\/transcript)?$/))) {
+    const x = MEETINGS.find((y) => y.id === Number(m[1]));
+    if (!x) throw new DemoError('不存在', null, 404);
+    if (!m[2] && method === 'GET') return x;
+    if (!m[2] && method === 'PATCH') { x.status = body.status === 'cancelled' ? 'cancelled' : x.status; DATA['/calendar'].events = DATA['/calendar'].events.filter((e) => e.id !== `call-${x.id}`); return x; }
+    if (m[2] === '/invite') {
+      need('mail.send');
+      const d = directOf(ownerOf(x));
+      const to = [...(x.with_whom === 'donor' ? d.donor || [] : d.client || [])];
+      if (!to.length) throw new DemoError('对方没有登记邮箱', null, 400);
+      return { sent: to.map((t) => t.email), mode: 'outbox' };
+    }
+    if (m[2] === '/transcript') {
+      need('step.work');
+      const f = body.get('file');
+      const raw = f && f.size ? await f.text() : String(body.get('text') || '');
+      if (!raw.trim()) throw new DemoError('上传 .vtt / .txt 文件，或粘贴文字', null, 400);
+      const o = ownerOf(x);
+      const code = codeOf(detailOf(o));
+      const doc = { id: nextId++, ...o, category: o.case_id ? 'comms' : 'video', label: `视频通话文字记录_${x.topic}`, original_name: `${x.topic}.txt`, status: 'filed', sensitive: false, mime: 'text/plain',
+        file_name: `${code}_${o.case_id ? '沟通记录' : '视频'}_视频通话文字记录_${clean(x.topic)}_${today}.txt`, uploaded_at: nowIso() };
+      DOCS.set(doc.id, doc); detailOf(o).docs?.unshift(doc);
+      Object.assign(x, { transcript: vttToText(raw), chat: String(body.get('chat') || '') || null, status: 'transcribed', transcript_doc_id: doc.id, recording_url: body.get('recording_url') || x.recording_url || null });
+      detailOf(o).comms?.unshift({ id: nextId++, channel: 'meeting', counterparty: x.with_whom, summary_zh: `视频通话「${x.topic}」文字记录已存档`, occurred_at: nowIso(), by_name: ME.display_name });
+      const ev = DATA['/calendar'].events.find((e) => e.id === `call-${x.id}`); if (ev) ev.call_status = 'transcribed';
+      return x;
+    }
+  }
+  if ((m = path.match(/^\/cases\/(\d+)\/updates$/))) {
+    if (method === 'GET') return UPDATES.filter((u) => u.case_id === Number(m[1]));
+    need('step.work');
+    return shareUpdate({ ...body, case_id: Number(m[1]) });
+  }
+  if ((m = path.match(/^\/documents\/(\d+)\/share$/))) { need('step.work'); return shareUpdate({ ...body, document_id: Number(m[1]), attach: body.attach !== false }); }
+  if ((m = path.match(/^\/donors\/(\d+)\/invite$/))) {
+    need('donor.identity');
+    const id = Number(m[1]);
+    const d = DATA[`/donors/${id}`];
+    if (!d?.identity) throw new DemoError('捐献者不存在', null, 404);
+    if (body.email && !d.identity.email) throw new DemoError('这位捐献者没有登记邮箱', null, 400);
+    const a = DONOR_ACCOUNTS.get(id) || { active: true };
+    Object.assign(a, { token: token(), expires: new Date(Date.now() + 7 * 864e5).toISOString(), invited_at: nowIso(), active: true });
+    DONOR_ACCOUNTS.set(id, a);
+    d.portal = donorPortalOf(id);
+    const url = `${location.href.split('#')[0]}#portal-invite-${a.token}`;
+    const reset = Boolean(a.activated_at);
+    const name = d.identity.first_name || d.identity.legal_name;
+    const es = (d.donor.languages?.[0] || d.donor.language) === 'es';
+    const message = es ? `Hola ${name}, use este enlace para ${reset ? 'restablecer su contraseña' : 'activar su Portal de donantes'} (agenda, medicamentos, documentos): ${url} (válido 7 días, un solo uso)`
+      : `Hi ${name}, please use this link to ${reset ? 'reset your Donor Portal password' : 'activate your Donor Portal'} (schedule, medications, documents): ${url} (valid 7 days, one use)`;
+    return { url, expires_at: a.expires, reset, days: 7, message, emailed: body.email ? { to: d.identity.email, mode: 'outbox', ok: true } : null };
+  }
+  if ((m = path.match(/^\/donors\/(\d+)\/portal$/))) {
+    need('donor.identity');
+    const a = DONOR_ACCOUNTS.get(Number(m[1]));
+    if (!a) throw new DemoError('还没开通门户', null, 404);
+    a.active = Boolean(body.active);
+    DATA[`/donors/${m[1]}`].portal = donorPortalOf(Number(m[1]));
+    return { ok: true };
+  }
+  return undefined;
+}
+
+// 捐献者在门户里能看的：不含客户信息、内部备注、补偿以外的财务
+const DONOR_UPLOADS = ['照片', '身份证件', '体检报告', '病历', '旅行证件', 'Photo', 'ID'];
+function donorPortalApi(method, path, body) {
+  let m;
+  if ((m = path.match(/^\/portal\/invite\/(.+)$/))) {
+    const hit = [...DONOR_ACCOUNTS.entries()].find(([, a]) => a.token && a.token === decodeURIComponent(m[1]));
+    if (!hit) return undefined;
+    const [id, a] = hit;
+    if (new Date(a.expires) < new Date()) throw new DemoError('This link has expired. Please ask your coordinator for a new one.', null, 410);
+    const d = DATA[`/donors/${id}`];
+    if (method === 'GET') return { kind: 'donor', name: d.identity.first_name || d.identity.legal_name, donor_code: d.donor.code, login: a.login || d.identity.email || '', reset: Boolean(a.activated_at) };
+    const login = String(body.login || '').trim().toLowerCase();
+    const pw = String(body.password || '');
+    if (!/^\S{4,}$/.test(login)) throw new DemoError('Use your email or phone as login', null, 400);
+    if (pw.length < 8 || !/\d/.test(pw) || !/[a-z]/i.test(pw)) throw new DemoError('Password needs 8+ characters with letters and numbers', null, 400);
+    Object.assign(a, { login, password: pw, token: null, activated_at: a.activated_at || nowIso(), last_login_at: nowIso() });
+    d.portal = donorPortalOf(id); DONOR = id; CLIENT = null;
+    return { ok: true };
+  }
+  if (path === '/portal/login') {
+    const hit = [...DONOR_ACCOUNTS.entries()].find(([, a]) => a.login === String(body.login || '').trim().toLowerCase() && a.active && a.activated_at);
+    if (!hit || hit[1].password !== body.password) return undefined;
+    hit[1].last_login_at = nowIso(); DONOR = hit[0]; CLIENT = null;
+    return { ok: true };
+  }
+  if (path === '/portal/logout') { DONOR = null; return undefined; }
+  if (!DONOR || !DONOR_ACCOUNTS.get(DONOR)?.active) return undefined;
+  const d = DATA[`/donors/${DONOR}`];
+  const x = d.identity;
+  const account = { id: DONOR, kind: 'donor', login: DONOR_ACCOUNTS.get(DONOR).login, donor_id: DONOR, donor_code: d.donor.code, donor_kind: d.donor.kind, name_zh: x.legal_name, client_code: d.donor.code };
+  if (path === '/portal/me' && method === 'GET') return { account };
+  const cycles = d.cycles.map((y) => DATA[`/cycles/${y.id}`]).filter(Boolean);
+  const owns = (r) => r.donor_id === DONOR || cycles.some((y) => y.cycle.id === r.donor_cycle_id);
+  if (path === '/portal/home') {
+    const pick = (s, cycleId) => {
+      const mine = s.status === 'todo' && (s.role || 'donor') === 'donor';
+      return { id: s.id, name: s.name, stage: s.stage, status: s.status, due_at: s.due_at, donor_cycle_id: cycleId, mine: mine && (s.missing || []).length > 0,
+        missing: mine ? (s.missing || []).filter((y) => DONOR_UPLOADS.some((k) => y.label.includes(k)) || y.cat === 'compensation').map((y) => y.label) : [] };
+    };
+    return { account, donor: { ...d.donor, ...x, languages: d.donor.languages || [d.donor.language || 'en'] },
+      cycles: cycles.map((y) => ({ id: y.cycle.id, code: y.cycle.code, kind: y.cycle.kind, status: y.cycle.status, key_dates: y.cycle.key_dates, clinic: y.cycle.clinic })),
+      steps: [...d.steps.filter((s) => !s.mirror && !/payment|finance/.test(s.stage)).map((s) => pick(s, null)), ...cycles.flatMap((y) => y.steps.filter((s) => !s.mirror && !/payment|finance/.test(s.stage)).map((s) => pick(s, y.cycle.id)))],
+      appts: cycles.flatMap((y) => (y.appts || []).map((a) => ({ id: a.id, kind: a.kind, title: a.title, starts_at: a.starts_at, timezone: a.timezone, place: a.place }))),
+      meetings: MEETINGS.filter((mm) => owns(mm) && mm.status !== 'cancelled').map((mm) => ({ id: mm.id, topic: mm.topic, starts_at: mm.starts_at, duration_min: mm.duration_min, timezone: mm.timezone, join_url: mm.join_url, passcode: mm.passcode, status: mm.status })),
+      uploads: (d.docs || []).filter((y) => y.by_client).slice(0, 30) };
+  }
+  if (path === '/portal/doses') return { doses: DOSES.filter(owns), today };
+  if ((m = path.match(/^\/portal\/doses\/(\d+)\/proof$/))) {
+    const dose = DOSES.find((y) => y.id === Number(m[1]));
+    if (!dose || !owns(dose)) throw new DemoError('Not found', null, 404);
+    return saveProof(dose.id, body.get('file'), x.legal_name, true);
+  }
+  if (path === '/portal/donor/upload') {
+    const f = body.get('file');
+    const doc = { id: nextId++, donor_id: DONOR, label: body.get('label') || f.name, original_name: f.name, status: 'unfiled', uploaded_at: nowIso(), by_client: true, category: 'unfiled', file_name: `${d.donor.code}_待归档_捐献者上传_${f.name}` };
+    d.docs.unshift(doc); DOCS.set(doc.id, doc); DATA['/documents/unfiled'].unshift(doc);
+    pushUpdate('donor', d.donor.code, { step: `捐献者在门户上传了 ${doc.label}，待归档` });
+    return doc;
+  }
+  if (path === '/portal/me' && method === 'PATCH') {
+    const { identity, error } = normalizeIdentity({ ...x, ...Object.fromEntries(['phone', 'whatsapp', 'email'].filter((k) => k in body).map((k) => [k, body[k]])), addr: body.addr || x.addr }, body.addr?.country || d.donor.country || 'US');
+    if (error) throw new DemoError(error, null, 400);
+    Object.assign(x, identity);
+    if ('language' in body || 'languages' in body) Object.assign(d.donor, langPair(body, d.donor.language));
+    return { ok: true };
+  }
+  if (path === '/portal/address/validate') return undefined;
+  throw new DemoError('Not available in the online demo', null, 400);
 }
 
 // ───────── 路由 ─────────
@@ -937,10 +1136,12 @@ async function handle(method, url, body) {
   const [path, qs] = url.split('?');
   let m;
   const q = Object.fromEntries(new URLSearchParams(qs || ''));
-  if (path.startsWith('/portal/')) return portalApi(method, path, body);
+  if (path.startsWith('/portal/')) { const hit = donorPortalApi(method, path, body); return hit !== undefined ? hit : portalApi(method, path, body); }
   if (path === '/login') return login(body);
   if (path === '/me') return { user: ME, portal: portal() };
   if (!ME) throw new DemoError('请先登录', null, 401);
+  const extraHit = await extraApi(method, path, q, body);
+  if (extraHit !== undefined) return extraHit;
   const mailHit = handleMail(method, path, q, body);
   if (mailHit !== undefined) return mailHit;
   if (method === 'GET') {

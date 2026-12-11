@@ -1,10 +1,12 @@
 // 前后端共用的校验（后端 src/routes/orgs.js、在线演示 demo/api.js、前端表单都用这一份）。
-import { normalizePhone, phoneError, checkAddress, formatAddress, fullNameEn, fullNameZh, splitNameEn, LANGUAGES, countryCode } from './intl.js';
+import { normalizePhone, phoneError, checkAddress, formatAddress, fullNameEn, fullNameZh, splitNameEn, countryCode, langList } from './intl.js';
 
 const EMAIL = /^\S+@\S+\.\S+$/;
 const clean = (v) => String(v ?? '').trim();
 
-const lang = (v, d) => (LANGUAGES[v] ? v : d);
+const lang = (v, d) => langList(v)[0] || d;
+/** 语言多选：{ language: 主要语言, languages: [...] }。传了 languages 用它，否则用 language（可以是 "zh,en"） */
+export const langPair = (b, d) => { const l = langList(b?.languages?.length ? b.languages : b?.language); const list = l.length ? l : (d ? [d] : []); return { language: list[0] || null, languages: list }; };
 
 /** 对接机构：诊所必须至少一位联系人；每位联系人要有名和姓，电话和邮箱至少一个。地址分字段，校验格式。返回 { org } 或 { error }。 */
 export function normalizeOrg(b = {}) {
@@ -15,7 +17,7 @@ export function normalizeOrg(b = {}) {
   const org = {
     kind: clean(b.kind) || 'clinic', name: clean(b.name), country, city: addr?.city || clean(b.city) || null,
     timezone: clean(b.timezone) || 'America/Los_Angeles', addr, address: addr ? formatAddress(addr, { withCountry: false }) : null, website: clean(b.website) || null,
-    language: lang(b.language, country === 'MX' ? 'es' : country === 'CN' ? 'zh' : 'en'),
+    ...langPair(b, country === 'MX' ? 'es' : country === 'CN' ? 'zh' : 'en'),
     notes: clean(b.notes) || null, active: b.active === undefined ? true : Boolean(b.active),
   };
   if (!org.name) return { error: '机构名称必填' };
@@ -27,7 +29,7 @@ export function normalizeOrg(b = {}) {
     const last = clean(split ? split.last : c.last_name);
     return { prefix, first_name: first, last_name: last, name: [prefix, fullNameEn(first, last)].filter(Boolean).join(' '),
       title: clean(c.title), phone: normalizePhone(c.phone, country) || '', whatsapp: normalizePhone(c.whatsapp, country) || '',
-      email: clean(c.email), wechat: clean(c.wechat), language: lang(c.language, ''), primary: Boolean(c.primary) };
+      email: clean(c.email), wechat: clean(c.wechat), language: lang(c.languages?.length ? c.languages : c.language, ''), languages: langPair(c).languages, primary: Boolean(c.primary) };
   }).filter((c) => c.first_name || c.last_name || c.title || c.phone || c.email || c.wechat || c.whatsapp);
   for (const [i, c] of contacts.entries()) {
     const who = c.name || `第 ${i + 1} 位联系人`;
@@ -44,7 +46,7 @@ export function normalizeOrg(b = {}) {
 
 const SEX_TITLE = { F: '女士', M: '先生' };
 export const PERSON_CONTACT = ['wechat', 'phone', 'whatsapp', 'email', 'address', 'wecom_external_userid'];
-const PERSON_KEYS = ['sex', 'cn_last', 'cn_first', 'en_first', 'en_last', 'name_zh', 'birth_date', 'language', 'notes', 'remind', 'remind_lead_min', ...PERSON_CONTACT];
+const PERSON_KEYS = ['sex', 'cn_last', 'cn_first', 'en_first', 'en_last', 'name_zh', 'birth_date', 'language', 'languages', 'notes', 'remind', 'remind_lead_min', ...PERSON_CONTACT];
 
 /**
  * 家庭成员：中文姓 / 名、护照英文 First / Last 分开填；称呼（郑女士）不填就按姓 + 身份生成；name_en 由英文名和姓拼出来。
@@ -64,7 +66,7 @@ export function normalizePerson(b = {}, { canContact = true, countryHint = '' } 
   if ('name_zh' in out && !out.name_zh) return { error: '成员要填中文姓（或称呼）' };
   const who = out.name_zh || '成员';
   if ('birth_date' in out) out.birth_date = /^\d{4}-\d{2}-\d{2}$/.test(out.birth_date || '') ? out.birth_date : null;
-  if ('language' in out) out.language = lang(out.language, null);
+  if ('language' in out || 'languages' in out) Object.assign(out, langPair(out));
   if ('remind' in out) out.remind = Boolean(out.remind);
   if ('remind_lead_min' in out) {
     const n = Number(out.remind_lead_min);

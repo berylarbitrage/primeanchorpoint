@@ -62,6 +62,25 @@ export async function subjectInfo(owner, personId = null) {
   return r && { ref: r.code, patient: `donor ${r.code}`, clinic_id: r.clinic_id };
 }
 
+/**
+ * 可以直接发邮件的本人：捐献者（要能看真实身份）或客户家庭成员（要能看联系方式）。
+ * 返回 [{ key, name, email, languages }]，没登记邮箱的不列。
+ */
+export async function directRecipients(owner, kind, user, q) {
+  if (kind === 'donor') {
+    if (!owner.donor_id && !owner.donor_cycle_id) return [];
+    if (!user.perms.includes('donor.identity')) throw Object.assign(new Error('需要"看捐献者真实身份"权限才能直接给捐献者发邮件'), { status: 403 });
+    const r = await one(`SELECT d.code, d.language, d.languages, i.first_name, i.last_name, i.legal_name, i.email FROM donors d JOIN donor_identities i ON i.donor_id=d.id
+      WHERE d.id = COALESCE($1, (SELECT donor_id FROM donor_cycles WHERE id=$2))`, [owner.donor_id, owner.donor_cycle_id], q);
+    return r?.email ? [{ key: 'donor', name: r.first_name || r.legal_name, full_name: r.legal_name, email: r.email, languages: r.languages?.length ? r.languages : [r.language] }] : [];
+  }
+  if (!owner.case_id) return [];
+  if (!user.perms.includes('client.contact')) throw Object.assign(new Error('需要"看客户联系方式"权限才能直接给客户发邮件'), { status: 403 });
+  const rows = await many(`SELECT p.id, p.name_zh, p.name_en, p.email, p.language, p.languages FROM client_people p JOIN cases c ON c.client_id=p.client_id
+    WHERE c.id=$1 AND p.email IS NOT NULL ORDER BY p.sort, p.id`, [owner.case_id], q);
+  return rows.map((p) => ({ key: `person:${p.id}`, person_id: p.id, name: p.name_zh, name_en: p.name_en, email: p.email, languages: p.languages?.length ? p.languages : [p.language].filter(Boolean) }));
+}
+
 const ORG_ROLE_SQL = {
   case_id: `SELECT c.clinic_id AS id, '对接诊所' AS role, 1 AS o FROM cases c WHERE c.id=$1
     UNION SELECT y.clinic_id, '捐献者周期诊所', 2 FROM donor_cycles y WHERE y.case_id=$1
@@ -98,16 +117,32 @@ export async function sendClinicMail(q, user, b, files = []) {
   const info = await subjectInfo(b.owner, b.owner.case_id ? Number(b.person_id) || null : null);
   const personId = info?.person_id || null;
   if (!info) throw Object.assign(new Error('客户或捐献者不存在'), { status: 404 });
-  // 默认发给对接诊所；也可以发给相关的其他诊所 / 机构（b.org_id），收件人只能是那家登记的联系人
-  const orgId = Number(b.org_id) || info.clinic_id;
-  if (!orgId) throw Object.assign(new Error('还没设置对接诊所，请先选诊所或选一家机构'), { status: 400 });
-  const org = await one('SELECT * FROM organizations WHERE id=$1 AND active', [orgId], q);
-  if (!org) throw Object.assign(new Error('这家机构不存在或已停用'), { status: 400 });
-  const allowed = new Set(org.contacts.map((c) => c.email).filter(Boolean).map((e) => e.toLowerCase()));
+  // 默认发给对接诊所；也可以发给相关的其他诊所 / 机构（b.org_id），收件人只能是那家登记的联系人。
+  // to_kind=donor / client：直接发给捐献者本人 / 客户家庭成员，收件人只能是档案里登记的邮箱
+  const toKind = ['donor', 'client'].includes(b.to_kind) ? b.to_kind : 'org';
+  let org = null;
+  let allowed;
+  let toName;
+  if (toKind === 'org') {
+    const orgId = Number(b.org_id) || info.clinic_id;
+    if (!orgId) throw Object.assign(new Error('还没设置对接诊所，请先选诊所或选一家机构'), { status: 400 });
+    org = await one('SELECT * FROM organizations WHERE id=$1 AND active', [orgId], q);
+    if (!org) throw Object.assign(new Error('这家机构不存在或已停用'), { status: 400 });
+    allowed = new Set(org.contacts.map((c) => c.email).filter(Boolean).map((e) => e.toLowerCase()));
+    toName = org.name;
+  } else {
+    const direct = await directRecipients(b.owner, toKind, user, q);
+    if (!direct.length) throw Object.assign(new Error(toKind === 'donor' ? '这位捐献者没有登记邮箱' : '这个家庭没有登记邮箱的成员'), { status: 400 });
+    allowed = new Set(direct.map((x) => x.email.toLowerCase()));
+    toName = toKind === 'donor' ? `捐献者 ${info.ref.split('/')[0]}` : '客户';
+  }
   const to = [...new Set((b.to || []).map((e) => String(e).trim().toLowerCase()).filter(Boolean))];
-  if (!to.length) throw Object.assign(new Error('请选收件人（诊所联系人里有邮箱的）'), { status: 400 });
+  if (!to.length) throw Object.assign(new Error('请选收件人（有邮箱的联系人）'), { status: 400 });
   const outside = to.filter((e) => !allowed.has(e));
-  if (outside.length) throw Object.assign(new Error(`只能发给 ${org.name} 登记的联系人：${outside.join('、')} 不在联系人里。请先在"诊所和机构"里加上`), { status: 400 });
+  if (outside.length) {
+    throw Object.assign(new Error(toKind === 'org' ? `只能发给 ${toName} 登记的联系人：${outside.join('、')} 不在联系人里。请先在"诊所和机构"里加上`
+      : `只能发给 ${toName} 登记的邮箱：${outside.join('、')} 不在档案里。请先把邮箱登记上`), { status: 400 });
+  }
   if (!String(b.subject || '').trim() || !String(b.body || '').trim()) throw Object.assign(new Error('主题和正文都要写'), { status: 400 });
 
   // 附件：系统里已有的文件 + 这次上传的
@@ -126,17 +161,17 @@ export async function sendClinicMail(q, user, b, files = []) {
     docs.push(await one(
       `INSERT INTO documents(case_id, donor_id, donor_cycle_id, category, label, file_name, original_name, storage_key, mime, size_bytes, sha256, status, uploaded_by, person_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'filed',$12,$13) RETURNING *`,
-      [b.owner.case_id, b.owner.donor_id, b.owner.donor_cycle_id, category, `发给诊所：${f.originalname}`,
+      [b.owner.case_id, b.owner.donor_id, b.owner.donor_cycle_id, category, `发给${toKind === 'org' ? '诊所' : toKind === 'donor' ? '捐献者' : '客户'}：${f.originalname}`,
         standardName({ code: info.ref.split('/')[0], category, label: `发给诊所_${path.parse(f.originalname).name}`, original: f.originalname }),
         f.originalname, key, f.mimetype, f.size, sha, user.id, personId], q));
   }
 
   const token = crypto.randomBytes(6).toString('base64url').replace(/[-_]/g, 'x').toLowerCase();
   const msg = await one(
-    `INSERT INTO clinic_messages(org_id, case_id, donor_id, donor_cycle_id, thread_id, direction, kind, ref_token, from_addr, to_addrs, cc_addrs, subject, body, requested, status, created_by, person_id)
-     VALUES ($1,$2,$3,$4,$5,'out',$6,$7,$8,$9,$10,$11,$12,$13,'outbox',$14,$15) RETURNING *`,
-    [org.id, b.owner.case_id, b.owner.donor_id, b.owner.donor_cycle_id, b.thread_id || null, b.kind || 'other', token, config.mail.from, to, b.cc || [],
-      b.subject.trim(), b.body.trim(), JSON.stringify(b.requested || []), user.id, personId], q);
+    `INSERT INTO clinic_messages(org_id, case_id, donor_id, donor_cycle_id, thread_id, direction, kind, ref_token, from_addr, to_addrs, cc_addrs, subject, body, requested, status, created_by, person_id, to_kind)
+     VALUES ($1,$2,$3,$4,$5,'out',$6,$7,$8,$9,$10,$11,$12,$13,'outbox',$14,$15,$16) RETURNING *`,
+    [org?.id || null, b.owner.case_id, b.owner.donor_id, b.owner.donor_cycle_id, b.thread_id || null, b.kind || 'other', token, config.mail.from, to, b.cc || [],
+      b.subject.trim(), b.body.trim(), JSON.stringify(b.requested || []), user.id, personId, toKind], q);
   for (const d of docs) await query('INSERT INTO clinic_message_files(message_id, document_id) VALUES ($1,$2)', [msg.id, d.id], q);
 
   try {
@@ -156,8 +191,8 @@ export async function sendClinicMail(q, user, b, files = []) {
     await query(`UPDATE clinic_messages SET status='failed', error=$2 WHERE id=$1`, [msg.id, String(e.message).slice(0, 500)], q);
   }
   // 同时记一笔沟通记录，沟通记录里能看到全部往来
-  await query(`INSERT INTO communications(case_id, donor_id, donor_cycle_id, channel, counterparty, summary_zh, created_by) VALUES ($1,$2,$3,'email','clinic',$4,$5)`,
-    [b.owner.case_id, b.owner.donor_id, b.owner.donor_cycle_id, `发邮件给 ${org.name}：${msg.subject}${docs.length ? `（附件 ${docs.length} 个）` : ''}`, user.id], q);
+  await query(`INSERT INTO communications(case_id, donor_id, donor_cycle_id, channel, counterparty, summary_zh, created_by) VALUES ($1,$2,$3,'email',$4,$5,$6)`,
+    [b.owner.case_id, b.owner.donor_id, b.owner.donor_cycle_id, toKind === 'org' ? 'clinic' : toKind, `发邮件给 ${toName}：${msg.subject}${docs.length ? `（附件 ${docs.length} 个）` : ''}`, user.id], q);
   await audit(q, user.id, 'mail_out', 'clinic_messages', msg.id, { to, subject: msg.subject, attachments: docs.length });
   return one('SELECT * FROM clinic_messages WHERE id=$1', [msg.id], q);
 }
@@ -201,12 +236,13 @@ export async function receiveClinicMail(q, p) {
     docs.push(await one(
       `INSERT INTO documents(case_id, donor_id, donor_cycle_id, category, label, file_name, original_name, storage_key, mime, size_bytes, sha256, status, source_message_id, person_id)
        VALUES ($1,$2,$3,'unfiled',$4,$5,$6,$7,$8,$9,$10,'unfiled',$11,$12) RETURNING *`,
-      [orig.case_id, orig.donor_id, orig.donor_cycle_id, a.filename, `${info.ref.split('/')[0]}_待归档_诊所来件_${a.filename}`, a.filename, key,
+      [orig.case_id, orig.donor_id, orig.donor_cycle_id, a.filename, `${info.ref.split('/')[0]}_待归档_${{ org: '诊所', donor: '捐献者', client: '客户' }[orig.to_kind || 'org']}来件_${a.filename}`, a.filename, key,
         a.contentType || 'application/octet-stream', buf.length, sha, msg.id, orig.person_id], q));
     await query('INSERT INTO clinic_message_files(message_id, document_id) VALUES ($1,$2)', [msg.id, docs.at(-1).id], q);
   }
-  await query(`INSERT INTO communications(case_id, donor_id, donor_cycle_id, channel, counterparty, summary_zh, needs_followup) VALUES ($1,$2,$3,'email','clinic',$4,$5)`,
-    [orig.case_id, orig.donor_id, orig.donor_cycle_id, `诊所回信：${msg.subject}${docs.length ? `（附件 ${docs.length} 个，待归档）` : ''}`, docs.length > 0], q);
+  const who = { org: '诊所', donor: '捐献者', client: '客户' }[orig.to_kind || 'org'];
+  await query(`INSERT INTO communications(case_id, donor_id, donor_cycle_id, channel, counterparty, summary_zh, needs_followup) VALUES ($1,$2,$3,'email',$4,$5,$6)`,
+    [orig.case_id, orig.donor_id, orig.donor_cycle_id, orig.to_kind && orig.to_kind !== 'org' ? orig.to_kind : 'clinic', `${who}回信：${msg.subject}${docs.length ? `（附件 ${docs.length} 个，待归档）` : ''}`, docs.length > 0], q);
   await audit(q, null, 'sync', 'clinic_messages', msg.id, { step: `诊所回信：${msg.subject}${docs.length ? ` · ${docs.length} 个附件待归档` : ''}`, from: 'clinic', ref: info.ref.split('/')[0] });
   return { msg, docs, owner: ownerOf(orig) };
 }
@@ -232,7 +268,7 @@ export async function autoParseIfInstruction(received) {
  * 把一个待归档的文件归到某个模块：某一步的某个必传文件（step_id + label），或某个类别（category）。
  * 重新按统一规则命名，算进那一步的"已上传"。
  */
-export async function fileDocument(q, user, docId, { step_id, label, category }) {
+export async function fileDocument(q, user, docId, { step_id, label, category, share = null }, origin = '') {
   const d = await one('SELECT * FROM documents WHERE id=$1 FOR UPDATE', [docId], q);
   if (!d) throw Object.assign(new Error('文件不存在'), { status: 404 });
   let cat = category;
@@ -265,6 +301,11 @@ export async function fileDocument(q, user, docId, { step_id, label, category })
     [d.id, stepId, cat, lbl, standardName({ code, category: cat, label: lbl, original: d.original_name, person: person?.name }), SENSITIVE.has(cat),
       owner.case_id, owner.donor_id, owner.donor_cycle_id, person?.id || null], q);
   await audit(q, user.id, 'file', 'documents', d.id, { file_name: row.file_name, step_id: stepId, from: d.file_name });
+  // 归档时顺便"同步给客户"：捐献者那边的进展让客户看到（可选附上这份文件、发邮件通知）
+  if (share?.case_id) {
+    const { shareUpdate } = await import('./client-updates.js');
+    row.shared = await shareUpdate(q, user, { ...share, document_id: row.id }, origin);
+  }
   return row;
 }
 
@@ -272,7 +313,7 @@ export async function fileDocument(q, user, docId, { step_id, label, category })
 export async function loadMessages(where, id) {
   const rows = await many(
     `SELECT m.*, u.display_name AS by_name, o.name AS org_name, c.code AS case_code, d.code AS donor_code, y.code AS cycle_code, cp.name_zh AS person_name
-     FROM clinic_messages m LEFT JOIN users u ON u.id=m.created_by JOIN organizations o ON o.id=m.org_id LEFT JOIN client_people cp ON cp.id=m.person_id
+     FROM clinic_messages m LEFT JOIN users u ON u.id=m.created_by LEFT JOIN organizations o ON o.id=m.org_id LEFT JOIN client_people cp ON cp.id=m.person_id
      LEFT JOIN cases c ON c.id=m.case_id LEFT JOIN donors d ON d.id=m.donor_id LEFT JOIN donor_cycles y ON y.id=m.donor_cycle_id
      WHERE ${where} ORDER BY COALESCE(m.thread_id, m.id) DESC, m.id`, [id]);
   const ids = rows.map((r) => r.id);

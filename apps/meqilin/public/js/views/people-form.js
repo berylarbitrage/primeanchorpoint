@@ -4,19 +4,19 @@
 import { api } from '../api.js';
 import { can } from '../session.js';
 import { esc, toast, modal, fmt } from '../ui.js';
-import { personNames, prettyPhone, whatsappLink } from '../intl.js';
-import { phoneField, readPhone, addressFields, readAddress, bindAddresses, langSelect, nameFields } from './fields.js';
+import { personNames, prettyPhone, whatsappLink, langsOf } from '../intl.js';
+import { phoneField, readPhone, addressFields, readAddress, bindAddresses, langPick, nameFields } from './fields.js';
 
 export const SEX = { F: '女方（准妈妈）', M: '男方（准爸爸）', '': '不区分' };
 export const sexShort = (s) => ({ F: '女', M: '男' }[s] || '');
 
-function portalStatus(p) {
+export function portalStatus(p, who = '客户') {
   const a = p.portal;
   if (!a) return '<span class="pill grey">还没开通</span>';
   if (a.active === false) return '<span class="pill red">已停用</span>';
   if (a.activated_at) return `<span class="pill">已开通</span><span class="muted small">${a.last_login_at ? ` 上次登录 ${fmt(a.last_login_at)}` : ' 还没登录过'}</span>`;
   const expired = a.expires && new Date(a.expires) < new Date();
-  return `<span class="pill ${expired ? 'red' : 'amber'}">${expired ? '链接已过期' : '已发链接，等客户设置'}</span>`;
+  return `<span class="pill ${expired ? 'red' : 'amber'}">${expired ? '链接已过期' : `已发链接，等${who}设置`}</span>`;
 }
 
 let seq = 0;
@@ -36,7 +36,7 @@ export function personCard(p = {}, i = 0, { editable = true, contactLocked = fal
         ${f('p_name_zh', '称呼（微信提醒用）', p.name_zh, `placeholder="不填自动：姓 + 女士 / 先生" ${dis}`)}
         <label class="field"><span>身份</span><select class="input" name="p_sex" ${dis}>${Object.entries(SEX).map(([k, v]) => `<option value="${k}" ${(p.sex || '') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
         ${f('p_birth_date', '出生日期', p.birth_date ? String(p.birth_date).slice(0, 10) : '', `type="date" ${dis}`)}
-        <label class="field"><span>沟通语言</span>${langSelect('p_language', p.language || 'zh', dis)}</label>
+        <div class="field" style="grid-column:1/-1"><span>沟通语言 <span class="muted small">可多选，先点的是主要语言</span></span>${langPick('p_language', langsOf(p).length ? langsOf(p) : ['zh'], dis)}</div>
       </div>
       <div class="grid g4">
         ${f('p_wechat', '微信', p.wechat, lock)}
@@ -97,15 +97,18 @@ export function bindPeople(root, { onChange } = {}) {
   });
 }
 
-/** 生成链接 → 复制（微信发）或直接发邮件 */
-export function inviteModal(personId, email, onChange) {
+/** 生成链接 → 复制（微信发）或直接发邮件。target：家庭成员 id，或 { url, donor: true } */
+export function inviteModal(target, email, onChange) {
+  const donor = typeof target === 'object' && target.donor;
+  const url = typeof target === 'object' ? target.url : `/people/${target}/invite`;
+  const who = donor ? '捐献者' : '客户';
   modal({
-    title: '客户门户链接', submit: '生成链接',
+    title: `${who}门户链接`, submit: '生成链接',
     body: `<div class="stack small">
-      <div>每位成员一个账号，男女分开。客户点链接设登录名和密码；已开通的再生成就是<b>重设密码</b>的链接，旧密码立即作废。链接 7 天有效、只能用一次。</div>
-      <label class="row"><input type="checkbox" name="email" ${email && email !== '***' ? 'checked' : 'disabled'}> 直接发到客户邮箱 ${email && email !== '***' ? `<span class="mono">${esc(email)}</span>` : '<span class="muted">（没登记邮箱，复制链接用微信 / WhatsApp 发）</span>'}</label></div>`,
+      <div>${donor ? '每位捐献者一个账号，能看自己的进度、要做的事、打针日历、预约和视频通话，上传文件；看不到客户是谁。' : '每位成员一个账号，男女分开。'}${who}点链接设登录名和密码；已开通的再生成就是<b>重设密码</b>的链接，旧密码立即作废。链接 7 天有效、只能用一次。</div>
+      <label class="row"><input type="checkbox" name="email" ${email && email !== '***' ? 'checked' : 'disabled'}> 直接发到${who}邮箱 ${email && email !== '***' ? `<span class="mono">${esc(email)}</span>` : '<span class="muted">（没登记邮箱，复制链接用微信 / WhatsApp 发）</span>'}</label></div>`,
     onSubmit: async (f) => {
-      const r = await api.post(`/people/${personId}/invite`, { email: f.email.checked });
+      const r = await api.post(url, { email: f.email.checked });
       setTimeout(() => linkModal(r, onChange), 0);
     },
   });
@@ -116,7 +119,7 @@ function linkModal(r, onChange) {
     title: r.reset ? '重设密码链接已生成' : '邀请链接已生成', footer: false,
     body: `<div class="stack">
       ${r.emailed ? (r.emailed.ok ? `<div class="notice green">已发到 ${esc(r.emailed.to)}${r.emailed.mode === 'outbox' ? '（还没接邮箱服务器，邮件存在发件箱）' : ''}</div>` : `<div class="notice red">邮件没发出去：${esc(r.emailed.error || '')}。请复制下面的文字用微信发</div>`) : ''}
-      <label class="field"><span>发给客户的文字（微信 / WhatsApp）</span><textarea class="input" rows="4" readonly>${esc(r.message)}</textarea></label>
+      <label class="field"><span>发给对方的文字（微信 / WhatsApp / 短信）</span><textarea class="input" rows="4" readonly>${esc(r.message)}</textarea></label>
       <div class="row"><button type="button" class="btn sm" data-copy>复制文字</button><button type="button" class="btn sm ghost" data-copy-url>只复制链接</button>
         <span class="grow muted small">${esc(new Date(r.expires_at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }))} 前有效</span></div></div>`,
   });

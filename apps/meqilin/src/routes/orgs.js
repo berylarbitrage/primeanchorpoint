@@ -40,10 +40,10 @@ router.post('/orgs', requirePerm('clinic.edit'), async (req, res) => {
   const { org, error } = normalizeOrg(req.body);
   if (error) return res.status(400).json({ error });
   const row = await one(
-    `INSERT INTO organizations(code, kind, name, city, country, timezone, address, addr, language, website, notes, active, contacts)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+    `INSERT INTO organizations(code, kind, name, city, country, timezone, address, addr, language, website, notes, active, contacts, languages)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
     [await nextCode(undefined, org.kind === 'clinic' ? 'clinic' : 'org', org.country), org.kind, org.name, org.city, org.country, org.timezone, org.address,
-      org.addr ? JSON.stringify(org.addr) : null, org.language, org.website, org.notes, org.active, JSON.stringify(org.contacts)]);
+      org.addr ? JSON.stringify(org.addr) : null, org.language, org.website, org.notes, org.active, JSON.stringify(org.contacts), org.languages]);
   await audit(null, req.user.id, 'create', 'organizations', row.id, { name: row.name });
   res.json(row);
 });
@@ -52,13 +52,15 @@ router.patch('/orgs/:id', requirePerm('clinic.edit'), async (req, res) => {
   const id = Number(req.params.id);
   const cur = await one('SELECT * FROM organizations WHERE id=$1', [id]);
   if (!cur) return res.status(404).json({ error: '机构不存在' });
-  const { org, error } = normalizeOrg({ ...cur, ...req.body });
+  const merged = { ...cur, ...req.body };
+  if (!('languages' in (req.body || {})) && 'language' in (req.body || {})) delete merged.languages; // 只传了 language：以它为准
+  const { org, error } = normalizeOrg(merged);
   if (error) return res.status(400).json({ error });
   const row = await one(
     `UPDATE organizations SET kind=$2, name=$3, city=$4, country=$5, timezone=$6, address=$7, website=$8, notes=$9, active=$10, contacts=$11,
-       addr=$12, language=$13, updated_at=now() WHERE id=$1 RETURNING *`,
+       addr=$12, language=$13, languages=$14, updated_at=now() WHERE id=$1 RETURNING *`,
     [id, org.kind, org.name, org.city, org.country, org.timezone, org.address, org.website, org.notes, org.active, JSON.stringify(org.contacts),
-      org.addr ? JSON.stringify(org.addr) : null, org.language]);
+      org.addr ? JSON.stringify(org.addr) : null, org.language, org.languages]);
   await audit(null, req.user.id, 'update', 'organizations', id, { name: row.name });
   res.json(row);
 });

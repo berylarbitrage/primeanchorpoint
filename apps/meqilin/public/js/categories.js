@@ -59,7 +59,7 @@ export const FUNNEL = {
 
 export const GATES = { medical: '医疗', psych: '心理', legal: '法律', background: '背景调查', funded: '资金到位' };
 
-export const CHANNELS = { wechat: '微信', whatsapp: 'WhatsApp', email: '邮件', phone: '电话', meeting: '会议', sms: '短信' };
+export const CHANNELS = { wechat: '微信', whatsapp: 'WhatsApp', email: '邮件', phone: '电话', meeting: '会议 / 视频', sms: '短信', portal: '门户' };
 export const COUNTERPARTIES = { client: '客户', clinic: '诊所', lawyer: '律师', surrogate_side: '代母方', donor: '捐献者', bank: '精卵库', other: '其他' };
 
 // ───────── 员工角色与权限 ─────────

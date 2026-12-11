@@ -113,6 +113,14 @@
 - **客户门户**：`client_accounts`（每个家庭成员一个，`person_id` 唯一）、`client_sessions`（cookie `mq_client`，只存 token 的 sha256）。邀请 / 重设密码共用一个一次性 token（sha256 存库，7 天过期，用过即清，重设时踢掉旧登录）。门户接口 `/api/portal/*` 和员工接口完全分开，所有查询按 `person_id` 限定到本人；客户能改的字段是白名单。
 - **相关机构**：`relatedOrgs(owner)` 用一条 UNION 查出案例 / 捐献者 / 周期牵涉的所有机构并标角色；发邮件时 `org_id` 必须在启用中，收件人必须是那家的联系人。
 
+### 3.7 捐献者门户、同步给客户、视频通话、多语言（migration 006）
+
+- **多语言**：clients、client_people、donors、organizations 加 `languages text[]`（第一个是主要语言），`language` 仍存主要语言给旧查询用；诊所联系人 jsonb 里同样加 `languages`。`langPair()` 在 `public/js/validate.js`，前后端共用。
+- **捐献者门户**：`client_accounts` 的 `person_id` 改成可空，加 `donor_id`（唯一），CHECK 两者正好有一个。登录、会话、邀请 / 重设链接和客户共用一套；`/api/portal/*` 按账号类型分流，捐献者的查询全部按 `donor_id`（含他的周期）限定，看不到客户是谁、内部备注、补偿以外的财务。界面按捐献者的主要语言显示英文 / 西语 / 中文。
+- **直接给本人发邮件**：`clinic_messages.org_id` 改成可空，加 `to_kind`（org / donor / client）。给捐献者发需要"看捐献者真实身份"权限，给客户发需要"看客户联系方式"权限；收件人只能是档案里登记的邮箱。回信照常进待归档。
+- **同步给客户**：`client_updates(case_id, source, text, document_id, donor_id, donor_cycle_id, notified)`，客户在门户"进度"里看到。捐献者的文件归档时可以勾"同步给客户"，选这个周期匹配的客户案例（`linkedCases`）；勾了"附上文件"才把文件给客户看（`documents.shared_case_id`），否则客户只看到一句话。可以顺便邮件通知家里登记了邮箱的人。
+- **视频通话**：`meetings`（归属案例 / 捐献者 / 周期三选一）。配了 Zoom（Server-to-Server OAuth）就直接开会议并开云录制；Zoom 录完后回调 `/api/zoom/webhook`（验签名），下载文字记录（VTT）和聊天记录，转成"[时间] 说话人：内容"存成文件进沟通记录，配了 AI 再写一段中文摘要。没配 Zoom 时贴会议链接，通话后手动上传 .vtt 或粘贴文字，走同一套保存。会议进总日历"视频通话"一栏。
+
 ## 4. 流程引擎
 
 ```

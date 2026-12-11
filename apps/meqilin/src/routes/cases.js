@@ -10,7 +10,8 @@ import { audit } from '../domain/audit.js';
 import { CASE_TYPES } from '../../public/js/categories.js';
 import { PEOPLE_SQL, viewPeople, normalizePerson } from './clients.js';
 import { nextCode } from '../domain/codes.js';
-import { countryCode, LANGUAGES } from '../../public/js/intl.js';
+import { countryCode } from '../../public/js/intl.js';
+import { langPair } from '../../public/js/validate.js';
 
 export const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
@@ -57,10 +58,10 @@ router.post('/cases', requirePerm('client.edit'), async (req, res) => {
     } else {
       const familyName = String(req.body.family_name || '').trim() || people.map((p) => p.name_zh).join(' & ');
       const country = countryCode(req.body.country) || people.find((p) => p.address)?.address.country || 'CN';
-      const language = LANGUAGES[req.body.language] ? req.body.language : 'zh';
+      const { language, languages } = langPair(req.body, 'zh');
       client = await one(
-        `INSERT INTO clients(code, name_zh, name_en, country, language, source, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-        [await nextCode(q, 'client', country), familyName, people.map((p) => p.name_en).filter(Boolean).join(' & ') || null, country, language, source || null, req.user.id], q);
+        `INSERT INTO clients(code, name_zh, name_en, country, language, languages, source, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+        [await nextCode(q, 'client', country), familyName, people.map((p) => p.name_en).filter(Boolean).join(' & ') || null, country, language, languages, source || null, req.user.id], q);
       for (const [i, p] of people.entries()) {
         if (p.address) p.address = JSON.stringify(p.address);
         const cols = Object.keys(p);

@@ -36,6 +36,16 @@ export const config = {
   },
   // 地址验证：配了 Google 的 key 就调 Address Validation API（美国、墨西哥、加拿大等），否则只做格式校验
   address: { googleKey: process.env.GOOGLE_MAPS_API_KEY || '' },
+  // Zoom 视频通话（可选）：配了 Server-to-Server OAuth 应用，系统直接开 Zoom 会议（自动云录像），
+  // 录像和文字记录好了以后 Zoom 回调 /api/zoom/webhook，系统自动把讲话文字、聊天存进沟通记录。不配就手动贴会议链接、上传文字记录
+  zoom: {
+    accountId: process.env.ZOOM_ACCOUNT_ID || '',
+    clientId: process.env.ZOOM_CLIENT_ID || '',
+    clientSecret: process.env.ZOOM_CLIENT_SECRET || '',
+    webhookSecret: process.env.ZOOM_WEBHOOK_SECRET || '',
+    user: process.env.ZOOM_USER || 'me',      // 用哪个 Zoom 账号开会（邮箱或 userId）
+    get enabled() { return Boolean(this.accountId && this.clientId && this.clientSecret); },
+  },
   // 客户门户邀请链接的域名（发给客户的链接）。不设就用请求的域名
   portalBase: process.env.PORTAL_BASE_URL || '',
   publicDir: path.join(root, 'public'),

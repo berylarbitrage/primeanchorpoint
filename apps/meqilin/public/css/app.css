@@ -461,3 +461,18 @@ fieldset.addr legend { font-size: 12.5px; color: var(--ink-2); padding: 0 6px; }
 .p-dose.proof { background: #e9f5ee; }
 .p-day { padding: 6px 12px; background: var(--green-50); font-weight: 600; display: flex; gap: 8px; align-items: center; }
 @media (max-width: 700px) { .phone-in { grid-template-columns: 1fr; } .cal-lanes { grid-template-columns: 90px repeat(var(--days), minmax(110px, 1fr)); } }
+
+/* 多语言选择、视频通话、同步给客户、客户看到的进展 */
+.lang-pick { display: flex; flex-wrap: wrap; gap: 6px; }
+.lang-pick button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 4px 10px; font-size: 13px; cursor: pointer; color: var(--ink-2); }
+.lang-pick button.on { background: var(--green-50); border-color: var(--green-700); color: var(--green-700); font-weight: 600; }
+.lang-pick button i { font-style: normal; font-size: 10.5px; background: var(--green-700); color: #fff; border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+.ev.call { border-color: #6aa9c9; background: #e6f3fa; }
+.chip.on.call { background: #e6f3fa; border-color: #6aa9c9; }
+.cal-lanes .lane-name.call { border-left-color: #6aa9c9; }
+pre.transcript { white-space: pre-wrap; max-height: 60vh; overflow: auto; background: var(--green-50); padding: 12px; border-radius: 8px; font-size: 13px; line-height: 1.6; }
+.share-box { border: 1px dashed var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 8px; }
+.share-box legend { padding: 0 6px; font-size: 13px; }
+.updates { border-top: 1px solid var(--line); padding-top: 8px; display: grid; gap: 4px; }
+.update-row { display: flex; gap: 10px; align-items: baseline; font-size: 13.5px; }
+.update-row .muted { min-width: 44px; }

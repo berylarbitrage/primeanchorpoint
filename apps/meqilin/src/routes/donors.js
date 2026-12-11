@@ -1,9 +1,12 @@
 // donor 门户：招募漏斗、捐献者库、档案、周期。
 import { Router } from 'express';
 import { nextCode } from '../domain/codes.js';
-import { normalizeIdentity } from '../../public/js/validate.js';
-import { countryCode, LANGUAGES, splitNameEn } from '../../public/js/intl.js';
-import { one, many, tx } from '../db/index.js';
+import { normalizeIdentity, langPair } from '../../public/js/validate.js';
+import { countryCode, splitNameEn } from '../../public/js/intl.js';
+import { one, many, tx, query } from '../db/index.js';
+import { createInvite, INVITE_DAYS } from './portal.js';
+import { inviteText } from '../domain/portal-text.js';
+import { sendNotice } from '../domain/mail.js';
 import { requirePerm, canSeeDonorIdentity } from '../auth.js';
 import { instantiate, latestTemplate } from '../domain/workflow.js';
 import { loadSteps, summarize } from '../domain/steps-view.js';
@@ -29,15 +32,15 @@ router.get('/donors', async (req, res) => {
 router.post('/donors', requirePerm('donor.create'), async (req, res) => {
   const { kind = 'egg', region, profile = {} } = req.body || {};
   const country = countryCode(req.body?.country) || 'US';
-  const language = LANGUAGES[req.body?.language] ? req.body.language : 'en';
+  const { language, languages } = langPair(req.body, 'en');
   // 老接口只传 legal_name：拆成名和姓
   const b = { ...req.body, ...(req.body?.legal_name && !req.body.first_name ? (({ first, last }) => ({ first_name: first, last_name: last }))(splitNameEn(req.body.legal_name)) : {}) };
   const { identity, error } = normalizeIdentity(b, country);
   if (error) return res.status(400).json({ error });
   const d = await tx(async (q) => {
     const donor = await one(
-      `INSERT INTO donors(code, kind, region, profile, owner_id, country, language) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [await nextCode(q, 'donor', country), kind, region || identity.addr?.state || null, JSON.stringify(profile), req.user.id, country, language], q);
+      `INSERT INTO donors(code, kind, region, profile, owner_id, country, language, languages) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+      [await nextCode(q, 'donor', country), kind, region || identity.addr?.state || null, JSON.stringify(profile), req.user.id, country, language, languages], q);
     await one(`INSERT INTO donor_identities(donor_id, legal_name, first_name, last_name, phone, whatsapp, email, addr, address) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING donor_id`,
       [donor.id, identity.legal_name, identity.first_name, identity.last_name, identity.phone, identity.whatsapp, identity.email,
         identity.addr ? JSON.stringify(identity.addr) : null, identity.address], q);
@@ -56,9 +59,9 @@ router.patch('/donors/:id/identity', requirePerm('donor.identity'), async (req, 
   const country = countryCode(req.body?.country) || donor.country || 'US';
   const { identity, error } = normalizeIdentity(req.body || {}, country);
   if (error) return res.status(400).json({ error });
-  const language = LANGUAGES[req.body?.language] ? req.body.language : donor.language;
+  const { language, languages } = langPair(req.body?.languages?.length || req.body?.language ? req.body : donor, donor.language);
   await tx(async (q) => {
-    await one('UPDATE donors SET language=$2, country=$3 WHERE id=$1 RETURNING id', [id, language, country], q);
+    await one('UPDATE donors SET language=$2, country=$3, languages=$4 WHERE id=$1 RETURNING id', [id, language, country, languages], q);
     await one(`INSERT INTO donor_identities(donor_id, legal_name, first_name, last_name, phone, whatsapp, email, addr, address) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
       ON CONFLICT (donor_id) DO UPDATE SET legal_name=EXCLUDED.legal_name, first_name=EXCLUDED.first_name, last_name=EXCLUDED.last_name, phone=EXCLUDED.phone,
         whatsapp=EXCLUDED.whatsapp, email=EXCLUDED.email, addr=EXCLUDED.addr, address=EXCLUDED.address RETURNING donor_id`,
@@ -81,7 +84,31 @@ router.get('/donors/:id', async (req, res) => {
     many(`SELECT m.*, u.display_name AS by_name FROM communications m LEFT JOIN users u ON u.id=m.created_by
           WHERE m.donor_id=$1 OR m.donor_cycle_id IN (SELECT id FROM donor_cycles WHERE donor_id=$1) ORDER BY occurred_at DESC`, [id]),
   ]);
-  res.json({ donor, identity, steps, progress: summarize(steps), cycles, docs, comms });
+  const portal = identity ? await one(`SELECT invited_at, activated_at, last_login_at, invite_expires_at AS expires, active FROM client_accounts WHERE donor_id=$1`, [id]) : null;
+  res.json({ donor, identity, portal, steps, progress: summarize(steps), cycles, docs, comms });
+});
+
+// ───────── 捐献者门户：协调员给捐献者发邀请 / 重设密码链接（要能看真实身份，因为要用邮箱） ─────────
+router.post('/donors/:id/invite', requirePerm('donor.identity'), async (req, res) => {
+  const id = Number(req.params.id);
+  const p = await one(`SELECT d.id, d.language, d.languages, i.legal_name, i.first_name, i.email FROM donors d LEFT JOIN donor_identities i ON i.donor_id=d.id WHERE d.id=$1`, [id]);
+  if (!p) return res.status(404).json({ error: '捐献者不存在' });
+  if (req.body?.email && !p.email) return res.status(400).json({ error: '这位捐献者没有登记邮箱，请先补上，或复制链接发给她 / 他' });
+  const inv = await tx((q) => createInvite(q, { donorId: id }, req.user, `${req.protocol}://${req.get('host')}`));
+  const text = inviteText({ ...p, name_en: p.first_name || p.legal_name }, inv, 'donor');
+  let emailed = null;
+  if (req.body?.email) emailed = { to: p.email, ...(await sendNotice({ to: p.email, subject: text.subject, text: text.body })) };
+  await audit(null, req.user.id, inv.reset ? 'portal_reset_link' : 'portal_invite', 'donors', id, { expires_at: inv.expires_at, emailed: emailed?.to || null });
+  res.json({ url: inv.url, expires_at: inv.expires_at, reset: inv.reset, days: INVITE_DAYS, message: text.wechat, emailed });
+});
+
+router.patch('/donors/:id/portal', requirePerm('donor.identity'), async (req, res) => {
+  const active = Boolean(req.body?.active);
+  const a = await one('UPDATE client_accounts SET active=$2 WHERE donor_id=$1 RETURNING id', [Number(req.params.id), active]);
+  if (!a) return res.status(404).json({ error: '还没发过邀请' });
+  if (!active) await query('DELETE FROM client_sessions WHERE account_id=$1', [a.id]);
+  await audit(null, req.user.id, active ? 'portal_enable' : 'portal_disable', 'donors', Number(req.params.id), {});
+  res.json({ ok: true });
 });
 
 // 周期详情：IP 匹配只显示案例编号和负责协调员，不显示客户隐私

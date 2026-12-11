@@ -5,7 +5,8 @@ import { esc, fmt, fmtDate, toast, modal, opts } from '../ui.js';
 import { CASE_TYPES, CASE_STATUS, CLIENT_SOURCES } from '../categories.js';
 import { newCaseModal } from './cases.js';
 import { personCard, readPeople, bindPeople, sexShort } from './people-form.js';
-import { COUNTRY_NAMES as COUNTRY, LANGUAGES as LANG, personNames, prettyPhone, whatsappLink } from '../intl.js';
+import { COUNTRY_NAMES as COUNTRY, LANGUAGES as LANG, personNames, prettyPhone, whatsappLink, langsOf, langNames } from '../intl.js';
+import { langPick } from './fields.js';
 
 const casePill = (c) => `<a class="pill ${c.status === 'Lead' ? 'grey' : c.status === 'Pregnant' ? 'gold' : ''}" href="/ivf/cases/${c.id}" title="${esc(CASE_TYPES[c.case_type])} · ${esc(CASE_STATUS[c.status] || c.status)}">${esc(c.code)}</a>`;
 
@@ -32,7 +33,7 @@ export async function render(view, [openId], ctx) {
     const portalOf = (p) => (p.portal?.activated_at && p.portal.active !== false ? 'on' : p.portal ? 'invited' : 'none');
     const shown = rows.filter((r) => (!state.type || r.cases.some((c) => c.case_type === state.type))
       && (!state.status || r.cases.some((c) => c.status === state.status))
-      && (!state.country || r.country === state.country) && (!state.lang || r.language === state.lang || r.people.some((p) => p.language === state.lang))
+      && (!state.country || r.country === state.country) && (!state.lang || langsOf(r).includes(state.lang) || r.people.some((p) => langsOf(p).includes(state.lang)))
       && (!state.portal || r.people.some((p) => portalOf(p) === state.portal)));
     const active = rows.filter((r) => r.cases.some((c) => !['Closed', 'Withdrawn'].includes(c.status)));
     view.querySelector('#stats').innerHTML = [
@@ -45,7 +46,7 @@ export async function render(view, [openId], ctx) {
       <td class="small">${r.people.map((p) => { const n = personNames(p); return `<div class="nowrap">${esc(n.zh)}${n.en ? ` <span class="muted">${esc(n.en)}</span>` : ''}${p.sex ? `<span class="muted">（${sexShort(p.sex)}）</span>` : ''}${p.remind ? ' <span title="开了打针微信提醒">⏰</span>' : ''}${p.portal?.activated_at ? ' <span class="pill" title="客户门户已开通">门户</span>' : ''}</div>`; }).join('') || '—'}</td>
       <td class="small">${r.people.map((p) => `<div>${esc(p.wechat || '—')}</div>`).join('') || '—'}</td>
       <td class="small nowrap">${r.people.map((p) => `<div>${esc(p.phone === '***' ? '***' : prettyPhone(p.phone) || '—')}${p.whatsapp && p.whatsapp !== '***' ? ` <a href="${esc(whatsappLink(p.whatsapp))}" target="_blank" rel="noopener" title="WhatsApp ${esc(prettyPhone(p.whatsapp))}">WA</a>` : ''}</div>`).join('') || '—'}</td>
-      <td class="small nowrap">${esc(COUNTRY[r.country] || r.country || '—')} · ${esc(LANG[r.language] || r.language || '—')}</td>
+      <td class="small nowrap">${esc(COUNTRY[r.country] || r.country || '—')} · ${esc(langNames(langsOf(r), '/') || '—')}</td>
       <td class="small">${esc(r.source || '—')}</td><td class="small">${esc(r.owner || '—')}</td>
       <td><div class="row wrap" style="gap:4px">${r.cases.map(casePill).join('') || '<span class="muted small">—</span>'}</div></td>
       <td class="small nowrap">${r.last_contact ? fmt(r.last_contact) : '—'}</td><td class="small nowrap">${fmtDate(r.created_at.slice(0, 10))}</td></tr>`).join('')
@@ -83,7 +84,7 @@ function detail(r, redraw, reopen) {
         <label class="field"><span>来源</span><select class="input" name="source" ${dis}>${opts(CLIENT_SOURCES, r.source || '网站')}</select></label></div>
       <div class="grid g3">
         <label class="field"><span>国家</span><select class="input" name="country" ${dis}>${opts(COUNTRY, r.country || 'CN')}</select></label>
-        <label class="field"><span>沟通语言</span><select class="input" name="language" ${dis}>${opts(LANG, r.language || 'zh')}</select></label>
+        <div class="field"><span>沟通语言 <span class="muted small">可多选，先点的是主要语言</span></span>${langPick('language', langsOf(r).length ? langsOf(r) : ['zh'], dis)}</div>
         ${field('notes', '备注', r.notes)}</div>
       <div class="row" style="justify-content:space-between;margin-top:6px"><h2>家庭成员 <span class="muted small" style="font-family:var(--sans);font-weight:400">每人一份资料；检查、知情同意书、用药、提醒按人分开</span></h2>
         ${editable ? '<button type="button" class="btn ghost sm" id="add-person">＋ 添加成员</button>' : ''}</div>

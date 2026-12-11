@@ -5,9 +5,10 @@ import { api } from '../api.js';
 import { esc, toast, fmtDate, pickFile } from '../ui.js';
 import { currentPath, go } from '../router.js';
 import { groupDosesByDay, dayCopyText, doseWhen, doseWhat } from '../med-text.js';
-import { LANGUAGES, personNames } from '../intl.js';
-import { phoneField, readPhone, addressFields, readAddress, bindAddresses, langSelect } from './fields.js';
+import { LANGUAGES, personNames, langsOf, langNames } from '../intl.js';
+import { phoneField, readPhone, addressFields, readAddress, bindAddresses, langPick } from './fields.js';
 import { copy } from './people-form.js';
+import { donorHome } from './portal-donor.js';
 
 const STAGE_ZH = { consult: '咨询签约', testing: '检查', retrieval: '取卵周期', donor_egg: '捐卵', freezing: '冻卵', embryo: '胚胎', surrogacy: '代孕', transfer: '移植怀孕', birth: '出生回家', closing: '结案' };
 const STATUS_ZH = { Lead: '咨询中', Client: '已签约', Matched: '已匹配', Pregnant: '已怀孕', Delivered: '已出生', 'Baby Home': '已回家', Closed: '已结案', 'On Hold': '暂停' };
@@ -22,11 +23,12 @@ export async function render() {
   if (m) return invitePage(window.MQ_DEMO ? m[1].replaceAll('/', '-') : m[1]);
   const me = (await api.get('/portal/me')).account;
   if (!me) return loginPage();
+  if (me.kind === 'donor') { document.title = 'Donor Portal'; return donorHome(me, { root, frame, again: render }); }
   return home(me);
 }
 
-const frame = (inner, me) => `<div class="portal-shell"><div class="portal-top"><b>美麒麟</b><span class="small" style="opacity:.7">客户门户</span><span class="grow"></span>
-  ${me ? `<span class="small">${esc(me.name_zh)} · ${esc(me.client_code)}</span><button class="btn sm ghost" id="p-logout" style="border-color:#5d7a6a;color:#fff">退出</button>` : ''}</div>${inner}</div>`;
+const frame = (inner, me) => `<div class="portal-shell"><div class="portal-top"><b>美麒麟</b><span class="small" style="opacity:.7">${esc(me?.portalName || '客户门户 · Portal')}</span><span class="grow"></span>
+  ${me ? `<span class="small">${esc(me.name_zh)} · ${esc(me.client_code)}</span><button class="btn sm ghost" id="p-logout" style="border-color:#5d7a6a;color:#fff">${esc(me.logout || '退出')}</button>` : ''}</div>${inner}</div>`;
 
 async function invitePage(token) {
   let info;
@@ -35,6 +37,7 @@ async function invitePage(token) {
       <div class="small muted">已经设置过的请直接 <a href="/portal">登录</a>。</div></div></div>`);
     return;
   }
+  if (info.kind === 'donor') return donorInvite(token, info);
   root().innerHTML = frame(`<form class="portal-auth card" id="f"><div class="bd stack">
     <div><div class="eyebrow">${info.reset ? 'Reset password' : 'Welcome'}</div><h2>${info.reset ? '重新设置密码' : '开通客户门户'}</h2>
       <div class="small muted">${esc(info.name)}（${esc(info.family)}）您好。${info.reset ? '设置新密码后旧密码作废。' : '设置登录名和密码，以后用它登录查看进度、打针日历、上传文件。'}</div></div>
@@ -54,12 +57,30 @@ async function invitePage(token) {
   };
 }
 
+// 捐献者开通页：英文为主，西语附在下面
+function donorInvite(token, info) {
+  root().innerHTML = frame(`<form class="portal-auth card" id="f"><div class="bd stack">
+    <div><div class="eyebrow">${info.reset ? 'Reset password · Restablecer contraseña' : 'Welcome · Bienvenida'}</div><h2>${info.reset ? 'Set a new password' : 'Activate your Donor Portal'}</h2>
+      <div class="small muted">Hi ${esc(info.name)} (<span class="code">${esc(info.donor_code || '')}</span>). Choose a login and password to see your schedule, medications and upload documents.<br>
+      Elija usuario y contraseña para ver su agenda, medicamentos y subir documentos.</div></div>
+    <label class="field"><span>Login (email or phone) · Usuario</span><input class="input" name="login" value="${esc(info.login || '')}" autocomplete="username" required></label>
+    <label class="field"><span>Password (8+ characters, letters and numbers) · Contraseña</span><input class="input" type="password" name="password" autocomplete="new-password" required></label>
+    <label class="field"><span>Repeat password · Repetir</span><input class="input" type="password" name="password2" autocomplete="new-password" required></label>
+    <button class="btn" style="justify-content:center">${info.reset ? 'Save · Guardar' : 'Activate · Activar'}</button></div></form>`);
+  root().querySelector('#f').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (f.password.value !== f.password2.value) return toast('Passwords do not match · Las contraseñas no coinciden', true);
+    try { await api.post(`/portal/invite/${encodeURIComponent(token)}`, { login: f.login.value, password: f.password.value }); toast('OK ✓'); nav('/portal'); } catch (err) { toast(err.message, true); }
+  };
+}
+
 function loginPage() {
   root().innerHTML = frame(`<form class="portal-auth card" id="f"><div class="bd stack">
-    <div><div class="eyebrow">Client Sign-in</div><h2>客户登录</h2><div class="small muted">第一次使用请点客服发给您的链接开通。忘记密码请联系客服发重设链接。</div></div>
-    <label class="field"><span>登录名</span><input class="input" name="login" autocomplete="username" required></label>
-    <label class="field"><span>密码</span><input class="input" type="password" name="password" autocomplete="current-password" required></label>
-    <button class="btn" style="justify-content:center">登录</button>
+    <div><div class="eyebrow">Client &amp; Donor Sign-in</div><h2>客户 / 捐献者登录</h2><div class="small muted">第一次使用请点客服发给您的链接开通。忘记密码请联系客服发重设链接。<br>Donors: use the link your coordinator sent to activate. Donantes: use el enlace que le envió su coordinadora.</div></div>
+    <label class="field"><span>登录名 · Login</span><input class="input" name="login" autocomplete="username" required></label>
+    <label class="field"><span>密码 · Password</span><input class="input" type="password" name="password" autocomplete="current-password" required></label>
+    <button class="btn" style="justify-content:center">登录 · Sign in</button>
     <div class="small muted">员工请走 <a href="/ivf">员工系统</a>。</div></div></form>`);
   root().querySelector('#f').onsubmit = async (e) => {
     e.preventDefault();
@@ -96,7 +117,9 @@ function progress(h) {
     const done = steps.filter((s) => s.status !== 'todo').length;
     return `<div class="card"><div class="hd"><div><div class="eyebrow">${esc(c.type_name || '')}</div><h2><span class="code">${esc(c.code)}</span></h2></div>
       <span class="pill">${esc(STATUS_ZH[c.status] || c.status)}</span></div><div class="bd stack">
-      <div class="small muted">${esc(c.clinic || '')} · 进度 ${done}/${steps.length}</div><div class="progress"><i style="width:${steps.length ? (done / steps.length) * 100 : 0}%"></i></div>
+      <div class="small muted">${esc(c.clinic || '')} · 进度 ${done}/${steps.length}</div>
+      ${c.updates?.length ? `<div class="updates"><b class="small">最新进展</b>${c.updates.slice(0, 8).map((u) => `<div class="update-row"><span class="muted small">${esc(fmtDate(u.created_at))}</span>
+        <span class="grow">${esc(u.text)}${u.document_id ? ` <a href="/api/portal/documents/${u.document_id}" target="_blank">📎 ${esc(u.file || '文件')}</a>` : ''}</span></div>`).join('')}</div>` : ''}<div class="progress"><i style="width:${steps.length ? (done / steps.length) * 100 : 0}%"></i></div>
       <div class="stack small">${stages.map((st) => { const ss = steps.filter((s) => s.stage === st); if (!ss.length) return ''; const dn = ss.filter((s) => s.status !== 'todo').length;
         return `<div class="row"><b style="min-width:80px">${esc(STAGE_ZH[st] || st)}</b><span class="grow muted">${ss.map((s) => `${s.status === 'done' ? '✓' : s.status === 'na' ? '–' : '○'} ${esc(s.name)}`).slice(0, 8).join('　')}</span><span class="pill ${dn === ss.length ? '' : 'grey'}">${dn}/${ss.length}</span></div>`; }).join('')}</div>
     </div></div>`;
@@ -154,7 +177,7 @@ function profile(pv, p, again) {
       <label class="field"><span>邮箱</span><input class="input" name="email" type="email" value="${esc(p.email || '')}"></label></div>
     <div class="grid g2">${phoneField('phone', '电话', p.phone)}${phoneField('whatsapp', 'WhatsApp', p.whatsapp)}</div>
     ${addressFields('a_', p.address, { title: '住址' })}
-    <div class="grid g2"><label class="field"><span>沟通语言</span>${langSelect('language', p.language || 'zh')}</label>
+    <div class="grid g2"><div class="field"><span>沟通语言 <span class="muted small">可多选</span></span>${langPick('language', langsOf(p).length ? langsOf(p) : ['zh'])}</div>
       <div class="field"><span>打针微信提醒</span><label class="row small" style="padding:8px 0;gap:6px"><input type="checkbox" name="remind" ${p.remind ? 'checked' : ''}> 提前
         <select class="input sm" name="remind_lead_min" style="width:auto">${[0, 15, 30, 60, 90, 120, 180].map((m) => `<option value="${m}" ${Number(p.remind_lead_min) === m ? 'selected' : ''}>${m >= 60 ? `${m / 60} 小时` : `${m} 分钟`}</option>`).join('')}</select> 提醒我</label></div></div>
     <div><button class="btn">保存</button></div></div></form>`;

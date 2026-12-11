@@ -4,8 +4,8 @@ import { can } from '../session.js';
 import { esc, toast, modal, opts, TZ_NAME } from '../ui.js';
 import { ORG_KINDS, CASE_TYPES, CASE_STATUS, CYCLE_STATUS } from '../categories.js';
 import { normalizeOrg } from '../validate.js';
-import { COUNTRY_NAMES as COUNTRIES, LANGUAGES, prettyPhone, whatsappLink, formatAddress, splitNameEn } from '../intl.js';
-import { phoneField, readPhone, addressFields, readAddress, bindAddresses, langSelect } from './fields.js';
+import { COUNTRY_NAMES as COUNTRIES, LANGUAGES, prettyPhone, whatsappLink, formatAddress, splitNameEn, langsOf, langNames } from '../intl.js';
+import { phoneField, readPhone, addressFields, readAddress, bindAddresses, langPick } from './fields.js';
 
 const TZS = { 'America/Los_Angeles': '美西（圣地亚哥 / 洛杉矶）', 'America/Tijuana': '蒂华纳', 'America/New_York': '美东', 'Asia/Shanghai': '北京' };
 
@@ -16,7 +16,7 @@ const contactTable = (contacts) => (contacts?.length ? `<table class="tbl contac
     <td class="small nowrap">${c.phone ? `<a href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${esc(prettyPhone(c.phone))}</a>` : '—'}</td>
     <td class="small nowrap">${c.whatsapp ? `<a href="${esc(whatsappLink(c.whatsapp))}" target="_blank" rel="noopener">${esc(prettyPhone(c.whatsapp))}</a>` : '—'}</td>
     <td class="small">${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : '—'}</td><td class="small">${esc(c.wechat || '—')}</td>
-    <td class="small">${esc(LANGUAGES[c.language] || '')}</td></tr>`).join('')}</tbody></table>`
+    <td class="small">${esc(langNames(langsOf(c)))}</td></tr>`).join('')}</tbody></table>`
   : '<div class="notice red" style="margin:12px 16px">还没有联系人，请补上</div>');
 
 export async function renderList(view, _p, ctx) {
@@ -40,7 +40,7 @@ export async function renderList(view, _p, ctx) {
     view.querySelector('#orgs').innerHTML = rows.map((o) => `<div class="card org ${o.active === false ? 'off' : ''}">
       <div class="hd"><div>${o.code ? `<span class="code small" style="margin-right:8px">${esc(o.code)}</span>` : ''}<a href="/${ctx.portal}/clinics/${o.id}"><h2 style="display:inline">${esc(o.name)}</h2></a>
         <span class="pill outline" style="margin-left:8px">${esc(ORG_KINDS[o.kind])}</span>${o.active === false ? ' <span class="pill grey">已停用</span>' : ''}
-        <div class="small muted" style="margin-top:4px">${esc(o.addr ? formatAddress(o.addr) : [o.address, o.city, COUNTRIES[o.country]].filter(Boolean).join(', '))} · ${esc(TZ_NAME[o.timezone] || o.timezone)}时间 · ${esc(LANGUAGES[o.language] || '')}</div></div>
+        <div class="small muted" style="margin-top:4px">${esc(o.addr ? formatAddress(o.addr) : [o.address, o.city, COUNTRIES[o.country]].filter(Boolean).join(', '))} · ${esc(TZ_NAME[o.timezone] || o.timezone)}时间 · ${esc(langNames(langsOf(o)) || '')}</div></div>
         <div class="more row">${o.kind === 'clinic' ? `<span class="small muted">进行中案例 <b>${o.active_cases ?? 0}</b> · 周期 <b>${o.active_cycles ?? 0}</b></span>` : ''}
           ${can('clinic.edit') ? `<button class="btn sm ghost" data-edit="${o.id}">编辑</button>` : ''}</div></div>
       ${contactTable(o.contacts)}</div>`).join('') || '<div class="empty">还没有机构</div>';
@@ -67,14 +67,14 @@ export async function renderDetail(view, [id], ctx) {
   const { org: o, cases, cycles, donors = [], mail = [] } = await api.get(`/orgs/${id}`);
   ctx.crumbs(`${ctx.portal}.meqilin`, `<a href="/${ctx.portal}/clinics">对接诊所</a>`, esc(o.name));
   view.innerHTML = `<div class="page-head"><div><div class="eyebrow">${esc(ORG_KINDS[o.kind])}${o.code ? ` · ${esc(o.code)}` : ''}</div><h1>${esc(o.name)}</h1>
-    <div class="sub">${esc([o.city, COUNTRIES[o.country]].filter(Boolean).join(' · '))} · ${esc(TZ_NAME[o.timezone] || o.timezone)}时间 · ${esc(LANGUAGES[o.language] || '')}${o.active === false ? ' · <b>已停用</b>' : ''}</div></div>
+    <div class="sub">${esc([o.city, COUNTRIES[o.country]].filter(Boolean).join(' · '))} · ${esc(TZ_NAME[o.timezone] || o.timezone)}时间 · ${esc(langNames(langsOf(o)) || '')}${o.active === false ? ' · <b>已停用</b>' : ''}</div></div>
     <div class="actions">${can('clinic.edit') ? '<button class="btn ghost" id="edit">编辑</button>' : ''}</div></div>
     <div class="grid g-main">
       <div class="card"><div class="hd"><h2>联系人</h2><span class="muted small">${o.contacts.length} 位</span></div>${contactTable(o.contacts)}</div>
       <div class="card"><div class="hd"><h2>基本信息</h2></div><div class="bd stack small">
         <div><div class="muted">编号</div><span class="code">${esc(o.code || '—')}</span></div>
         <div><div class="muted">地址</div>${esc(o.addr ? formatAddress(o.addr) : o.address || '—')}${o.addr?.verified ? ' <span class="pill">✓ 已验证</span>' : ''}</div>
-        <div><div class="muted">沟通语言</div>${esc(LANGUAGES[o.language] || '—')}</div>
+        <div><div class="muted">沟通语言</div>${esc(langNames(langsOf(o)) || '—')}</div>
         <div><div class="muted">网址</div>${o.website ? esc(o.website) : '—'}</div>
         <div><div class="muted">备注</div>${esc(o.notes || '—')}</div></div></div>
     </div>
@@ -106,7 +106,8 @@ const contactRow = (c = {}, i = 0, country = 'US') => {
     ${phoneField(`c${i}_whatsapp`, 'WhatsApp', c.whatsapp, { country })}
     <label class="field"><span>邮箱</span><input class="input" name="c_email" value="${esc(c.email || '')}"></label>
     <label class="field"><span>微信（可选）</span><input class="input" name="c_wechat" value="${esc(c.wechat || '')}"></label></div>
-  <div class="row small"><label class="row nowrap">语言 <select class="input" name="c_language" style="width:auto"><option value="">同机构</option>${Object.entries(LANGUAGES).map(([k, v]) => `<option value="${k}" ${c.language === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+  <div class="field" style="grid-column:1/-1"><span>语言 <span class="muted small">不选 = 同机构；可多选</span></span>${langPick('c_language', langsOf(c))}</div>
+  <div class="row small">
     <label class="row nowrap" title="主联系人：案例页上显示这位"><input type="radio" name="c_primary" value="${i}" ${c.primary ? 'checked' : ''}> 主联系人</label>
     <span class="grow"></span><button type="button" class="btn link sm" data-del title="删除这位">删除这位</button></div></div>`;
 };
@@ -125,7 +126,7 @@ function orgForm(o, done) {
       ${addressFields('o_', addr, { country: o.country || 'US', title: '地址（国家决定编号里的国家代码）' })}
       <div class="grid g3">
         <label class="field"><span>时区（截止时间按这个换算）</span><select class="input" name="timezone">${opts(TZS, o.timezone)}</select></label>
-        <label class="field"><span>沟通语言</span>${langSelect('language', o.language || 'en')}</label>
+        <div class="field"><span>沟通语言 <span class="muted small">可多选，先点的是主要语言</span></span>${langPick('language', langsOf(o).length ? langsOf(o) : ['en'])}</div>
         <label class="field"><span>网址</span><input class="input" name="website" value="${esc(o.website || '')}"></label></div>
       ${o.code ? `<div class="small muted">编号 <span class="code">${esc(o.code)}</span>（建档时生成，不会变）</div>` : '<div class="small muted">编号保存后自动生成：CL-国家-日期-序号（机构是 OR-）</div>'}
       <div><div class="row" style="justify-content:space-between;margin-bottom:6px"><b>联系人</b><span class="small muted">诊所至少一位；名和姓分开填，电话和邮箱至少一个，电话选国家区号</span></div>

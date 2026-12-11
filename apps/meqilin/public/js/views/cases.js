@@ -7,8 +7,10 @@ import { renderSteps, bindSteps } from './steps.js';
 import { can } from '../session.js';
 import { renderMailPanel } from './mail.js';
 import { renderMedsPanel } from './meds.js';
+import { renderCallsPanel, renderUpdatesPanel } from './calls.js';
 import { personCard, readPeople, peopleLine, bindPeople, personContact } from './people-form.js';
 import { COUNTRY_NAMES, LANGUAGES, prettyPhone, whatsappLink } from '../intl.js';
+import { langPick } from './fields.js';
 
 const STAGE_COLS = [
   ['consult', '咨询签约'], ['testing', '检查'], ['retrieval', '取卵周期'], ['donor_egg', '捐卵'], ['freezing', '冻卵'], ['embryo', '胚胎'],
@@ -70,7 +72,7 @@ export async function newCaseModal(ctx, client = null) {
       <div id="people" class="stack">${personCard({ sex: 'F' }, 0, { removable: false })}${personCard({ sex: 'M' }, 1, { removable: false })}</div>
       <div class="muted small">两个人时，女方 / 男方各自的检查（卵子、精子）、知情同意书会分开生成，文件也分开归档；机构协议、付款、代孕是全家一份。</div>
       <div class="grid g3"><label class="field"><span>客户国家（客户编号用）</span><select class="input" name="client_country">${opts(COUNTRY_NAMES, 'CN')}</select></label>
-        <label class="field"><span>沟通语言</span><select class="input" name="language">${opts(LANGUAGES, 'zh')}</select></label>
+        <div class="field"><span>沟通语言 <span class="muted small">可多选，先点的是主要语言</span></span>${langPick('language', ['zh'])}</div>
         <label class="field"><span>来源</span><select class="input" name="source">${opts(CLIENT_SOURCES)}</select></label></div>`}
       <label class="field"><span>案例类型（决定用哪个流程模板）</span><select class="input" name="case_type">${opts(CASE_TYPES)}</select></label>
       <div class="grid g2"><label class="field"><span>精子来源</span><select class="input" name="sperm_source">${opts({ partner: '伴侣', donor: '捐精' })}</select></label>
@@ -144,7 +146,7 @@ export async function renderDetail(view, [id], ctx, keep = {}) {
   </div>
   ${missingAll.length ? `<div class="notice red" style="margin-bottom:14px"><b>缺件清单</b>（已到期）：${missingAll.map((s) => `<a href="#step-${s.id}" data-goto="${s.id}">${esc(s.name)}（${s.missing.map((m) => esc(m.label)).join('、')}）</a>`).join('；')}</div>` : ''}
   <div class="tabs" id="tabs">${[['flow', '流程', d.steps.length], ['files', '文件', d.docs.length], ['comms', '沟通记录', d.comms.length], ['money', '财务', d.payments.length],
-    ['mail', '诊所邮件', d.mail_count ?? ''], ['meds', '打针日历', d.dose_count ?? ''],
+    ['mail', '邮件', d.mail_count ?? ''], ['meds', '打针日历', d.dose_count ?? ''], ['updates', '客户看到的进展', ''], ['calls', '视频通话', ''],
     ['match', '匹配', d.cycles.length + d.surrogates.length], ['embryo', '胚胎', d.batches.length]].map(([k, l, n]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${l}${n === '' ? '' : `<span class="c">${n}</span>`}</button>`).join('')}</div>
   <div id="tab-body"></div>`;
   view.replaceChildren(root);
@@ -156,6 +158,8 @@ export async function renderDetail(view, [id], ctx, keep = {}) {
     tab = t;
     if (t === 'mail') renderMailPanel(body.querySelector('#panel'), { case_id: Number(id) }, { onChange: () => reload('mail') }).catch((e) => toast(e.message, true));
     if (t === 'meds') renderMedsPanel(body.querySelector('#panel'), { case_id: Number(id) }).catch((e) => toast(e.message, true));
+    if (t === 'calls') renderCallsPanel(body.querySelector('#panel'), { case_id: Number(id) }).catch((e) => toast(e.message, true));
+    if (t === 'updates') renderUpdatesPanel(body.querySelector('#panel'), Number(id)).catch((e) => toast(e.message, true));
   };
   root.querySelector('#tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) show(b.dataset.tab); };
   root.addEventListener('click', (e) => {
@@ -176,6 +180,8 @@ export async function renderDetail(view, [id], ctx, keep = {}) {
 const TABS = {
   mail: () => '<div id="panel"><div class="empty">加载中…</div></div>',
   meds: () => '<div id="panel"><div class="empty">加载中…</div></div>',
+  calls: () => '<div id="panel"><div class="empty">加载中…</div></div>',
+  updates: () => '<div id="panel"><div class="empty">加载中…</div></div>',
   flow: (d, ctx) => `<div class="row" style="margin-bottom:10px"><span class="muted small">模板：${esc(d.case.template_name)} v${d.case.template_version} · 必传文件没传齐不能勾完成 · 虚线圆点 = 另一边的共享步骤（只读）</span></div>
     ${renderSteps({ steps: d.steps, stages: d.stages, tz: d.case.clinic_tz, me: ctx.me })}`,
 
