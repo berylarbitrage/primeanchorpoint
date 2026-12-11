@@ -105,11 +105,11 @@ function wechatCard(wx) {
   const now = Date.now();
   const bj = (t) => new Date(t).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   return `<div class="card" id="wx"><div class="hd"><h2>待发微信提醒</h2>
-    <span class="muted small">${wx.mode === 'wecom' ? '企业微信会自动推送；这里是推送失败、需要手动发的' : '24 小时内到点的打针提醒（北京时间）。复制 → 微信里发给客户 → 点"已发"'}</span></div>
+    <span class="muted small">${wx.mode === 'wecom' ? '企业微信会自动推送；这里是推送失败、需要手动发的' : '24 小时内的打针提醒（北京时间）。一个人一天的药合成一条：复制 → 微信里发给客户 → 点"已发"'}</span></div>
     <div class="list">${wx.rows.length ? wx.rows.map((r) => {
       const late = new Date(r.send_at).getTime() < now;
-      return `<div class="item wx-item"><span class="code" style="min-width:52px">${esc(r.case_code || '')}</span>
-        <div class="grow"><div><b>${esc(r.person_name)}</b> <span class="small muted">${r.wechat ? `微信 ${esc(r.wechat)}` : '<span style="color:var(--red)">没登记微信</span>'}</span>
+      return `<div class="item wx-item"><span class="code">${esc(r.case_code || '')}</span>
+        <div class="grow"><div><b>${esc(r.person_name)}</b> <span class="pill outline">${esc(String(r.day || '').slice(5).replace('-', '/'))} · ${r.ids?.length || 1} 项</span> <span class="small muted">${r.wechat ? `微信 ${esc(r.wechat)}` : '<span style="color:var(--red)">没登记微信</span>'}</span>
           ${r.status === 'failed' ? `<span class="pill red" title="${esc(r.error || '')}">自动发失败</span>` : late ? '<span class="pill red">该发了</span>' : `<span class="pill amber">北京 ${bj(r.send_at)}</span>`}</div>
           <div class="small wx-text">${esc(r.text)}</div></div>
         ${can('step.work') ? `<div class="stack" style="gap:4px"><button class="btn sm" data-wx="copy" data-id="${r.id}">复制</button>

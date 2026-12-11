@@ -5,10 +5,11 @@ import { one, many, tx, query } from '../db/index.js';
 import { requirePerm, can } from '../auth.js';
 import { audit } from '../domain/audit.js';
 import { loadSteps } from '../domain/steps-view.js';
-import { sendClinicMail, receiveClinicMail, autoParseIfInstruction, fileDocument, loadMessages, subjectInfo, ownerOf, hasOwner, mailMode } from '../domain/mail.js';
+import { sendClinicMail, receiveClinicMail, autoParseIfInstruction, fileDocument, loadMessages, subjectInfo, ownerOf, hasOwner, mailMode, relatedOrgs } from '../domain/mail.js';
 import { parseInstruction, importParse, loadDoses } from '../domain/instructions.js';
 import { onDoseStatus, dueReminders, markReminder, wechatMode, scheduleReminders } from '../domain/wechat.js';
 import { config } from '../config.js';
+import { saveDoseProof, PROOF_MAX } from '../domain/proofs.js';
 
 export const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024, files: 10 } });
@@ -49,13 +50,14 @@ router.get('/clinic-mail/context', async (req, res) => {
   const steps = await loadSteps(subject, owner.case_id || owner.donor_cycle_id || owner.donor_id);
   const missing = steps.filter((s) => s.status === 'todo' && !s.mirror).flatMap((s) => s.missing.map((m) => ({ step_id: s.id, step_name: s.name, label: m.label, cat: m.cat, due_at: s.due_at, person_id: s.person_id })));
   // 家庭成员：写邮件时选"关于谁"（关于男方的就用男方的英文名，只列男方缺的文件）
-  const people = owner.case_id ? await many(`SELECT p.id, p.sex, p.name_zh, p.name_en FROM client_people p JOIN cases c ON c.client_id=p.client_id
+  const people = owner.case_id ? await many(`SELECT p.id, p.sex, p.name_zh, p.name_en, p.cn_last, p.cn_first, p.en_first, p.en_last FROM client_people p JOIN cases c ON c.client_id=p.client_id
     WHERE c.id=$1 ORDER BY p.sort, p.id`, [owner.case_id]) : [];
   const patients = Object.fromEntries(await Promise.all(people.map(async (p) => [p.id, (await subjectInfo(owner, p.id)).patient])));
   const col = owner.case_id ? 'case_id' : owner.donor_cycle_id ? 'donor_cycle_id' : 'donor_id';
   const docs = await many(`SELECT id, file_name, original_name, label, category, sensitive, status, person_id FROM documents WHERE ${col}=$1 ORDER BY uploaded_at DESC LIMIT 80`,
     [owner[col]]);
-  res.json({ ...info, clinic, missing, docs, people, patients, sender: req.user.display_name, mode: mailMode(), ai: config.ai.enabled,
+  const orgs = await relatedOrgs(owner);
+  res.json({ ...info, clinic, orgs, missing, docs, people, patients, sender: req.user.display_name, mode: mailMode(), ai: config.ai.enabled,
     steps: steps.filter((s) => !s.mirror).map((s) => ({ id: s.id, name: s.name, status: s.status, person_id: s.person_id, required: s.required, missing: s.missing.map((m) => m.label) })) });
 });
 
@@ -133,7 +135,7 @@ router.post('/instructions/parse', requirePerm('step.work'), async (req, res) =>
 router.get('/instructions/:id', async (req, res) => {
   const p = await one('SELECT * FROM instruction_parses WHERE id=$1', [Number(req.params.id)]);
   if (!p) return bad(res, '不存在', 404);
-  p.people = p.case_id ? await many(`SELECT cp.id, cp.sex, cp.name_zh FROM client_people cp JOIN cases c ON c.client_id=cp.client_id WHERE c.id=$1 ORDER BY cp.sort, cp.id`, [p.case_id]) : [];
+  p.people = p.case_id ? await many(`SELECT cp.id, cp.sex, cp.name_zh, cp.name_en, cp.cn_last, cp.cn_first FROM client_people cp JOIN cases c ON c.client_id=cp.client_id WHERE c.id=$1 ORDER BY cp.sort, cp.id`, [p.case_id]) : [];
   res.json(p);
 });
 
@@ -179,11 +181,19 @@ router.post('/wechat-reminders/:id', requirePerm('step.work'), async (req, res) 
     const d = await one('SELECT case_id FROM med_doses WHERE id=$1', [r.dose_id]);
     if (d?.case_id) {
       await query(`INSERT INTO communications(case_id, channel, counterparty, summary_zh, created_by) VALUES ($1,'wechat','client',$2,$3)`,
-        [d.case_id, `打针提醒已发：${r.text.split('\n')[0].replace('【美麒麟提醒】', '')}`, req.user.id]);
+        [d.case_id, `打针提醒已发（${r.count} 项）：${r.text.split('\n')[0].replace('【美麒麟提醒】', '')}`, req.user.id]);
     }
   }
   res.json({ ok: true });
 });
+// 打针凭证：客服替客户上传照片 / 视频（客户自己在门户里也能传），这一针记为已打
+const proofUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: PROOF_MAX } });
+router.post('/med-doses/:id/proof', requirePerm('step.work'), proofUpload.single('file'), async (req, res) => {
+  try {
+    res.json(await tx((q) => saveDoseProof(q, Number(req.params.id), req.file, { user: req.user })));
+  } catch (e) { bad(res, e.message, e.status || 400); }
+});
+
 // 给某一针补一条提醒（成员开了提醒以后才有用）
 router.post('/med-doses/:id/remind', requirePerm('step.work'), async (req, res) => {
   const n = await tx((q) => scheduleReminders(q, [Number(req.params.id)]));

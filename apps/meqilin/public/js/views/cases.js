@@ -7,7 +7,8 @@ import { renderSteps, bindSteps } from './steps.js';
 import { can } from '../session.js';
 import { renderMailPanel } from './mail.js';
 import { renderMedsPanel } from './meds.js';
-import { personCard, readPeople, peopleLine } from './people-form.js';
+import { personCard, readPeople, peopleLine, bindPeople, personContact } from './people-form.js';
+import { COUNTRY_NAMES, LANGUAGES, prettyPhone, whatsappLink } from '../intl.js';
 
 const STAGE_COLS = [
   ['consult', '咨询签约'], ['testing', '检查'], ['retrieval', '取卵周期'], ['donor_egg', '捐卵'], ['freezing', '冻卵'], ['embryo', '胚胎'],
@@ -18,7 +19,7 @@ const statusPill = (s) => `<span class="pill ${s === 'Lead' ? 'grey' : s === 'Pr
 /** 诊所的主联系人：一行小字，案例页上直接能看到找谁 */
 const primary = (contacts) => {
   const p = (contacts || []).find((x) => x.primary) || contacts?.[0];
-  return p ? `<div class="small muted" title="${esc(p.title || '')}">${esc(p.name)}${p.phone ? ` · ${esc(p.phone)}` : ''}</div>` : '';
+  return p ? `<div class="small muted" title="${esc(p.title || '')}">${esc(p.name)}${p.phone ? ` · ${esc(prettyPhone(p.phone))}` : ''}${p.whatsapp ? ` · <a href="${esc(whatsappLink(p.whatsapp))}" target="_blank" rel="noopener">WhatsApp</a>` : ''}</div>` : '';
 };
 
 // ───────── 看板 ─────────
@@ -68,21 +69,32 @@ export async function newCaseModal(ctx, client = null) {
         <div class="seg" id="n-people"><button type="button" data-n="1">一个人</button><button type="button" data-n="2" class="on">两个人（夫妻 / 伴侣）</button></div></div>
       <div id="people" class="stack">${personCard({ sex: 'F' }, 0, { removable: false })}${personCard({ sex: 'M' }, 1, { removable: false })}</div>
       <div class="muted small">两个人时，女方 / 男方各自的检查（卵子、精子）、知情同意书会分开生成，文件也分开归档；机构协议、付款、代孕是全家一份。</div>
-      <label class="field"><span>来源</span><select class="input" name="source">${opts(CLIENT_SOURCES)}</select></label>`}
+      <div class="grid g3"><label class="field"><span>客户国家（客户编号用）</span><select class="input" name="client_country">${opts(COUNTRY_NAMES, 'CN')}</select></label>
+        <label class="field"><span>沟通语言</span><select class="input" name="language">${opts(LANGUAGES, 'zh')}</select></label>
+        <label class="field"><span>来源</span><select class="input" name="source">${opts(CLIENT_SOURCES)}</select></label></div>`}
       <label class="field"><span>案例类型（决定用哪个流程模板）</span><select class="input" name="case_type">${opts(CASE_TYPES)}</select></label>
       <div class="grid g2"><label class="field"><span>精子来源</span><select class="input" name="sperm_source">${opts({ partner: '伴侣', donor: '捐精' })}</select></label>
-        <label class="field"><span>国家</span><select class="input" name="country">${opts({ US: '美国', MX: '墨西哥' })}</select></label></div>
+        <label class="field"><span>治疗国家（案例编号用）</span><select class="input" name="country">${opts({ US: '美国', MX: '墨西哥' })}</select></label></div>
       <label class="field"><span>诊所</span><select class="input" name="clinic_id">${orgs.map((o) => `<option value="${o.id}">${esc(o.name)} · ${esc(o.city)}</option>`).join('')}</select></label>
       <div class="muted small">系统按模板生成步骤清单：不适用的步骤（比如选了"伴侣"就没有"选用捐精"）不会出现。</div></div>`,
     onSubmit: async (f) => {
       const settings = { country: f.country.value, ...(f.case_type.value !== 'freeze' && { sperm_source: f.sperm_source.value }) };
       const base = { case_type: f.case_type.value, settings, clinic_id: Number(f.clinic_id.value) };
-      const body = client ? { ...base, client_id: client.id } : { ...base, source: f.source.value, people: readPeople(f) };
-      if (!client && body.people.some((p) => !p.name_zh.trim())) { toast('每位成员都要填称呼', true); return false; }
+      const body = client ? { ...base, client_id: client.id } : { ...base, source: f.source.value, country: f.client_country.value, language: f.language.value, people: readPeople(f) };
+      if (!client && body.people.some((p) => !p.cn_last.trim() && !p.name_zh)) { toast('每位成员都要填中文姓（外国客户填英文姓也可以）', true); return false; }
       const c = await api.post('/cases', body);
       toast(`已建档 ${c.code}`);
       ctx.nav(`/ivf/cases/${c.id}`);
     } });
+  bindPeople(el);
+  el.querySelector('[name=client_country]')?.addEventListener('change', (e) => {
+    // 换国家：成员电话区号、地址国家跟着换（还没填的）
+    el.querySelectorAll('[data-person]').forEach((card) => {
+      card.querySelectorAll('select[name$="__dial"]').forEach((sel) => { const num = card.querySelector(`[name="${sel.name.replace('__dial', '')}"]`); if (!num.value) { const o = [...sel.options].find((x) => x.value.endsWith(`|${e.target.value}`)); if (o) sel.value = o.value; } });
+      const ac = card.querySelector('[data-addr] select[name$="country"]'); const l1 = card.querySelector('[data-addr] input[name$="line1"]');
+      if (ac && !l1.value) { ac.value = e.target.value; ac.dispatchEvent(new Event('change', { bubbles: true })); }
+    });
+  });
   el.querySelector('#n-people')?.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     el.querySelectorAll('#n-people button').forEach((x) => x.classList.toggle('on', x === b));
@@ -119,7 +131,7 @@ export async function renderDetail(view, [id], ctx, keep = {}) {
     <div class="summary">
       <div class="who"><div class="eyebrow">${esc(CASE_TYPES[c.case_type])}</div><div class="code">${esc(c.code)}</div><div class="name">${esc(c.name_zh)}</div>
         <div class="small muted"><a href="/ivf/clients/${c.client_id}" title="看客户资料和家庭成员">${esc(c.client_code)}</a> · 来源 ${esc(c.source || '—')}</div>
-        ${c.people.length ? `<div class="small" style="margin-top:4px">${c.people.map((p) => `<span class="nowrap">${esc(p.name_zh)}${p.sex ? `<span class="muted">（${p.sex === 'F' ? '女' : '男'}）</span>` : ''} <span class="muted">微信 ${esc(p.wechat || '—')}</span>${p.remind ? ' <span title="开了打针微信提醒">⏰</span>' : ''}</span>`).join('<br>')}</div>` : ''}</div>
+        ${c.people.length ? `<div class="small" style="margin-top:4px">${c.people.map(personContact).join('<br>')}</div>` : ''}</div>
       <div><div class="k">状态</div><div class="v">${statusPill(c.status)}</div><div class="k" style="margin-top:10px">设置</div>
         <div class="v small">${c.settings.sperm_source ? `精子：${c.settings.sperm_source === 'donor' ? '捐精' : '伴侣'} · ` : ''}${c.settings.country === 'MX' ? '墨西哥' : '美国'}</div></div>
       <div><div class="k">诊所</div><div class="v small">${c.clinic_id ? `<a href="/ivf/clinics/${c.clinic_id}">${esc(c.clinic)}</a>` : '—'}</div>${primary(c.clinic_contacts)}<div class="k" style="margin-top:10px">负责人</div><div class="v small">${esc(c.owner || '—')}</div></div>

@@ -8,6 +8,8 @@ import { ALL_CATEGORIES, CLIENT_CATEGORIES, DONOR_CATEGORIES } from '../categori
 import { MAIL_KINDS, draftMail, docEn } from '../mail-templates.js';
 import { openParse } from './meds.js';
 import { portal } from '../router.js';
+import { prettyPhone, whatsappLink } from '../intl.js';
+import { personLabel } from './people-form.js';
 
 const ownerQS = (o) => Object.entries(o).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join('&');
 const STATUS = { sent: ['已发送', ''], outbox: ['已生成（未接邮箱服务器）', 'amber'], failed: ['发送失败', 'red'], received: ['收到', 'gold'] };
@@ -33,7 +35,9 @@ export async function renderMailPanel(el, owner, { onChange } = {}) {
       ${p ? `<div class="small muted" style="margin-top:4px">主联系人 ${esc(p.name)}${p.title ? ` · ${esc(p.title)}` : ''}${p.email ? ` · ${esc(p.email)}` : ''}${p.phone ? ` · ${esc(p.phone)}` : ''}</div>` : ''}
     </div><div class="more row">
       ${canChangeClinic(owner) ? `<button class="btn sm ghost" data-clinic>${clinic ? '更换诊所' : '选诊所'}</button>` : ''}
-      ${clinic && can('mail.send') ? '<button class="btn sm" data-compose>✉ 给诊所发邮件</button>' : ''}</div></div>
+      ${(clinic || ctx.orgs?.length) && can('mail.send') ? '<button class="btn sm" data-compose>✉ 给诊所 / 机构发消息</button>' : ''}</div></div>
+    ${(ctx.orgs || []).filter((o) => o.id !== clinic?.id).length ? `<div class="related-orgs"><span class="small muted">相关机构</span>${ctx.orgs.filter((o) => o.id !== clinic?.id).map((o) => `<span class="rorg">
+      <a href="/${portal()}/clinics/${o.id}">${esc(o.name)}</a> <span class="muted small">${esc(o.role)}</span>${can('mail.send') ? ` <button class="btn link sm" data-compose-org="${o.id}">发消息</button>` : ''}</span>`).join('')}</div>` : ''}
     ${ctx.mode === 'outbox' ? '<div class="notice" style="margin:0 16px 14px">还没接邮箱服务器：邮件生成后存在发件箱，不会真的发出。可以点"模拟诊所回信"试整个流程。正式上线配置 SMTP 和收信转发即可。</div>' : ''}
     ${unfiled ? `<div class="notice red" style="margin:0 16px 14px">诊所发来的 ${unfiled} 个文件还没归档，请点"归档到…"放进对应的模块</div>` : ''}
   </div>
@@ -41,11 +45,12 @@ export async function renderMailPanel(el, owner, { onChange } = {}) {
     || `<div class="empty card" style="padding:30px">还没有和诊所的邮件往来${clinic && can('mail.send') ? '。点上面"给诊所发邮件"问进展、要文件或发附件' : ''}</div>`}</div>`;
 
   el.onclick = async (e) => {
-    const t = e.target.closest('[data-compose],[data-clinic],[data-sim],[data-file],[data-parse],[data-open-parse],[data-reply]');
+    const t = e.target.closest('[data-compose],[data-compose-org],[data-clinic],[data-sim],[data-file],[data-parse],[data-open-parse],[data-reply]');
     if (!t) return;
     try {
-      if (t.dataset.compose !== undefined) compose(owner, ctx, null, done);
-      if (t.dataset.reply) compose(owner, ctx, msgs.find((m) => m.id === Number(t.dataset.reply)), done);
+      if (t.dataset.compose !== undefined) await compose(owner, ctx, null, done);
+      if (t.dataset.composeOrg) await compose(owner, ctx, null, done, Number(t.dataset.composeOrg));
+      if (t.dataset.reply) await compose(owner, ctx, msgs.find((m) => m.id === Number(t.dataset.reply)), done);
       if (t.dataset.clinic !== undefined) changeClinic(owner, clinic, done);
       if (t.dataset.sim) {
         t.disabled = true;
@@ -65,7 +70,9 @@ export async function renderMailPanel(el, owner, { onChange } = {}) {
   async function done() { await renderMailPanel(el, owner, { onChange }); onChange?.(); }
 }
 
-const greet = (n = '') => (/^Dr\.?\s/.test(n) ? n.split(/\s+/).slice(0, 2).join(' ') : n.split(/\s+/)[0]);
+const greetName = (n = '') => (/^Dr\.?\s/.test(n) ? n.split(/\s+/).slice(0, 2).join(' ') : n.split(/\s+/)[0]);
+/** 称呼：Dr. 用姓（Dr. Park），其他用名（Jessica） */
+const greet = (c) => (typeof c === 'string' ? greetName(c) : c.prefix === 'Dr.' && c.last_name ? `Dr. ${c.last_name}` : c.first_name || greetName(c.name));
 const canChangeClinic = (o) => (o.case_id ? can('client.edit') : o.donor_id ? can('donor.create') : can('step.work'));
 
 function mailItem(m) {
@@ -81,7 +88,7 @@ function mailItem(m) {
       <b>${m.parse.engine === 'claude' ? 'AI' : '规则'}识别出用药说明</b>：${esc(m.parse.summary || '')}
       ${m.parse.status === 'draft' ? `<button class="btn sm" style="margin-left:8px" data-open-parse="${m.parse.id}">核对并导入打针日历</button>` : m.parse.status === 'imported' ? ' <span class="pill">已导入打针日历</span>' : ' <span class="pill grey">已放弃</span>'}</div>` : '';
   return `<div class="mail ${out ? 'out' : 'in'}">
-    <div class="mh"><span class="pill ${out ? 'outline' : 'gold'}">${out ? '发出' : '诊所来信'}</span>
+    <div class="mh"><span class="pill ${out ? 'outline' : 'gold'}">${out ? '发出' : '来信'}</span>${m.org_name ? `<span class="small muted nowrap">${esc(m.org_name)}</span>` : ''}
       <b class="grow">${esc(m.subject)}</b>${m.person_name ? `<span class="pill outline">关于 ${esc(m.person_name)}</span>` : ''}<span class="pill ${cls}">${st}</span><span class="small muted nowrap">${fmt(m.created_at)}</span></div>
     <div class="small muted">${out ? `${esc(m.by_name || '')} → ${esc(m.to_addrs.join(', '))}` : `${esc(m.from_addr)}`}${m.kind && out ? ` · ${esc(MAIL_KINDS[m.kind] || '')}` : ''}</div>
     <pre class="mbody">${esc(m.body)}</pre>
@@ -110,24 +117,36 @@ function changeClinic(owner, clinic, done) {
   }).catch((e) => toast(e.message, true));
 }
 
-/** 写邮件。replyTo：回复某个会话（首封）时带上 */
-function compose(owner, ctx, replyTo, done) {
-  const contacts = ctx.clinic.contacts.filter((c) => c.email);
-  if (!contacts.length) return toast('这家诊所的联系人都没有邮箱，请先在"对接诊所"里补上', true);
+/** 写邮件 / 消息。可以发给对接诊所，也可以选相关的其他诊所、机构（或任何在用的机构）。replyTo：回复某个会话；orgId：指定机构 */
+async function compose(owner, ctx, replyTo, done, orgId = null) {
+  const all = (await api.get('/orgs')).filter((o) => o.active !== false);
+  const related = ctx.orgs || [];
+  const others = all.filter((o) => !related.some((r) => r.id === o.id));
+  let org = all.find((o) => o.id === (orgId || replyTo?.org_id || ctx.clinic?.id || related[0]?.id)) || related[0] || all[0];
+  if (!org) return toast('还没有任何诊所或机构，请先在"对接诊所"里新增', true);
   const fresh = [];
   const sender = ctx.sender;
-  const first = (contacts.find((c) => c.primary) || contacts[0]);
   const people = ctx.people || [];
   const multi = people.length > 1;
   const startWho = replyTo?.person_id || '';
+  const contactsOf = (o) => o.contacts || [];
+  const toList = (o) => {
+    const cs = contactsOf(o);
+    const first = cs.find((c) => c.primary && c.email) || cs.find((c) => c.email);
+    return cs.length ? cs.map((c) => `<label class="row small"><input type="checkbox" name="to" value="${esc(c.email || '')}" data-wa="${esc(c.whatsapp || '')}" ${c.email ? '' : 'disabled'} ${c === first ? 'checked' : ''}>
+      ${esc(c.name)} <span class="muted">${esc(c.title || '')}${c.email ? ` · ${esc(c.email)}` : ' · 没有邮箱'}${c.whatsapp ? ` · WhatsApp ${esc(prettyPhone(c.whatsapp))}` : ''}</span></label>`).join('')
+      : '<div class="small" style="color:var(--red)">这家还没有联系人，请先在"对接诊所"里补上</div>';
+  };
   const reqRow = (m, i) => `<label class="row small" data-pid="${m.person_id || ''}"><input type="checkbox" name="req" value="${i}"> ${esc(m.label)} <span class="muted">· ${esc(docEn(m.label) !== m.label ? docEn(m.label) : '')} · ${esc(m.step_name)}</span></label>`;
   const { el } = modal({
-    title: replyTo ? `回复：${replyTo.subject}` : `给 ${ctx.clinic.name} 发邮件`, wide: true, submit: '发送',
+    title: replyTo ? `回复：${replyTo.subject}` : '给诊所 / 机构发消息', wide: true, submit: '发邮件',
     body: `<div class="stack">
-      <div><div class="small muted" style="margin-bottom:6px">收件人（诊所登记的联系人）</div><div class="row wrap" style="gap:6px 16px">
-        ${contacts.map((c) => `<label class="row small"><input type="checkbox" name="to" value="${esc(c.email)}" ${c === first ? 'checked' : ''}> ${esc(c.name)} <span class="muted">${esc(c.title || '')} · ${esc(c.email)}</span></label>`).join('')}</div></div>
+      <label class="field"><span>发给哪家</span><select class="input" name="org_id" ${replyTo ? 'disabled' : ''}>
+        ${related.length ? `<optgroup label="和这个${owner.case_id ? '案例' : '捐献者'}相关">${related.map((o) => `<option value="${o.id}" ${o.id === org.id ? 'selected' : ''}>${esc(o.name)} · ${esc(o.role)}</option>`).join('')}</optgroup>` : ''}
+        <optgroup label="其他机构">${others.map((o) => `<option value="${o.id}" ${o.id === org.id ? 'selected' : ''}>${esc(o.name)}${o.city ? ` · ${esc(o.city)}` : ''}</option>`).join('')}</optgroup></select></label>
+      <div><div class="small muted" style="margin-bottom:6px">收件人（这家登记的联系人；邮件只能发给有邮箱的）</div><div class="row wrap" style="gap:6px 16px" id="to-box">${toList(org)}</div></div>
       ${multi ? `<label class="field"><span>关于谁（诊所那边按病人分开建档，要文件、发报告请选具体的人）</span><select class="input" name="person_id">
-        <option value="">全家 / 不针对某一位</option>${people.map((p) => `<option value="${p.id}" ${String(p.id) === String(startWho) ? 'selected' : ''}>${esc(p.name_zh)}${p.name_en ? ` · ${esc(p.name_en)}` : ''}</option>`).join('')}</select></label>` : ''}
+        <option value="">全家 / 不针对某一位</option>${people.map((p) => `<option value="${p.id}" ${String(p.id) === String(startWho) ? 'selected' : ''}>${esc(personLabel(p))}</option>`).join('')}</select></label>` : ''}
       ${replyTo ? '' : `<div class="seg" id="kind">${Object.entries(MAIL_KINDS).map(([k, l]) => `<button type="button" data-k="${k}" class="${k === 'progress' ? 'on' : ''}">${l}</button>`).join('')}</div>`}
       <div id="req-box" style="display:none"><div class="small muted" style="margin-bottom:6px">要哪些文件（这个${owner.case_id ? '客户' : '捐献者'}还缺的，诊所回信后可以一键归档到对应步骤）</div>
         <div class="req-list">${ctx.missing.map(reqRow).join('')}<div class="muted small" id="req-none">目前没有缺的文件</div></div></div>
@@ -142,7 +161,7 @@ function compose(owner, ctx, replyTo, done) {
       const kind = replyTo ? 'other' : el.querySelector('#kind .on').dataset.k;
       const requested = kind === 'request_docs' ? [...f.querySelectorAll('[name=req]:checked')].map((x) => ctx.missing[Number(x.value)]).map(({ step_id, label, cat }) => ({ step_id, label, cat })) : [];
       const pid = f.person_id?.value ? Number(f.person_id.value) : (people.length === 1 ? people[0].id : null);
-      const data = { ...owner, person_id: pid, to: [...f.querySelectorAll('[name=to]:checked')].map((x) => x.value), kind, requested, subject: f.subject.value, body: f.body.value,
+      const data = { ...owner, org_id: org.id, person_id: pid, to: [...f.querySelectorAll('[name=to]:checked')].map((x) => x.value).filter(Boolean), kind, requested, subject: f.subject.value, body: f.body.value,
         attach_doc_ids: [...f.querySelectorAll('[name=att]:checked')].map((x) => Number(x.value)), thread_id: replyTo ? (replyTo.thread_id || replyTo.id) : null };
       if (!data.to.length) { toast('请至少选一位收件人', true); return false; }
       const form = new FormData();
@@ -167,13 +186,34 @@ function compose(owner, ctx, replyTo, done) {
   const fill = () => {
     const kind = replyTo ? 'other' : el.querySelector('#kind .on').dataset.k;
     el.querySelector('#req-box').style.display = kind === 'request_docs' ? '' : 'none';
-    const contact = [...el.querySelectorAll('[name=to]:checked')].map((x) => contacts.find((c) => c.email === x.value))[0] || first;
+    const cs = contactsOf(org);
+    const contact = [...el.querySelectorAll('[name=to]:checked')].map((x) => cs.find((c) => c.email === x.value))[0] || cs.find((c) => c.primary) || cs[0] || { name: 'there' };
     const docs = [...el.querySelectorAll('[name=req]:checked')].map((x) => ctx.missing[Number(x.value)].label);
     const files = [...[...el.querySelectorAll('[name=att]:checked')].map((x) => x.closest('label').textContent.trim()), ...fresh.map((x) => x.name)];
-    const d = draftMail(kind, { ref: ctx.ref, patient: (who() && ctx.patients?.[who()]) || ctx.patient, contact: greet(contact.name), sender, docs, files });
+    const d = draftMail(kind, { ref: ctx.ref, patient: (who() && ctx.patients?.[who()]) || ctx.patient, contact: greet(contact), sender, docs, files });
     el.querySelector('[name=subject]').value = replyTo ? (replyTo.subject.startsWith('Re:') ? replyTo.subject : `Re: ${replyTo.subject}`) : d.subject;
-    el.querySelector('[name=body]').value = replyTo ? `Hi ${greet(contact.name)},\n\n\n\nThank you,\n${sender}\nMeQilin Care Team` : d.body;
+    el.querySelector('[name=body]').value = replyTo ? `Hi ${greet(contact)},\n\n\n\nThank you,\n${sender}\nMeQilin Care Team` : d.body;
   };
+  el.querySelector('[name=org_id]').addEventListener('change', (e) => {
+    org = all.find((o) => o.id === Number(e.target.value));
+    el.querySelector('#to-box').innerHTML = toList(org);
+    fill();
+  });
+  el.querySelector('#to-box').addEventListener('change', fill);
+  // WhatsApp：打开 WhatsApp（网页版 / 手机）带上正文，发完在沟通记录里记一笔
+  el.querySelector('.ft').insertAdjacentHTML('afterbegin', '<button type="button" class="btn ghost" data-wa-send title="用 WhatsApp 发给勾选的、登记了 WhatsApp 的联系人">用 WhatsApp 发</button><span class="grow"></span>');
+  el.querySelector('[data-wa-send]').addEventListener('click', async () => {
+    const box = [...el.querySelectorAll('#to-box [name=to]')];
+    const pick = box.find((x) => x.checked && x.dataset.wa) || box.find((x) => x.dataset.wa);
+    if (!pick) return toast('这家联系人都没有登记 WhatsApp，请先在"对接诊所"里补上', true);
+    const text = `${el.querySelector('[name=subject]').value}\n\n${el.querySelector('[name=body]').value}`;
+    window.open(`${whatsappLink(pick.dataset.wa)}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+    if (can('step.work')) {
+      await api.post('/communications', { ...owner, channel: 'whatsapp', counterparty: org.kind === 'clinic' ? 'clinic' : org.kind === 'law' ? 'lawyer' : org.kind.includes('bank') ? 'bank' : 'other',
+        summary_zh: `WhatsApp 发给 ${org.name}（${pick.closest('label').textContent.trim().split(/\s{2,}/)[0]}）：${el.querySelector('[name=subject]').value}` }).catch(() => {});
+      toast('已打开 WhatsApp，已记一笔沟通记录');
+    }
+  });
   el.querySelector('#kind')?.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     el.querySelectorAll('#kind button').forEach((x) => x.classList.toggle('on', x === b));

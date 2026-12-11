@@ -9,6 +9,8 @@ import { saveDocument, storage, logAccess, stepPerson } from '../domain/document
 import { audit } from '../domain/audit.js';
 import { CASE_TYPES } from '../../public/js/categories.js';
 import { PEOPLE_SQL, viewPeople, normalizePerson } from './clients.js';
+import { nextCode } from '../domain/codes.js';
+import { countryCode, LANGUAGES } from '../../public/js/intl.js';
 
 export const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
@@ -41,7 +43,7 @@ router.post('/cases', requirePerm('client.edit'), async (req, res) => {
     const raw = Array.isArray(req.body.people) && req.body.people.length ? req.body.people
       : String(req.body.name_zh || '').split(/\s*&\s*/).filter(Boolean).map((n, i) => ({ name_zh: n, ...(i === 0 ? { wechat: req.body.wechat, phone: req.body.phone, email: req.body.email } : {}) }));
     for (const p of raw.filter((x) => String(x.name_zh || '').trim())) {
-      const { person, error } = normalizePerson(p, true);
+      const { person, error } = normalizePerson(p, true, countryCode(req.body.country) || 'CN');
       if (error) return res.status(400).json({ error });
       people.push(person);
     }
@@ -53,23 +55,26 @@ router.post('/cases', requirePerm('client.edit'), async (req, res) => {
       client = await one('SELECT * FROM clients WHERE id=$1', [Number(client_id)], q);
       if (!client) throw new WorkflowError('客户不存在');
     } else {
-      const n = (await one(`SELECT nextval('client_code_seq') AS n`, [], q)).n;
       const familyName = String(req.body.family_name || '').trim() || people.map((p) => p.name_zh).join(' & ');
+      const country = countryCode(req.body.country) || people.find((p) => p.address)?.address.country || 'CN';
+      const language = LANGUAGES[req.body.language] ? req.body.language : 'zh';
       client = await one(
-        `INSERT INTO clients(code, name_zh, name_en, source, owner_id) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-        [`K${String(n).padStart(4, '0')}`, familyName, people.map((p) => p.name_en).filter(Boolean).join(' & ') || null, source || null, req.user.id], q);
+        `INSERT INTO clients(code, name_zh, name_en, country, language, source, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+        [await nextCode(q, 'client', country), familyName, people.map((p) => p.name_en).filter(Boolean).join(' & ') || null, country, language, source || null, req.user.id], q);
       for (const [i, p] of people.entries()) {
+        if (p.address) p.address = JSON.stringify(p.address);
         const cols = Object.keys(p);
         await query(`INSERT INTO client_people(client_id, sort, ${cols.join(', ')}) VALUES ($1,$2,${cols.map((_, j) => `$${j + 3}`).join(', ')})`,
           [client.id, i + 1, ...cols.map((k) => p[k])], q);
       }
     }
     const template = await latestTemplate(case_type, q);
-    const cn = (await one(`SELECT nextval('case_code_seq') AS n`, [], q)).n;
+    const clinic = clinic_id ? await one('SELECT country FROM organizations WHERE id=$1', [clinic_id], q) : null;
+    const code = await nextCode(q, 'case', settings.country || clinic?.country || 'US');
     const created = await one(
       `INSERT INTO cases(code, client_id, case_type, template_id, settings, clinic_id, owner_id, current_stage)
        VALUES ($1,$2,$3,$4,$5,$6,$7,'consult') RETURNING *`,
-      [`C${String(cn).padStart(4, '0')}`, client.id, case_type, template.id, JSON.stringify(settings), clinic_id || null, req.user.id], q);
+      [code, client.id, case_type, template.id, JSON.stringify(settings), clinic_id || null, req.user.id], q);
     await instantiate(q, { subject: 'case', id: created.id, template, settings });
     await audit(q, req.user.id, 'create', 'cases', created.id, { code: created.code, case_type });
     return created;

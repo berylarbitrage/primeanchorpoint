@@ -1,5 +1,6 @@
 // 流程引擎：按模板生成步骤、完成步骤（查必传文件和关卡）、推进状态、两边镜像同步、移植循环。
 // 只接受数据库句柄 q，不碰 HTTP。所有写操作由调用方包在 tx() 里。
+import { nextCode } from './codes.js';
 import { one, many, query } from '../db/index.js';
 import { audit } from './audit.js';
 
@@ -252,11 +253,12 @@ export async function createCycleForCase(q, user, caseId, donorId, { travel = 'y
 
   const template = await latestTemplate('egg_cycle', q);
   const settings = { match_target: 'ip', travel };
-  const seq = await one(`SELECT nextval('cycle_code_seq') AS n`, [], q);
+  const donorCountry = (await one('SELECT country FROM donors WHERE id=$1', [donorId], q))?.country || 'US';
+  const cycleCode = await nextCode(q, 'cycle', donorCountry);
   const cycle = await one(
     `INSERT INTO donor_cycles(code, donor_id, kind, template_id, match_target, case_id, settings, status, clinic_id)
      VALUES ($1,$2,'egg',$3,'ip',$4,$5,'Proposed',(SELECT clinic_id FROM cases WHERE id=$4)) RETURNING *`,
-    [`Y${String(seq.n).padStart(4, '0')}`, donorId, template.id, caseId, JSON.stringify(settings)], q,
+    [cycleCode, donorId, template.id, caseId, JSON.stringify(settings)], q,
   );
   await instantiate(q, { subject: 'donor_cycle', id: cycle.id, template, settings });
   // "推荐给客户"这一步由客户选定直接完成

@@ -6,23 +6,11 @@
 //           （wecom_external_userid）。到点由系统创建"发给客户"的消息，企业微信的规定是由员工在手机上确认后发出。
 import { config } from '../config.js';
 import { one, many, query } from '../db/index.js';
+import { reminderText, groupDosesByDay, dayReminderText } from '../../public/js/med-text.js';
 
 export const wechatMode = () => (config.wechat.corpId && config.wechat.secret && config.wechat.sender ? 'wecom' : 'manual');
 
-const KIND_VERB = { injection: '打', oral: '吃', patch: '贴', other: '用' };
-const TZ_LABEL = { 'America/Los_Angeles': '美西', 'America/Tijuana': '蒂华纳', 'America/New_York': '美东', 'Asia/Shanghai': '北京' };
-const clock = (iso, tz) => new Intl.DateTimeFormat('zh-CN', { timeZone: tz, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
-
-/** 提醒文字。诊所当地时间为准，括号里附北京时间，方便家人看 */
-export function reminderText(dose, person) {
-  const local = clock(dose.starts_at, dose.timezone);
-  const bj = dose.timezone === 'Asia/Shanghai' ? '' : `（北京 ${clock(dose.starts_at, 'Asia/Shanghai')}）`;
-  const what = dose.kind === 'appointment'
-    ? `按时到诊所：${dose.drug}`
-    : `${KIND_VERB[dose.kind] || '用'} ${dose.drug}${dose.dose ? ` ${dose.dose}` : ''}`;
-  return `【美麒麟提醒】${person.name_zh}您好，${TZ_LABEL[dose.timezone] || '当地'}时间 ${local}${bj}请${what}。`
-    + `${dose.notes ? `\n注意：${dose.notes}` : ''}\n完成后回复"已打"，有任何问题随时联系我们。`;
-}
+export { reminderText } from '../../public/js/med-text.js';
 
 /** 给一批针生成提醒（只给同意提醒的人、只生成还没过的） */
 export async function scheduleReminders(q, doseIds) {
@@ -62,20 +50,37 @@ export async function onDoseStatus(q, doseId, status) {
   return query(`UPDATE wechat_reminders SET status='cancelled' WHERE dose_id=$1 AND status='pending'`, [doseId], q);
 }
 
-/** 工作台：快到时间（3 小时内）和已经过点还没发的 */
-export function dueReminders({ caseId = null, hours = 3 } = {}) {
-  return many(
-    `SELECT r.*, p.name_zh AS person_name, p.wechat, m.drug, m.dose, m.starts_at, m.timezone, m.kind, c.id AS case_id, c.code AS case_code
+/** 工作台：按"一个人一天"合并成一条。这一天最早那针的提醒时间到了（或 hours 小时内要到），整天的药一起发 */
+export async function dueReminders({ caseId = null, hours = 3 } = {}) {
+  const rows = await many(
+    `SELECT r.id, r.person_id, r.send_at, r.status, r.channel, r.error, p.name_zh AS person_name, p.wechat,
+            m.id AS dose_id, m.kind, m.drug, m.dose, m.route, m.notes, m.starts_at, m.timezone, to_char(m.on_date,'YYYY-MM-DD') AS on_date,
+            c.id AS case_id, c.code AS case_code
      FROM wechat_reminders r JOIN client_people p ON p.id=r.person_id JOIN med_doses m ON m.id=r.dose_id
      LEFT JOIN cases c ON c.id=m.case_id
-     WHERE r.status IN ('pending','failed') AND r.send_at <= now() + make_interval(hours => $2::int)
-       AND m.starts_at > now() - interval '12 hours' AND ($1::bigint IS NULL OR m.case_id=$1)
+     WHERE r.status IN ('pending','failed') AND m.starts_at > now() - interval '12 hours' AND ($1::bigint IS NULL OR m.case_id=$1)
+       AND (r.person_id, m.on_date) IN (
+         SELECT r2.person_id, m2.on_date FROM wechat_reminders r2 JOIN med_doses m2 ON m2.id=r2.dose_id
+         WHERE r2.status IN ('pending','failed') GROUP BY 1,2 HAVING min(r2.send_at) <= now() + make_interval(hours => $2::int))
      ORDER BY r.send_at`, [caseId, hours]);
+  return groupDosesByDay(rows).map((g) => {
+    const f = g.doses[0];
+    return { id: f.id, ids: g.doses.map((d) => d.id), person_id: f.person_id, person_name: f.person_name, wechat: f.wechat,
+      case_id: f.case_id, case_code: f.case_code, day: g.day, send_at: f.send_at, channel: f.channel,
+      status: g.doses.some((d) => d.status === 'failed') ? 'failed' : 'pending', error: g.doses.find((d) => d.error)?.error || null,
+      doses: g.doses.map((d) => ({ id: d.dose_id, drug: d.drug, dose: d.dose, starts_at: d.starts_at, timezone: d.timezone, kind: d.kind })),
+      text: dayReminderText(g.doses, { name_zh: f.person_name }) };
+  });
 }
 
+/** 发了 / 不发：同一个人同一天还没处理的提醒一起标 */
 export async function markReminder(id, user, status) {
-  return one(`UPDATE wechat_reminders SET status=$2, sent_at=CASE WHEN $2='sent' THEN now() END, sent_by=$3 WHERE id=$1 AND status IN ('pending','failed') RETURNING *`,
-    [id, status, user.id]);
+  const rows = await many(
+    `UPDATE wechat_reminders r SET status=$2, sent_at=CASE WHEN $2='sent' THEN now() END, sent_by=$3
+     FROM med_doses m, wechat_reminders me JOIN med_doses mm ON mm.id=me.dose_id
+     WHERE me.id=$1 AND m.id=r.dose_id AND r.person_id=me.person_id AND m.on_date=mm.on_date AND r.status IN ('pending','failed')
+     RETURNING r.*`, [id, status, user.id]);
+  return rows.length ? { ...rows[0], count: rows.length } : null;
 }
 
 // ───────── 企业微信 ─────────
@@ -104,17 +109,16 @@ async function wecomSend(externalUserId, text) {
 /** 定时任务（每分钟）：把到点的 wecom 提醒发出去 */
 export async function sendDueReminders() {
   if (wechatMode() !== 'wecom') return 0;
-  const due = await many(
-    `SELECT r.*, p.wecom_external_userid FROM wechat_reminders r JOIN client_people p ON p.id=r.person_id
-     WHERE r.status='pending' AND r.channel='wecom' AND r.send_at <= now() ORDER BY r.send_at LIMIT 50`);
-  for (const r of due) {
+  const groups = (await dueReminders({ hours: 0 })).filter((g) => g.channel === 'wecom' && g.status === 'pending');
+  for (const g of groups.slice(0, 50)) {
+    const p = await one('SELECT wecom_external_userid FROM client_people WHERE id=$1', [g.person_id]);
     try {
-      const msgid = await wecomSend(r.wecom_external_userid, r.text);
-      await query(`UPDATE wechat_reminders SET status='sent', sent_at=now(), provider_id=$2 WHERE id=$1`, [r.id, msgid]);
+      const msgid = await wecomSend(p.wecom_external_userid, g.text);
+      await query(`UPDATE wechat_reminders SET status='sent', sent_at=now(), provider_id=$2 WHERE id = ANY($1::bigint[])`, [g.ids, msgid]);
     } catch (e) {
       // 失败的转人工：工作台上能看到，客服手动发
-      await query(`UPDATE wechat_reminders SET status='failed', channel='manual', error=$2 WHERE id=$1`, [r.id, String(e.message).slice(0, 300)]);
+      await query(`UPDATE wechat_reminders SET status='failed', channel='manual', error=$2 WHERE id = ANY($1::bigint[])`, [g.ids, String(e.message).slice(0, 300)]);
     }
   }
-  return due.length;
+  return groups.length;
 }

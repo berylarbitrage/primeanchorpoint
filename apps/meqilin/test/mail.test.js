@@ -13,6 +13,8 @@ delete process.env.SMTP_URL;
 
 const { migrate, one, many, tx, close } = await import('../src/db/index.js');
 const { seed } = await import('../src/db/seed.js');
+const { seedRefs } = await import('./seed-refs.js');
+let R = {};
 const { effectivePerms } = await import('../src/auth.js');
 const { sendClinicMail, receiveClinicMail, autoParseIfInstruction, fileDocument } = await import('../src/domain/mail.js');
 const { parseInstruction, importParse } = await import('../src/domain/instructions.js');
@@ -25,21 +27,22 @@ let clinic;
 before(async () => {
   await migrate();
   await seed();
+  R = await seedRefs();
   cs = await one(`SELECT * FROM users WHERE username='cs'`);
   cs.perms = effectivePerms(cs);
-  caseRow = await one(`SELECT * FROM cases WHERE code='C0098'`);
+  caseRow = await one(`SELECT * FROM cases WHERE code='${R.C0098}'`);
   clinic = await one('SELECT * FROM organizations WHERE id=$1', [caseRow.clinic_id]);
 });
 after(async () => { await close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
 const contactEmail = () => clinic.contacts.find((c) => c.email).email;
 
-test('只能发给这家诊所登记的联系人', async () => {
-  await assert.rejects(sendClinicMail(undefined, cs, { owner: { case_id: caseRow.id }, to: ['someone@elsewhere.test'], subject: 's', body: 'b' }, []), /只能发给这家诊所登记的联系人/);
+test('只能发给这家诊所 / 机构登记的联系人', async () => {
+  await assert.rejects(sendClinicMail(undefined, cs, { owner: { case_id: caseRow.id }, to: ['someone@elsewhere.test'], subject: 's', body: 'b' }, []), /只能发给 .* 登记的联系人/);
 });
 
 test('发信 → 诊所回信带附件 → 归档到步骤的必传文件', async () => {
-  const msg = await sendClinicMail(undefined, cs, { owner: { case_id: caseRow.id }, to: [contactEmail()], kind: 'request_docs', subject: '[MeQilin C0098] Document request', body: 'Please send.' }, []);
+  const msg = await sendClinicMail(undefined, cs, { owner: { case_id: caseRow.id }, to: [contactEmail()], kind: 'request_docs', subject: `[MeQilin ${R.C0098}] Document request`, body: 'Please send.' }, []);
   assert.equal(msg.status, 'outbox');
   assert.ok(msg.ref_token);
   const received = await receiveClinicMail(undefined, {
@@ -57,7 +60,7 @@ test('发信 → 诊所回信带附件 → 归档到步骤的必传文件', asyn
   const filed = await tx((q) => fileDocument(q, cs, doc.id, { step_id: step.id, label }));
   assert.equal(filed.status, 'filed');
   assert.equal(filed.step_id, step.id);
-  assert.match(filed.file_name, /^C0098_/);
+  assert.ok(filed.file_name.startsWith(`${R.C0098}_`), filed.file_name);
 });
 
 test('不认识的发件人、没有编号的信不归到任何人', async () => {
@@ -66,7 +69,7 @@ test('不认识的发件人、没有编号的信不归到任何人', async () =>
 });
 
 test('回信像用药说明 → 自动解析成草稿；导入后进打针日历，不能导入两次', async () => {
-  const msg = await sendClinicMail(undefined, cs, { owner: { case_id: caseRow.id }, to: [contactEmail()], kind: 'progress', subject: '[MeQilin C0098] Status', body: 'Any update?' }, []);
+  const msg = await sendClinicMail(undefined, cs, { owner: { case_id: caseRow.id }, to: [contactEmail()], kind: 'progress', subject: `[MeQilin ${R.C0098}] Status`, body: 'Any update?' }, []);
   const received = await receiveClinicMail(undefined, {
     from: contactEmail(), to: [`${config.mail.replyLocal}+${msg.ref_token}@${config.mail.replyDomain}`], subject: 'Re: Status',
     text: 'Medication instructions:\n12/14 - 12/16: Gonal-F 225 IU subcutaneous at 8:00 PM\n12/17 9:30 PM: Trigger – Ovidrel 250 mcg',
@@ -99,4 +102,16 @@ test('规则解析：散文、范围、一天两次', () => {
   const b = parseInstructionRules('Estrace 2 mg orally twice daily from 1/5 to 1/6', '2026-12-11');
   assert.deepEqual(b.items.map((x) => `${x.date} ${x.time} ${x.kind}`), ['2027-01-05 08:00 oral', '2027-01-05 20:00 oral', '2027-01-06 08:00 oral', '2027-01-06 20:00 oral']);
   assert.equal(b.warnings.length, 1);
+});
+
+test('案例里也能给相关的其他机构发邮件（收件人仍限那家的联系人）', async () => {
+  const { relatedOrgs } = await import('../src/domain/mail.js');
+  const rel = await relatedOrgs({ case_id: caseRow.id });
+  assert.equal(rel[0].id, caseRow.clinic_id, '对接诊所排第一');
+  const other = await one(`SELECT * FROM organizations WHERE id<>$1 AND active AND jsonb_array_length(contacts) > 0 AND contacts->0->>'email' IS NOT NULL LIMIT 1`, [caseRow.clinic_id]);
+  const msg = await sendClinicMail(undefined, cs, { owner: { case_id: caseRow.id }, org_id: other.id, to: [other.contacts[0].email], subject: 'Hello', body: 'Hi' }, []);
+  assert.equal(msg.org_id, other.id);
+  await assert.rejects(sendClinicMail(undefined, cs, { owner: { case_id: caseRow.id }, org_id: other.id, to: [contactEmail()], subject: 's', body: 'b' }, []), /登记的联系人/);
+  const rel2 = await relatedOrgs({ case_id: caseRow.id });
+  assert.ok(rel2.some((o) => o.id === other.id && /往来/.test(o.role)), '发过的机构进相关列表');
 });

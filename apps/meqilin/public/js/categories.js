@@ -11,6 +11,7 @@ export const CLIENT_CATEGORIES = {
   surrogate: '代母',
   pregnancy: '怀孕与分娩',
   birth: '出生与证件',
+  med_proof: '打针记录',
   comms: '沟通记录',
 };
 
@@ -24,6 +25,7 @@ export const DONOR_CATEGORIES = {
   schedule: '日程与行程',
   video: '视频与回访',
   compensation: '补偿与报销',
+  med_proof: '打针记录',
   comms: '沟通记录',
 };
 

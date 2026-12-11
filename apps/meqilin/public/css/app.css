@@ -392,3 +392,72 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .input.sm { padding: 3px 6px; font-size: 12px; height: auto; width: auto; }
 .wx-item { align-items: flex-start; }
 .wx-text { white-space: pre-wrap; background: var(--bg-soft, #f7f5f0); border-radius: 6px; padding: 6px 8px; margin-top: 4px; }
+
+/* ───────── 新编号、电话 / 地址字段、日历分类、打针凭证、客户门户 ───────── */
+.code, td.code, span.code { white-space: nowrap; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
+.summary .code { font-size: 22px; }
+.pill.green { background: #e4f3ea; color: #2f7a52; }
+.phone-in { display: grid; grid-template-columns: minmax(96px, 42%) 1fr; gap: 4px; }
+.phone-in select { padding-left: 6px; padding-right: 2px; }
+fieldset.addr { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px 10px; margin: 0; display: grid; gap: 8px; }
+fieldset.addr legend { font-size: 12.5px; color: var(--ink-2); padding: 0 6px; }
+.addr-msg { line-height: 1.6; }
+.contact-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; display: grid; gap: 8px; background: var(--green-50); }
+.portal-row { gap: 8px; padding-top: 8px; border-top: 1px dashed var(--line); align-items: center; }
+.related-orgs { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 0 16px 14px; align-items: baseline; }
+.related-orgs .rorg { white-space: nowrap; }
+
+/* 日历：分类视图（每类一行）、筛选 */
+.cal-filters { flex-wrap: wrap; gap: 8px; align-items: center; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; gap: 4px; align-items: center; padding: 3px 10px; border: 1px solid var(--line-2); border-radius: 14px; font-size: 12.5px; cursor: pointer; background: #fff; }
+.chip input { display: none; }
+.chip.on.client { background: var(--blue-100); border-color: #8db0c9; }
+.chip.on.donor { background: var(--coral-100); border-color: #e0a690; }
+.chip.on.med { background: #f3edfa; border-color: #b59ad6; }
+.chip.on.payment { background: var(--pay-100); border-color: #8fc4ad; }
+.chip.on.deadline { background: var(--amber-100); border-color: #e7c36f; }
+.chip.on.travel { background: var(--navy-100); border-color: #7f8ea6; }
+.chip:not(.on) { color: var(--ink-2); opacity: .7; }
+.cal-lanes { display: grid; grid-template-columns: 120px repeat(var(--days), minmax(118px, 1fr)); border: 1px solid var(--line); border-radius: var(--radius); background: #fff; overflow-x: auto; }
+.cal-lanes .lh { text-align: center; font-family: var(--serif); font-weight: 600; color: var(--green-900); padding: 8px 4px; border-bottom: 1px solid var(--line); border-left: 1px solid var(--line); position: sticky; top: 0; background: #fff; }
+.cal-lanes .lh.corner { border-left: 0; }
+.cal-lanes .lh.today { color: var(--gold); background: var(--gold-100); }
+.cal-lanes .lane-name { padding: 8px 10px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; font-size: 13px; border-left: 4px solid var(--line-2); }
+.cal-lanes .lane-name span { font-size: 11px; color: var(--ink-2); }
+.cal-lanes .lane-name.client { border-left-color: #8db0c9; } .cal-lanes .lane-name.donor { border-left-color: #e0a690; }
+.cal-lanes .lane-name.med { border-left-color: #b59ad6; } .cal-lanes .lane-name.payment { border-left-color: #8fc4ad; }
+.cal-lanes .lane-name.deadline { border-left-color: #e7c36f; } .cal-lanes .lane-name.travel { border-left-color: #7f8ea6; }
+.cal-lanes .lane-cell { border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 6px; min-height: 54px; }
+.cal-lanes .lane-cell.today { background: #fffaf0; }
+.cal-lanes .ev, .cal .ev { display: block; color: inherit; }
+.ev.med.done { border-color: #9bb7a8; background: #eef4f0; }
+.ev.med.proof { border-color: #3f8f63; background: #e4f3ea; }
+.ev.med.missed { border-color: #c0504d; background: #fbe9e7; }
+.ev .mdose { font-size: 12px; display: flex; gap: 4px; align-items: baseline; flex-wrap: wrap; }
+.ev .mdose > span { font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.ev .mdose.proof { color: #2f7a52; } .ev .mdose.done { color: #5d7a6a; } .ev .mdose.missed { color: var(--red); text-decoration: line-through; }
+.ev .mdose i { font-style: normal; }
+.ev .btn.link { padding: 0 2px; }
+
+/* 打针日历：一个人一天一组；有凭证的变绿 */
+.dose-group { border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 8px; }
+.dose-group .dg-hd { display: flex; gap: 8px; align-items: center; padding: 6px 10px; background: var(--green-50); border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
+.dose-group .dose { border-bottom: 1px solid var(--line); }
+.dose-group .dose:last-child { border-bottom: 0; }
+.dose.proof { background: #e9f5ee; box-shadow: inset 3px 0 0 #3f8f63; }
+.dose .proofs { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; margin-top: 2px; }
+
+/* 客户门户 */
+.portal-shell { min-height: 100vh; background: var(--green-50); }
+.portal-top { background: var(--green-900); color: #fff; display: flex; align-items: center; gap: 12px; padding: 12px 20px; }
+.portal-top b { font-family: var(--serif); font-size: 18px; letter-spacing: .06em; }
+.portal-top .grow { flex: 1; }
+.portal-top a, .portal-top button { color: #d9e4e0; }
+.portal-main { max-width: 880px; margin: 0 auto; padding: 20px 16px 60px; display: grid; gap: 16px; }
+.portal-auth { max-width: 420px; margin: 8vh auto; }
+.portal-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.p-dose { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.p-dose.proof { background: #e9f5ee; }
+.p-day { padding: 6px 12px; background: var(--green-50); font-weight: 600; display: flex; gap: 8px; align-items: center; }
+@media (max-width: 700px) { .phone-in { grid-template-columns: 1fr; } .cal-lanes { grid-template-columns: 90px repeat(var(--days), minmax(110px, 1fr)); } }

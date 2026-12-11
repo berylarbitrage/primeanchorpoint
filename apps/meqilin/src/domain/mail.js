@@ -28,6 +28,20 @@ function getTransport() {
   return transport;
 }
 export const mailMode = () => (config.mail.smtpUrl ? 'smtp' : 'outbox');
+/** 发给客户的通知邮件（门户邀请 / 重设密码）。没接 SMTP 时存进发件箱文件夹。返回 { mode, ok, error } */
+export async function sendNotice({ to, subject, text }) {
+  try {
+    const r = await getTransport().sendMail({ from: config.mail.from, to, subject, text });
+    if (mailMode() === 'outbox') {
+      const dir = path.join(config.dataDir, 'outbox');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `notice-${Date.now()}.eml`), r.message);
+    }
+    return { mode: mailMode(), ok: true };
+  } catch (e) {
+    return { mode: mailMode(), ok: false, error: String(e.message).slice(0, 300) };
+  }
+}
 const replyAddress = (token) => `${config.mail.replyLocal}+${token}@${config.mail.replyDomain}`;
 
 /** 客户 / 捐献者 / 周期 → 编号、对外称呼、对接诊所 */
@@ -48,6 +62,34 @@ export async function subjectInfo(owner, personId = null) {
   return r && { ref: r.code, patient: `donor ${r.code}`, clinic_id: r.clinic_id };
 }
 
+const ORG_ROLE_SQL = {
+  case_id: `SELECT c.clinic_id AS id, '对接诊所' AS role, 1 AS o FROM cases c WHERE c.id=$1
+    UNION SELECT y.clinic_id, '捐献者周期诊所', 2 FROM donor_cycles y WHERE y.case_id=$1
+    UNION SELECT y.bank_org_id, '蛋库', 3 FROM donor_cycles y WHERE y.case_id=$1
+    UNION SELECT s.source_org_id, '代母机构', 4 FROM case_surrogate_matches m JOIN surrogates s ON s.id=m.surrogate_id WHERE m.case_id=$1
+    UNION SELECT p.bank_org_id, '精子库', 5 FROM sperm_purchases p WHERE p.case_id=$1
+    UNION SELECT p.ship_to_org_id, '寄送目的地', 6 FROM sperm_purchases p WHERE p.case_id=$1
+    UNION SELECT a.ship_to_org_id, '寄送目的地', 6 FROM sperm_allocations a WHERE a.case_id=$1
+    UNION SELECT a.org_id, '预约地点', 7 FROM appointments a WHERE a.case_id=$1
+    UNION SELECT m.org_id, '有过邮件往来', 8 FROM clinic_messages m WHERE m.case_id=$1`,
+  donor_cycle_id: `SELECT COALESCE(y.clinic_id, d.clinic_id) AS id, '对接诊所' AS role, 1 AS o FROM donor_cycles y JOIN donors d ON d.id=y.donor_id WHERE y.id=$1
+    UNION SELECT c.clinic_id, '客户的诊所', 2 FROM donor_cycles y JOIN cases c ON c.id=y.case_id WHERE y.id=$1
+    UNION SELECT y.bank_org_id, '蛋库', 3 FROM donor_cycles y WHERE y.id=$1
+    UNION SELECT m.org_id, '有过邮件往来', 8 FROM clinic_messages m WHERE m.donor_cycle_id=$1`,
+  donor_id: `SELECT d.clinic_id AS id, '对接诊所' AS role, 1 AS o FROM donors d WHERE d.id=$1
+    UNION SELECT y.clinic_id, '周期诊所', 2 FROM donor_cycles y WHERE y.donor_id=$1
+    UNION SELECT m.org_id, '有过邮件往来', 8 FROM clinic_messages m WHERE m.donor_id=$1`,
+};
+
+/** 和这个案例 / 捐献者有关的诊所和机构（对接诊所在最前），带联系人。写邮件时先列这些，也可以选别的机构 */
+export async function relatedOrgs(owner) {
+  const k = OWNER_KEYS.find((x) => owner[x]);
+  const rows = await many(`SELECT r.id, min(r.o) AS o, string_agg(DISTINCT r.role, ' · ') AS role FROM (${ORG_ROLE_SQL[k]}) r WHERE r.id IS NOT NULL GROUP BY r.id`, [owner[k]]);
+  if (!rows.length) return [];
+  const orgs = await many('SELECT id, code, name, kind, city, country, language, timezone, contacts FROM organizations WHERE id = ANY($1::bigint[])', [rows.map((r) => r.id)]);
+  return rows.sort((a, b) => a.o - b.o).map((r) => ({ ...orgs.find((o) => o.id === r.id), role: r.role }));
+}
+
 /**
  * 发一封邮件。b: { owner, to:[emails], cc, kind, subject, body, requested, attach_doc_ids, thread_id }
  * files: 这次从电脑上传的附件（multer 文件），先存成文档（沟通记录类别）再附上。
@@ -56,13 +98,16 @@ export async function sendClinicMail(q, user, b, files = []) {
   const info = await subjectInfo(b.owner, b.owner.case_id ? Number(b.person_id) || null : null);
   const personId = info?.person_id || null;
   if (!info) throw Object.assign(new Error('客户或捐献者不存在'), { status: 404 });
-  if (!info.clinic_id) throw Object.assign(new Error('还没设置对接诊所，请先选诊所'), { status: 400 });
-  const org = await one('SELECT * FROM organizations WHERE id=$1', [info.clinic_id], q);
+  // 默认发给对接诊所；也可以发给相关的其他诊所 / 机构（b.org_id），收件人只能是那家登记的联系人
+  const orgId = Number(b.org_id) || info.clinic_id;
+  if (!orgId) throw Object.assign(new Error('还没设置对接诊所，请先选诊所或选一家机构'), { status: 400 });
+  const org = await one('SELECT * FROM organizations WHERE id=$1 AND active', [orgId], q);
+  if (!org) throw Object.assign(new Error('这家机构不存在或已停用'), { status: 400 });
   const allowed = new Set(org.contacts.map((c) => c.email).filter(Boolean).map((e) => e.toLowerCase()));
   const to = [...new Set((b.to || []).map((e) => String(e).trim().toLowerCase()).filter(Boolean))];
   if (!to.length) throw Object.assign(new Error('请选收件人（诊所联系人里有邮箱的）'), { status: 400 });
   const outside = to.filter((e) => !allowed.has(e));
-  if (outside.length) throw Object.assign(new Error(`只能发给这家诊所登记的联系人：${outside.join('、')} 不在联系人里。请先在"对接诊所"里加上`), { status: 400 });
+  if (outside.length) throw Object.assign(new Error(`只能发给 ${org.name} 登记的联系人：${outside.join('、')} 不在联系人里。请先在"诊所和机构"里加上`), { status: 400 });
   if (!String(b.subject || '').trim() || !String(b.body || '').trim()) throw Object.assign(new Error('主题和正文都要写'), { status: 400 });
 
   // 附件：系统里已有的文件 + 这次上传的
@@ -127,8 +172,8 @@ export async function receiveClinicMail(q, p) {
     || (String(p.subject || '').match(/#([a-z0-9]{6,12})\b/i) || [])[1];
   let orig = token ? await one('SELECT * FROM clinic_messages WHERE ref_token=$1', [token.toLowerCase()], q) : null;
   if (!orig) {
-    // 没 token：按主题里的 [MeQilin C0077] 编号 + 发件人邮箱对上诊所联系人
-    const code = (String(p.subject || '').match(/\[MeQilin\s+([A-Z]\d{3,4})/i) || [])[1];
+    // 没 token：按主题里的 [MeQilin C-US-20261211-001] 编号 + 发件人邮箱对上诊所联系人
+    const code = (String(p.subject || '').match(/\[MeQilin\s+([A-Z]{1,2}-[A-Z]{2}-\d{8}-\d{3,}|[A-Z]\d{3,4})/i) || [])[1];
     const sender = String(p.from || '').match(/[^\s<>]+@[^\s<>]+/)?.[0]?.toLowerCase();
     if (code && sender) {
       orig = await one(

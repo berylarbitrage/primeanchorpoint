@@ -132,6 +132,10 @@ function loginPage() {
 
 export async function route() {
   document.querySelectorAll('.modal-bg').forEach((m) => m.remove()); // 换页时关掉没关的弹窗
+  // 客户门户：不走员工登录
+  if (currentPath().startsWith('/portal')) {
+    try { return await (await import('./views/portal.js')).render(); } catch (err) { document.getElementById('root').innerHTML = `<div class="notice red" style="margin:40px">${esc(err.message)}</div>`; return; }
+  }
   if (!currentPath().match(/^\/(ivf|donor)/)) replace('/ivf');
   if (!me) { me = (await api.get('/me')).user; setMe(me); }
   if (!me) return loginPage();

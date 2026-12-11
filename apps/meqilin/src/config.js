@@ -34,5 +34,9 @@ export const config = {
     enabled: Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) && process.env.MQ_AI !== 'off',
     model: process.env.MQ_AI_MODEL || 'claude-opus-5-5',
   },
+  // 地址验证：配了 Google 的 key 就调 Address Validation API（美国、墨西哥、加拿大等），否则只做格式校验
+  address: { googleKey: process.env.GOOGLE_MAPS_API_KEY || '' },
+  // 客户门户邀请链接的域名（发给客户的链接）。不设就用请求的域名
+  portalBase: process.env.PORTAL_BASE_URL || '',
   publicDir: path.join(root, 'public'),
 };

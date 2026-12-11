@@ -103,6 +103,16 @@
 - `wechat_reminders`：每一针 × 人一条（`UNIQUE(dose_id, person_id)`），`send_at = 打针时间 − 提前量`，状态 pending / sent / failed / cancelled，渠道 manual / wecom。针打完、漏打 → 取消；改回待打 → 重新生成；成员关提醒 → 取消还没发的，开提醒 → 给以后的针补上。
 - 发送：没配企业微信时 `manual`，工作台列出待发的，客服复制 → 发 → 点"已发"（写一条 wechat 沟通记录）。配了企业微信时每分钟跑一次 `sendDueReminders`，调 `externalcontact/add_msg_template` 建消息，员工在企业微信里确认；失败的退回手动。
 
+### 3.6 国际化编号、拆分姓名、客户门户（migration 005）
+
+- **编号**：`code_counters(prefix, day, last)` 每个前缀每个北京日期一行计数，生成时 `INSERT … ON CONFLICT DO UPDATE … RETURNING` 原子加一（序号不分国家）；编号里的国家取客户 / 捐献者 / 机构自己的国家。旧数据的编号不改，已有文件名保留旧编号。
+- **姓名**：`client_people` 加 `cn_last / cn_first / en_first / en_last / prefix`，`name_zh / name_en` 由它们拼出来存一份，方便旧查询和搜索；员工账号的显示名不拆。捐献者身份表、诊所联系人同样拆开。
+- **联系方式**：电话存 E.164（`+8613...`），另存 `whatsapp`、`wechat`、`language`；地址存 JSON（country、state、city、line1、line2、postal），`public/js/intl.js` 前后端共用校验。
+- **打针凭证**：documents 加 `dose_id`，一针可以挂多个凭证文件（类别 med_proof，自动改名）；上传即把这一针标成已打、取消还没发的提醒。
+- **提醒合并**：`wechat_reminders` 仍然一针一行（方便取消、改时间），读出来时按人 + 日期合并，标记"已发"时整天一起标。
+- **客户门户**：`client_accounts`（每个家庭成员一个，`person_id` 唯一）、`client_sessions`（cookie `mq_client`，只存 token 的 sha256）。邀请 / 重设密码共用一个一次性 token（sha256 存库，7 天过期，用过即清，重设时踢掉旧登录）。门户接口 `/api/portal/*` 和员工接口完全分开，所有查询按 `person_id` 限定到本人；客户能改的字段是白名单。
+- **相关机构**：`relatedOrgs(owner)` 用一条 UNION 查出案例 / 捐献者 / 周期牵涉的所有机构并标角色；发邮件时 `org_id` 必须在启用中，收件人必须是那家的联系人。
+
 ## 4. 流程引擎
 
 ```

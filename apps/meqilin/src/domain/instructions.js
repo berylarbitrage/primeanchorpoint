@@ -173,6 +173,10 @@ export async function importParse(q, user, parseId, items, personId) {
   return clean.length;
 }
 
+/** 一针上挂的凭证（照片 / 视频） */
+export const PROOFS_SQL = `COALESCE((SELECT json_agg(json_build_object('id', x.id, 'file_name', x.file_name, 'mime', x.mime, 'at', x.uploaded_at,
+  'by_client', x.client_account_id IS NOT NULL) ORDER BY x.id) FROM documents x WHERE x.dose_id=m.id), '[]')`;
+
 /** 某个客户 / 捐献者（含其周期）的打针日历 */
 export async function loadDoses(owner) {
   const where = owner.case_id ? 'm.case_id=$1' : owner.donor_cycle_id ? 'm.donor_cycle_id=$1'
@@ -181,7 +185,9 @@ export async function loadDoses(owner) {
   const pwhere = where.replaceAll('m.', 'p.');
   const [doses, parses] = await Promise.all([
     many(`SELECT m.*, to_char(m.on_date,'YYYY-MM-DD') AS on_date, to_char(m.at_time,'HH24:MI') AS at_time, u.display_name AS done_by_name,
-                 cp.name_zh AS person_name, r.id AS reminder_id, r.status AS reminder_status, r.send_at AS reminder_at, r.channel AS reminder_channel
+                 cp.name_zh AS person_name, r.id AS reminder_id, r.status AS reminder_status, r.send_at AS reminder_at, r.channel AS reminder_channel,
+                 (SELECT p2.name_zh FROM client_accounts a JOIN client_people p2 ON p2.id=a.person_id WHERE a.id=m.done_by_client) AS done_by_client_name,
+                 ${PROOFS_SQL} AS proofs
           FROM med_doses m LEFT JOIN users u ON u.id=m.done_by LEFT JOIN client_people cp ON cp.id=m.person_id
           LEFT JOIN wechat_reminders r ON r.dose_id=m.id AND r.person_id=m.person_id
           WHERE ${where} ORDER BY m.starts_at`, [id]),
@@ -189,7 +195,7 @@ export async function loadDoses(owner) {
           FROM instruction_parses p WHERE ${pwhere} ORDER BY p.id DESC LIMIT 20`, [id]),
   ]);
   const people = owner.case_id
-    ? await many(`SELECT p.id, p.sex, p.name_zh, p.remind, p.remind_lead_min, (p.wechat IS NOT NULL) AS has_wechat, (p.wecom_external_userid IS NOT NULL) AS on_wecom
+    ? await many(`SELECT p.id, p.sex, p.name_zh, p.name_en, p.cn_last, p.cn_first, p.remind, p.remind_lead_min, (p.wechat IS NOT NULL) AS has_wechat, (p.wecom_external_userid IS NOT NULL) AS on_wecom
                   FROM client_people p JOIN cases c ON c.client_id=p.client_id WHERE c.id=$1 ORDER BY p.sort, p.id`, [owner.case_id])
     : [];
   return { doses, parses, people, today: beijingDate() };

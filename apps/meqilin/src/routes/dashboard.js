@@ -109,11 +109,26 @@ router.get('/admin-board', async (_req, res) => {
 router.get('/calendar', async (req, res) => {
   const from = new Date(req.query.from || Date.now() - 864e5);
   const to = new Date(req.query.to || Date.now() + 7 * 864e5);
-  const events = await many(`SELECT * FROM calendar_events WHERE at >= $1 AND at < $2 ORDER BY at`, [from, to]);
+  // 每条日程带上筛选要用的信息：哪家诊所、负责人、哪位家庭成员；打针的再带上药、剂量、状态、凭证
+  const events = await many(
+    `SELECT e.*, COALESCE(c.clinic_id, y.clinic_id) AS clinic_id, o.name AS clinic, COALESCE(cu.display_name, du.display_name) AS owner,
+            COALESCE(y.donor_id, m.donor_id) AS donor_id, cl.name_zh AS client_name,
+            m.id AS dose_id, m.kind AS dose_kind, m.drug, m.dose, m.route, m.notes, m.status AS dose_status, m.starts_at,
+            to_char(m.at_time,'HH24:MI') AS at_time, p.id AS person_id, p.name_zh AS person_name,
+            (SELECT count(*)::int FROM documents x WHERE x.dose_id=m.id) AS proof_count
+     FROM calendar_events e
+     LEFT JOIN cases c ON c.id=e.case_id LEFT JOIN clients cl ON cl.id=c.client_id
+     LEFT JOIN donor_cycles y ON y.id=e.donor_cycle_id LEFT JOIN donors dn ON dn.id=y.donor_id
+     LEFT JOIN organizations o ON o.id=COALESCE(c.clinic_id, y.clinic_id)
+     LEFT JOIN users cu ON cu.id=c.owner_id LEFT JOIN users du ON du.id=dn.owner_id
+     LEFT JOIN med_doses m ON e.id = 'med-'||m.id LEFT JOIN client_people p ON p.id=m.person_id
+     WHERE e.at >= $1 AND e.at < $2 ORDER BY e.at`, [from, to]);
   const due = await many(
-    `SELECT s.id, s.name, s.due_at, COALESCE(c.code, d.code, yd.code) AS ref, s.case_id, s.donor_id, s.donor_cycle_id
+    `SELECT s.id, s.name, s.due_at, COALESCE(c.code, d.code, yd.code) AS ref, s.case_id, s.donor_id, s.donor_cycle_id,
+            COALESCE(c.clinic_id, y.clinic_id, d.clinic_id) AS clinic_id, COALESCE(cu.display_name, du.display_name, yu.display_name) AS owner
      FROM steps s LEFT JOIN cases c ON c.id=s.case_id LEFT JOIN donors d ON d.id=s.donor_id
      LEFT JOIN donor_cycles y ON y.id=s.donor_cycle_id LEFT JOIN donors yd ON yd.id=y.donor_id
+     LEFT JOIN users cu ON cu.id=c.owner_id LEFT JOIN users du ON du.id=d.owner_id LEFT JOIN users yu ON yu.id=yd.owner_id
      WHERE s.status='todo' AND s.mirror_of IS NULL AND s.due_at >= $1 AND s.due_at < $2`, [from, to]);
   res.json({ events, due });
 });

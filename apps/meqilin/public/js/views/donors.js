@@ -6,6 +6,23 @@ import { DONOR_STATUS, CYCLE_STATUS, ALL_CATEGORIES } from '../categories.js';
 import { renderSteps, bindSteps } from './steps.js';
 import { renderMailPanel } from './mail.js';
 import { renderMedsPanel } from './meds.js';
+import { COUNTRY_NAMES, LANGUAGES, prettyPhone, whatsappLink, formatAddress } from '../intl.js';
+import { phoneField, readPhone, addressFields, readAddress, bindAddresses, langSelect, nameFields } from './fields.js';
+
+/** 捐献者真实身份表单：名 / 姓分开、电话和 WhatsApp 带区号、地址分字段 */
+const identityFields = (idn = {}, country = 'US', language = 'en') => `
+  ${nameFields(idn, { prefix: 'i_', zh: false })}
+  <div class="grid g4">
+    ${phoneField('i_phone', '电话', idn.phone, { country })}
+    ${phoneField('i_whatsapp', 'WhatsApp', idn.whatsapp, { country })}
+    <label class="field"><span>邮箱</span><input class="input" name="i_email" value="${esc(idn.email || '')}"></label>
+    <label class="field"><span>沟通语言</span>${langSelect('language', language)}</label></div>
+  ${addressFields('i_addr_', idn.addr, { country, title: '住址' })}`;
+const readIdentity = (f) => {
+  const addr = readAddress(f, 'i_addr_');
+  return { first_name: f.i_first_name.value, last_name: f.i_last_name.value, phone: readPhone(f, 'i_phone') || '', whatsapp: readPhone(f, 'i_whatsapp') || '',
+    email: f.i_email.value, addr, language: f.language.value, country: addr?.country };
+};
 
 const kindPill = (k) => `<span class="pill ${k === 'egg' ? 'gold' : 'blue'}">${k === 'egg' ? '卵' : '精'}</span>`;
 const dStatus = (s) => `<span class="pill ${s === 'Candidate' ? '' : s === 'Active Donor' ? 'gold' : ['Disqualified', 'Paused', 'Retired'].includes(s) ? 'red' : 'grey'}">${esc(DONOR_STATUS[s] || s)}</span>`;
@@ -40,16 +57,22 @@ export async function renderFunnel(view, _p, ctx) {
     }).join('')}</div>`;
   view.addEventListener('click', (e) => { const h = e.target.closest('[data-href]'); if (h) ctx.nav(h.dataset.href); });
   const nb = view.querySelector('#new-donor');
-  if (nb) nb.onclick = () => modal({ title: '新线索', submit: '建档',
-    body: `<div class="stack"><div class="grid g2"><label class="field"><span>类型</span><select class="input" name="kind">${opts({ egg: '捐卵', sperm: '捐精' })}</select></label>
-      <label class="field"><span>地区（州）</span><input class="input" name="region" placeholder="CA"></label></div>
-      <label class="field"><span>姓名（真实身份只有捐献者团队能看）</span><input class="input" name="legal_name" required></label>
-      <div class="grid g2"><label class="field"><span>电话</span><input class="input" name="phone"></label><label class="field"><span>年龄</span><input class="input" name="age" type="number"></label></div>
-      <div class="muted small">第二期：网站申请表提交后直接生成线索，不用手抄。</div></div>`,
-    onSubmit: async (f) => {
-      const d = await api.post('/donors', { kind: f.kind.value, region: f.region.value, legal_name: f.legal_name.value, phone: f.phone.value, profile: f.age.value ? { age: Number(f.age.value) } : {} });
-      toast(`已建档 ${d.code}`); ctx.nav(`/donor/donors/${d.id}`);
-    } });
+  if (nb) nb.onclick = () => {
+    const { el } = modal({ title: '新线索', submit: '建档', wide: true,
+      body: `<div class="stack"><div class="grid g3"><label class="field"><span>类型</span><select class="input" name="kind">${opts({ egg: '捐卵', sperm: '捐精' })}</select></label>
+        <label class="field"><span>年龄</span><input class="input" name="age" type="number"></label>
+        <div class="field"><span>编号</span><div class="small muted" style="padding-top:8px">保存后生成 D-国家-日期-序号</div></div></div>
+        <div class="small muted">真实身份只有捐献者团队能看；客户只看到编号和去身份化资料。地址的国家决定编号里的国家代码。</div>
+        ${identityFields({}, 'US', 'en')}
+        <div class="muted small">第二期：网站申请表提交后直接生成线索，不用手抄。</div></div>`,
+      onSubmit: async (f) => {
+        const idn = readIdentity(f);
+        if (!idn.first_name.trim() || !idn.last_name.trim()) { toast('名和姓都要填', true); return false; }
+        const d = await api.post('/donors', { kind: f.kind.value, ...idn, region: idn.addr?.state || '', profile: f.age.value ? { age: Number(f.age.value) } : {} });
+        toast(`已建档 ${d.code}`); ctx.nav(`/donor/donors/${d.id}`);
+      } });
+    bindAddresses(el);
+  };
 }
 
 // ───────── 捐献者库 ─────────
@@ -87,10 +110,14 @@ export async function renderDonor(view, [id], ctx) {
   root.innerHTML = `
   <div class="card" style="margin-bottom:18px"><div class="summary">
     <div class="who"><div class="eyebrow">${x.kind === 'egg' ? 'Egg Donor' : 'Sperm Donor'}</div><div class="code">${esc(x.code)}</div>
-      <div class="name">${d.identity ? esc(d.identity.legal_name) : '（身份不可见）'}</div><div class="small muted">${esc(x.region || '')} · 已完成 ${x.cycles_done} 个周期</div></div>
+      <div class="name">${d.identity ? (d.identity.first_name ? `${esc(d.identity.first_name)} <b>${esc(d.identity.last_name || '')}</b>` : esc(d.identity.legal_name)) : '（身份不可见）'}</div><div class="small muted">${esc(x.region || '')} · 已完成 ${x.cycles_done} 个周期</div></div>
     <div><div class="k">状态</div><div class="v">${dStatus(x.status)} ${x.proven ? '<span class="pill gold">Proven</span>' : ''}</div><div class="k" style="margin-top:10px">目录</div><div class="v small">${x.listed ? '已上架' : '未上架'}</div></div>
     <div class="grow" style="grid-column: span 2"><div class="k">资料（客户看到的去身份化部分）</div><div class="attrs" style="margin-top:6px">${attrs(x.profile, x.kind)}</div></div>
-    <div><div class="k">身份（敏感）</div><div class="v small">${d.identity ? `${esc(d.identity.phone || '')}<br>${esc(d.identity.email || '')}` : '—'}</div></div>
+    <div><div class="k">身份（敏感）${d.identity ? ' <button class="btn link sm" id="edit-identity">编辑</button>' : ''}</div><div class="v small">${d.identity ? [
+      d.identity.phone && `<a href="tel:${esc(d.identity.phone.replace(/\s/g, ''))}">${esc(prettyPhone(d.identity.phone))}</a>`,
+      d.identity.whatsapp && `<a href="${esc(whatsappLink(d.identity.whatsapp))}" target="_blank" rel="noopener">WhatsApp ${esc(prettyPhone(d.identity.whatsapp))}</a>`,
+      d.identity.email && esc(d.identity.email), d.identity.addr && esc(formatAddress(d.identity.addr)),
+      `${esc(COUNTRY_NAMES[x.country] || '')} · ${esc(LANGUAGES[x.language] || '')}`].filter(Boolean).join('<br>') : '—'}</div></div>
   </div><div style="padding:4px 22px 18px"><div class="stepper">${DONOR_FLOW.map((s, i) => `<div class="s ${i < cur ? 'done' : i === cur ? 'cur' : ''}">${esc(DONOR_STATUS[s])}<span class="en">${s}</span></div>`).join('')}</div></div></div>
   <div class="grid g-main"><div><h2 style="margin-bottom:10px">建档流程 <span class="muted small" style="font-family:var(--sans);font-weight:400">每人一次 · SOP 第 1–11 步</span></h2>
     <div id="steps">${renderSteps({ steps: d.steps, stages: [['recruit', '招募'], ['onboard', '建档']], tz: 'America/Los_Angeles', me: ctx.me })}</div></div>
@@ -101,6 +128,11 @@ export async function renderDonor(view, [id], ctx) {
   root.insertAdjacentHTML('beforeend', panels());
   view.replaceChildren(root);
   bindSteps(root.querySelector('#steps'), { me: ctx.me, reload });
+  root.querySelector('#edit-identity')?.addEventListener('click', () => {
+    const { el: m } = modal({ title: `${x.code} 真实身份`, submit: '保存', wide: true, body: `<div class="stack">${identityFields(d.identity, d.identity.addr?.country || x.country || 'US', x.language || 'en')}</div>`,
+      onSubmit: async (f) => { await api.patch(`/donors/${x.id}/identity`, readIdentity(f)); toast('已保存'); reload(); } });
+    bindAddresses(m);
+  });
   mountPanels(root, { donor_id: Number(id) });
 }
 

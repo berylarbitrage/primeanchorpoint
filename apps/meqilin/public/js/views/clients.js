@@ -4,29 +4,36 @@ import { can } from '../session.js';
 import { esc, fmt, fmtDate, toast, modal, opts } from '../ui.js';
 import { CASE_TYPES, CASE_STATUS, CLIENT_SOURCES } from '../categories.js';
 import { newCaseModal } from './cases.js';
-import { personCard, readPeople, sexShort } from './people-form.js';
+import { personCard, readPeople, bindPeople, sexShort } from './people-form.js';
+import { COUNTRY_NAMES as COUNTRY, LANGUAGES as LANG, personNames, prettyPhone, whatsappLink } from '../intl.js';
 
-const COUNTRY = { CN: '中国', US: '美国', other: '其他' };
-const LANG = { zh: '中文', en: '英文' };
 const casePill = (c) => `<a class="pill ${c.status === 'Lead' ? 'grey' : c.status === 'Pregnant' ? 'gold' : ''}" href="/ivf/cases/${c.id}" title="${esc(CASE_TYPES[c.case_type])} · ${esc(CASE_STATUS[c.status] || c.status)}">${esc(c.code)}</a>`;
 
 export async function render(view, [openId], ctx) {
   window.__mqctx = ctx;
   ctx.crumbs('ivf.meqilin', '全部客户');
-  const state = { q: '', type: '' };
+  const state = { q: '', type: '', country: '', lang: '', portal: '', status: '' };
   view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Clients</div><h1>全部客户</h1>
     <div class="sub">每位客户一行：基本信息、联系方式、名下所有案例。点一行看详情${can('client.edit') ? '、改资料' : ''}</div></div>
     <div class="actions">${can('client.edit') ? '<button class="btn" id="new-client">＋ 新建客户</button>' : ''}</div></div>
     ${can('client.contact') ? '' : '<div class="notice" style="margin-bottom:14px">你的账号没有"看客户联系方式"权限，微信、电话、邮箱显示为 ***。需要的话请找管理员开通。</div>'}
     <div class="grid g4" id="stats" style="margin-bottom:18px"></div>
-    <div class="filters"><input class="input" id="f-q" placeholder="搜客户编号、成员姓名、案例编号" style="width:240px" value="${esc(state.q)}">
-      <select class="input" id="f-type"><option value="">全部案例类型</option>${opts(CASE_TYPES)}</select></div>
-    <div class="card"><table class="tbl clients"><thead><tr><th>客户</th><th>家庭</th><th>成员</th><th>微信</th><th>电话</th><th>来源</th><th>负责人</th><th>案例</th><th>最近沟通</th><th>建档</th></tr></thead>
+    <div class="filters"><input class="input" id="f-q" placeholder="搜编号、中英文姓名、电话、微信、WhatsApp" style="width:280px" value="${esc(state.q)}">
+      <select class="input" id="f-type"><option value="">全部案例类型</option>${opts(CASE_TYPES)}</select>
+      <select class="input" id="f-status"><option value="">全部状态</option>${opts(CASE_STATUS)}</select>
+      <select class="input" id="f-country"><option value="">全部国家</option>${opts(COUNTRY)}</select>
+      <select class="input" id="f-lang"><option value="">全部语言</option>${opts(LANG)}</select>
+      <select class="input" id="f-portal"><option value="">客户门户：全部</option><option value="on">已开通</option><option value="invited">发了链接未开通</option><option value="none">没开通</option></select></div>
+    <div class="card"><table class="tbl clients"><thead><tr><th>客户</th><th>家庭</th><th>成员（中文 / 英文）</th><th>微信</th><th>电话 / WhatsApp</th><th>国家 · 语言</th><th>来源</th><th>负责人</th><th>案例</th><th>最近沟通</th><th>建档</th></tr></thead>
     <tbody id="rows"></tbody></table></div>`;
   let rows = [];
   const draw = async () => {
     rows = await api.get(`/clients${state.q ? `?q=${encodeURIComponent(state.q)}` : ''}`);
-    const shown = state.type ? rows.filter((r) => r.cases.some((c) => c.case_type === state.type)) : rows;
+    const portalOf = (p) => (p.portal?.activated_at && p.portal.active !== false ? 'on' : p.portal ? 'invited' : 'none');
+    const shown = rows.filter((r) => (!state.type || r.cases.some((c) => c.case_type === state.type))
+      && (!state.status || r.cases.some((c) => c.status === state.status))
+      && (!state.country || r.country === state.country) && (!state.lang || r.language === state.lang || r.people.some((p) => p.language === state.lang))
+      && (!state.portal || r.people.some((p) => portalOf(p) === state.portal)));
     const active = rows.filter((r) => r.cases.some((c) => !['Closed', 'Withdrawn'].includes(c.status)));
     view.querySelector('#stats').innerHTML = [
       ['客户', rows.length], ['进行中', active.length], ['案例', rows.reduce((n, r) => n + r.cases.length, 0)],
@@ -35,31 +42,33 @@ export async function render(view, [openId], ctx) {
     view.querySelector('#rows').innerHTML = shown.map((r) => `<tr class="click" data-id="${r.id}">
       <td class="code">${esc(r.code)}</td>
       <td><div>${esc(r.name_zh)}</div>${r.name_en ? `<div class="small muted">${esc(r.name_en)}</div>` : ''}</td>
-      <td class="small">${r.people.map((p) => `<div class="nowrap">${esc(p.name_zh)}${p.sex ? `<span class="muted">（${sexShort(p.sex)}）</span>` : ''}${p.remind ? ' <span title="开了打针微信提醒">⏰</span>' : ''}</div>`).join('') || '—'}</td>
+      <td class="small">${r.people.map((p) => { const n = personNames(p); return `<div class="nowrap">${esc(n.zh)}${n.en ? ` <span class="muted">${esc(n.en)}</span>` : ''}${p.sex ? `<span class="muted">（${sexShort(p.sex)}）</span>` : ''}${p.remind ? ' <span title="开了打针微信提醒">⏰</span>' : ''}${p.portal?.activated_at ? ' <span class="pill" title="客户门户已开通">门户</span>' : ''}</div>`; }).join('') || '—'}</td>
       <td class="small">${r.people.map((p) => `<div>${esc(p.wechat || '—')}</div>`).join('') || '—'}</td>
-      <td class="small nowrap">${r.people.map((p) => `<div>${esc(p.phone || '—')}</div>`).join('') || '—'}</td>
+      <td class="small nowrap">${r.people.map((p) => `<div>${esc(p.phone === '***' ? '***' : prettyPhone(p.phone) || '—')}${p.whatsapp && p.whatsapp !== '***' ? ` <a href="${esc(whatsappLink(p.whatsapp))}" target="_blank" rel="noopener" title="WhatsApp ${esc(prettyPhone(p.whatsapp))}">WA</a>` : ''}</div>`).join('') || '—'}</td>
+      <td class="small nowrap">${esc(COUNTRY[r.country] || r.country || '—')} · ${esc(LANG[r.language] || r.language || '—')}</td>
       <td class="small">${esc(r.source || '—')}</td><td class="small">${esc(r.owner || '—')}</td>
       <td><div class="row wrap" style="gap:4px">${r.cases.map(casePill).join('') || '<span class="muted small">—</span>'}</div></td>
       <td class="small nowrap">${r.last_contact ? fmt(r.last_contact) : '—'}</td><td class="small nowrap">${fmtDate(r.created_at.slice(0, 10))}</td></tr>`).join('')
-      || '<tr><td colspan="10" class="empty">没有找到客户</td></tr>';
+      || '<tr><td colspan="11" class="empty">没有找到客户</td></tr>';
   };
   let t;
   view.querySelector('#f-q').oninput = (e) => { clearTimeout(t); t = setTimeout(() => { state.q = e.target.value.trim(); draw(); }, 250); };
-  view.querySelector('#f-type').onchange = (e) => { state.type = e.target.value; draw(); };
+  for (const k of ['type', 'status', 'country', 'lang', 'portal']) view.querySelector(`#f-${k}`).onchange = (e) => { state[k] = e.target.value; draw(); };
   // 新建客户 = 建客户档案 + 第一个案例（和案例看板的"新建案例"同一个表单）
   view.querySelector('#new-client')?.addEventListener('click', () => newCaseModal(ctx));
   view.addEventListener('click', (e) => {
     if (e.target.closest('a')) return;
     const tr = e.target.closest('tr[data-id]');
-    if (tr) detail(rows.find((r) => r.id === Number(tr.dataset.id)), draw);
+    if (tr) detail(rows.find((r) => r.id === Number(tr.dataset.id)), draw, reopen);
   });
   await draw();
   // 从案例页点客户编号进来：直接打开这位客户
   const hit = openId && rows.find((r) => r.id === Number(openId));
-  if (hit) detail(hit, draw);
+  if (hit) detail(hit, draw, reopen);
+  async function reopen(id) { await draw(); const r = rows.find((x) => x.id === id); if (r) detail(r, draw, reopen); }
 }
 
-function detail(r, redraw) {
+function detail(r, redraw, reopen) {
   const editable = can('client.edit');
   const contactLocked = !can('client.contact');
   const dis = editable ? '' : 'disabled';
@@ -79,7 +88,7 @@ function detail(r, redraw) {
       <div class="row" style="justify-content:space-between;margin-top:6px"><h2>家庭成员 <span class="muted small" style="font-family:var(--sans);font-weight:400">每人一份资料；检查、知情同意书、用药、提醒按人分开</span></h2>
         ${editable ? '<button type="button" class="btn ghost sm" id="add-person">＋ 添加成员</button>' : ''}</div>
       ${contactLocked ? '<div class="notice">你的账号没有"看客户联系方式"权限，微信、电话、邮箱显示为 ***，也不能修改。</div>' : ''}
-      <div id="people" class="stack">${r.people.map((p, i) => personCard(p, i, { ...opt, removable: r.people.length > 1 })).join('')}</div>
+      <div id="people" class="stack">${r.people.map((p, i) => personCard(p, i, { ...opt, country: r.country || 'CN', removable: r.people.length > 1 })).join('')}</div>
       <div class="card"><div class="hd"><h2>名下案例</h2><span class="muted small">负责人 ${esc(r.owner || '—')}</span>
         ${editable ? '<button type="button" class="btn ghost sm" id="another-case" style="margin-left:auto">＋ 再开一个案例</button>' : ''}</div>
       <div class="list">${r.cases.map((c) => `<a class="item click" href="/ivf/cases/${c.id}"><span class="code" style="min-width:64px">${esc(c.code)}</span>
@@ -88,15 +97,16 @@ function detail(r, redraw) {
     onSubmit: async (f) => {
       const body = Object.fromEntries(['name_zh', 'name_en', 'country', 'language', 'source', 'notes'].map((k) => [k, f[k].value]));
       body.people = readPeople(f, { contactLocked });
-      if (body.people.some((p) => !p.name_zh.trim())) { toast('每位成员都要填称呼', true); return false; }
+      if (body.people.some((p) => !p.cn_last.trim() && !p.name_zh)) { toast('每位成员都要填中文姓', true); return false; }
       await api.patch(`/clients/${r.id}`, body);
       toast('客户资料已保存');
       redraw();
     },
   });
   const box = el.querySelector('#people');
+  bindPeople(el, { onChange: () => { el.remove(); reopen(r.id); } });
   el.querySelector('#add-person')?.addEventListener('click', () => {
-    box.insertAdjacentHTML('beforeend', personCard({}, box.children.length, opt));
+    box.insertAdjacentHTML('beforeend', personCard({}, box.children.length, { ...opt, country: r.country || 'CN' }));
     box.lastElementChild.querySelector('input').focus();
   });
   el.querySelector('#another-case')?.addEventListener('click', () => { el.remove(); newCaseModal(window.__mqctx, r); });

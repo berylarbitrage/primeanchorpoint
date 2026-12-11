@@ -13,6 +13,7 @@ import { router as clientRoutes } from './src/routes/clients.js';
 import { router as orgRoutes } from './src/routes/orgs.js';
 import { router as staffRoutes } from './src/routes/staff.js';
 import { router as mailRoutes, inboundRouter } from './src/routes/mail.js';
+import { router as portalRoutes } from './src/routes/portal.js';
 import { seed } from './src/db/seed.js';
 import { sendDueReminders, wechatMode } from './src/domain/wechat.js';
 
@@ -24,13 +25,15 @@ app.use('/api/inbound', express.json({ limit: '40mb' }));
 app.use(express.json({ limit: '1mb' }));
 app.use(detectPortal, loadUser);
 
+// 客户门户：客户自己的会话，不经过员工登录
+app.use('/api/portal', portalRoutes);
 app.use('/api', authRoutes, inboundRouter);
 app.use('/api', requireUser, caseRoutes, donorRoutes, dashRoutes, clientRoutes, orgRoutes, staffRoutes, mailRoutes);
 app.use('/api', (_req, res) => res.status(404).json({ error: '接口不存在' }));
 
 // 前端：同一个单页，按门户显示不同菜单
 app.use(express.static(config.publicDir, { index: false }));
-app.get(['/', '/ivf', '/ivf/*rest', '/donor', '/donor/*rest'], (_req, res) =>
+app.get(['/', '/ivf', '/ivf/*rest', '/donor', '/donor/*rest', '/portal', '/portal/*rest'], (_req, res) =>
   res.sendFile(path.join(config.publicDir, 'index.html')));
 
 // 统一错误：业务规则错误（如缺文件、关卡未过）返回 409 和中文提示

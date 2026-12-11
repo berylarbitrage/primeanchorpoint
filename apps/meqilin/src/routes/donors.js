@@ -1,5 +1,8 @@
 // donor 门户：招募漏斗、捐献者库、档案、周期。
 import { Router } from 'express';
+import { nextCode } from '../domain/codes.js';
+import { normalizeIdentity } from '../../public/js/validate.js';
+import { countryCode, LANGUAGES, splitNameEn } from '../../public/js/intl.js';
 import { one, many, tx } from '../db/index.js';
 import { requirePerm, canSeeDonorIdentity } from '../auth.js';
 import { instantiate, latestTemplate } from '../domain/workflow.js';
@@ -24,20 +27,45 @@ router.get('/donors', async (req, res) => {
 
 // 新线索（网站表单第二期自动进来）
 router.post('/donors', requirePerm('donor.create'), async (req, res) => {
-  const { kind = 'egg', legal_name, phone, email, region, profile = {} } = req.body || {};
-  if (!legal_name) return res.status(400).json({ error: '姓名必填' });
+  const { kind = 'egg', region, profile = {} } = req.body || {};
+  const country = countryCode(req.body?.country) || 'US';
+  const language = LANGUAGES[req.body?.language] ? req.body.language : 'en';
+  // 老接口只传 legal_name：拆成名和姓
+  const b = { ...req.body, ...(req.body?.legal_name && !req.body.first_name ? (({ first, last }) => ({ first_name: first, last_name: last }))(splitNameEn(req.body.legal_name)) : {}) };
+  const { identity, error } = normalizeIdentity(b, country);
+  if (error) return res.status(400).json({ error });
   const d = await tx(async (q) => {
-    const n = (await one(`SELECT nextval('donor_code_seq') AS n`, [], q)).n;
     const donor = await one(
-      `INSERT INTO donors(code, kind, region, profile, owner_id) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-      [`D${String(n).padStart(3, '0')}`, kind, region || null, JSON.stringify(profile), req.user.id], q);
-    await one(`INSERT INTO donor_identities(donor_id, legal_name, phone, email) VALUES ($1,$2,$3,$4) RETURNING donor_id`,
-      [donor.id, legal_name, phone || null, email || null], q);
+      `INSERT INTO donors(code, kind, region, profile, owner_id, country, language) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [await nextCode(q, 'donor', country), kind, region || identity.addr?.state || null, JSON.stringify(profile), req.user.id, country, language], q);
+    await one(`INSERT INTO donor_identities(donor_id, legal_name, first_name, last_name, phone, whatsapp, email, addr, address) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING donor_id`,
+      [donor.id, identity.legal_name, identity.first_name, identity.last_name, identity.phone, identity.whatsapp, identity.email,
+        identity.addr ? JSON.stringify(identity.addr) : null, identity.address], q);
     await instantiate(q, { subject: 'donor', id: donor.id, template: await latestTemplate('donor_onboarding', q) });
     await audit(q, req.user.id, 'create', 'donors', donor.id);
     return donor;
   });
   res.json(d);
+});
+
+// 改真实身份（名、姓、电话、WhatsApp、邮箱、地址）和语言：要"看捐献者真实身份"权限
+router.patch('/donors/:id/identity', requirePerm('donor.identity'), async (req, res) => {
+  const id = Number(req.params.id);
+  const donor = await one('SELECT * FROM donors WHERE id=$1', [id]);
+  if (!donor) return res.status(404).json({ error: '捐献者不存在' });
+  const country = countryCode(req.body?.country) || donor.country || 'US';
+  const { identity, error } = normalizeIdentity(req.body || {}, country);
+  if (error) return res.status(400).json({ error });
+  const language = LANGUAGES[req.body?.language] ? req.body.language : donor.language;
+  await tx(async (q) => {
+    await one('UPDATE donors SET language=$2, country=$3 WHERE id=$1 RETURNING id', [id, language, country], q);
+    await one(`INSERT INTO donor_identities(donor_id, legal_name, first_name, last_name, phone, whatsapp, email, addr, address) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      ON CONFLICT (donor_id) DO UPDATE SET legal_name=EXCLUDED.legal_name, first_name=EXCLUDED.first_name, last_name=EXCLUDED.last_name, phone=EXCLUDED.phone,
+        whatsapp=EXCLUDED.whatsapp, email=EXCLUDED.email, addr=EXCLUDED.addr, address=EXCLUDED.address RETURNING donor_id`,
+    [id, identity.legal_name, identity.first_name, identity.last_name, identity.phone, identity.whatsapp, identity.email, identity.addr ? JSON.stringify(identity.addr) : null, identity.address], q);
+    await audit(q, req.user.id, 'update', 'donor_identities', id, { fields: Object.keys(identity) });
+  });
+  res.json({ ok: true });
 });
 
 router.get('/donors/:id', async (req, res) => {

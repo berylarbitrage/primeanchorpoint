@@ -4,6 +4,7 @@ import { one, many } from '../db/index.js';
 import { requirePerm } from '../auth.js';
 import { audit } from '../domain/audit.js';
 import { normalizeOrg } from '../../public/js/validate.js';
+import { nextCode } from '../domain/codes.js';
 
 export const router = Router();
 
@@ -39,9 +40,10 @@ router.post('/orgs', requirePerm('clinic.edit'), async (req, res) => {
   const { org, error } = normalizeOrg(req.body);
   if (error) return res.status(400).json({ error });
   const row = await one(
-    `INSERT INTO organizations(kind, name, city, country, timezone, address, website, notes, active, contacts)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-    [org.kind, org.name, org.city, org.country, org.timezone, org.address, org.website, org.notes, org.active, JSON.stringify(org.contacts)]);
+    `INSERT INTO organizations(code, kind, name, city, country, timezone, address, addr, language, website, notes, active, contacts)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+    [await nextCode(undefined, org.kind === 'clinic' ? 'clinic' : 'org', org.country), org.kind, org.name, org.city, org.country, org.timezone, org.address,
+      org.addr ? JSON.stringify(org.addr) : null, org.language, org.website, org.notes, org.active, JSON.stringify(org.contacts)]);
   await audit(null, req.user.id, 'create', 'organizations', row.id, { name: row.name });
   res.json(row);
 });
@@ -53,9 +55,10 @@ router.patch('/orgs/:id', requirePerm('clinic.edit'), async (req, res) => {
   const { org, error } = normalizeOrg({ ...cur, ...req.body });
   if (error) return res.status(400).json({ error });
   const row = await one(
-    `UPDATE organizations SET kind=$2, name=$3, city=$4, country=$5, timezone=$6, address=$7, website=$8, notes=$9, active=$10, contacts=$11, updated_at=now()
-     WHERE id=$1 RETURNING *`,
-    [id, org.kind, org.name, org.city, org.country, org.timezone, org.address, org.website, org.notes, org.active, JSON.stringify(org.contacts)]);
+    `UPDATE organizations SET kind=$2, name=$3, city=$4, country=$5, timezone=$6, address=$7, website=$8, notes=$9, active=$10, contacts=$11,
+       addr=$12, language=$13, updated_at=now() WHERE id=$1 RETURNING *`,
+    [id, org.kind, org.name, org.city, org.country, org.timezone, org.address, org.website, org.notes, org.active, JSON.stringify(org.contacts),
+      org.addr ? JSON.stringify(org.addr) : null, org.language]);
   await audit(null, req.user.id, 'update', 'organizations', id, { name: row.name });
   res.json(row);
 });

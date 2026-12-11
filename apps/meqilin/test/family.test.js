@@ -14,6 +14,8 @@ delete process.env.WECOM_CORP_ID;
 
 const { migrate, one, many, tx, query, close } = await import('../src/db/index.js');
 const { seed } = await import('../src/db/seed.js');
+const { seedRefs } = await import('./seed-refs.js');
+let R = {};
 const { effectivePerms } = await import('../src/auth.js');
 const { stepPeople, stepName } = await import('../src/domain/workflow.js');
 const { sendClinicMail } = await import('../src/domain/mail.js');
@@ -26,9 +28,10 @@ let people;
 before(async () => {
   await migrate();
   await seed();
+  R = await seedRefs();
   cs = await one(`SELECT * FROM users WHERE username='cs'`);
   cs.perms = effectivePerms(cs);
-  fam = await one(`SELECT * FROM cases WHERE code='C0126'`);
+  fam = await one(`SELECT * FROM cases WHERE code='${R.C0126}'`);
   people = await many('SELECT * FROM client_people WHERE client_id=$1 ORDER BY sort, id', [fam.client_id]);
 });
 after(async () => { await close(); fs.rmSync(dir, { recursive: true, force: true }); });

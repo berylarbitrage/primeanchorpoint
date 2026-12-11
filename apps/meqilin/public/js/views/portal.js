@@ -1,0 +1,172 @@
+// 客户门户（/portal）。和员工系统分开：客户不能自己注册，只能用客服发的链接开通（每个家庭成员一个账号）。
+//   /portal/invite/<链接>  设登录名和密码（重设密码也是这个页面）
+//   /portal               登录后：进度、我的打针日历（复制、上传照片 / 视频）、要传的文件、我的资料
+import { api } from '../api.js';
+import { esc, toast, fmtDate, pickFile } from '../ui.js';
+import { currentPath, go } from '../router.js';
+import { groupDosesByDay, dayCopyText, doseWhen, doseWhat } from '../med-text.js';
+import { LANGUAGES, personNames } from '../intl.js';
+import { phoneField, readPhone, addressFields, readAddress, bindAddresses, langSelect } from './fields.js';
+import { copy } from './people-form.js';
+
+const STAGE_ZH = { consult: '咨询签约', testing: '检查', retrieval: '取卵周期', donor_egg: '捐卵', freezing: '冻卵', embryo: '胚胎', surrogacy: '代孕', transfer: '移植怀孕', birth: '出生回家', closing: '结案' };
+const STATUS_ZH = { Lead: '咨询中', Client: '已签约', Matched: '已匹配', Pregnant: '已怀孕', Delivered: '已出生', 'Baby Home': '已回家', Closed: '已结案', 'On Hold': '暂停' };
+const root = () => document.getElementById('root');
+const nav = (p) => { if (go(p)) render(); };
+
+/** 门户入口：app.js 看到路径以 /portal 开头就交给这里 */
+export async function render() {
+  document.title = '美麒麟 · 客户门户';
+  const path = currentPath();
+  const m = path.match(/^\/portal\/invite\/(.+)$/);
+  if (m) return invitePage(window.MQ_DEMO ? m[1].replaceAll('/', '-') : m[1]);
+  const me = (await api.get('/portal/me')).account;
+  if (!me) return loginPage();
+  return home(me);
+}
+
+const frame = (inner, me) => `<div class="portal-shell"><div class="portal-top"><b>美麒麟</b><span class="small" style="opacity:.7">客户门户</span><span class="grow"></span>
+  ${me ? `<span class="small">${esc(me.name_zh)} · ${esc(me.client_code)}</span><button class="btn sm ghost" id="p-logout" style="border-color:#5d7a6a;color:#fff">退出</button>` : ''}</div>${inner}</div>`;
+
+async function invitePage(token) {
+  let info;
+  try { info = await api.get(`/portal/invite/${encodeURIComponent(token)}`); } catch (err) {
+    root().innerHTML = frame(`<div class="portal-auth card"><div class="bd stack"><h2>链接不能用</h2><div class="notice red">${esc(err.message)}</div>
+      <div class="small muted">已经设置过的请直接 <a href="/portal">登录</a>。</div></div></div>`);
+    return;
+  }
+  root().innerHTML = frame(`<form class="portal-auth card" id="f"><div class="bd stack">
+    <div><div class="eyebrow">${info.reset ? 'Reset password' : 'Welcome'}</div><h2>${info.reset ? '重新设置密码' : '开通客户门户'}</h2>
+      <div class="small muted">${esc(info.name)}（${esc(info.family)}）您好。${info.reset ? '设置新密码后旧密码作废。' : '设置登录名和密码，以后用它登录查看进度、打针日历、上传文件。'}</div></div>
+    <label class="field"><span>登录名（邮箱或手机号）</span><input class="input" name="login" value="${esc(info.login || '')}" autocomplete="username" required></label>
+    <label class="field"><span>密码（至少 8 位，要有字母和数字）</span><input class="input" type="password" name="password" autocomplete="new-password" required></label>
+    <label class="field"><span>再输一次</span><input class="input" type="password" name="password2" autocomplete="new-password" required></label>
+    <button class="btn" style="justify-content:center">${info.reset ? '保存新密码' : '开通'}</button></div></form>`);
+  root().querySelector('#f').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (f.password.value !== f.password2.value) return toast('两次密码不一样', true);
+    try {
+      await api.post(`/portal/invite/${encodeURIComponent(token)}`, { login: f.login.value, password: f.password.value });
+      toast(info.reset ? '密码已更新' : '开通成功');
+      nav('/portal');
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
+function loginPage() {
+  root().innerHTML = frame(`<form class="portal-auth card" id="f"><div class="bd stack">
+    <div><div class="eyebrow">Client Sign-in</div><h2>客户登录</h2><div class="small muted">第一次使用请点客服发给您的链接开通。忘记密码请联系客服发重设链接。</div></div>
+    <label class="field"><span>登录名</span><input class="input" name="login" autocomplete="username" required></label>
+    <label class="field"><span>密码</span><input class="input" type="password" name="password" autocomplete="current-password" required></label>
+    <button class="btn" style="justify-content:center">登录</button>
+    <div class="small muted">员工请走 <a href="/ivf">员工系统</a>。</div></div></form>`);
+  root().querySelector('#f').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api.post('/portal/login', { login: e.target.login.value, password: e.target.password.value }); render(); } catch (err) { toast(err.message, true); }
+  };
+}
+
+let tab = 'progress';
+async function home(me) {
+  const [h, d] = await Promise.all([api.get('/portal/home'), api.get('/portal/doses')]);
+  const n = personNames(h.me);
+  const todo = h.cases.flatMap((c) => c.steps.filter((s) => s.mine && s.missing.length).map((s) => ({ ...s, case: c })));
+  const upcoming = d.doses.filter((x) => x.on_date >= d.today && x.status === 'planned');
+  const tabs = [['progress', '进度'], ['meds', `打针日历${upcoming.length ? ` · ${upcoming.length}` : ''}`], ['upload', `要传的文件${todo.length ? ` · ${todo.length}` : ''}`], ['me', '我的资料']];
+  root().innerHTML = frame(`<div class="portal-main">
+    <div><h1 style="font-size:24px">${esc(n.zh)} ${n.en ? `<span class="muted" style="font-size:16px">${esc(n.en)}</span>` : ''}</h1>
+      <div class="small muted">${esc(h.account.family_name)} · 客户编号 <span class="code">${esc(h.account.client_code)}</span>${h.people.length > 1 ? ' · 每位家庭成员各自一个账号，这里只显示您自己的打针和要传的文件' : ''}</div></div>
+    <div class="seg portal-tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div id="pv"></div></div>`, me);
+  root().querySelector('#p-logout').onclick = async () => { await api.post('/portal/logout'); render(); };
+  root().querySelector('.portal-tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) { tab = b.dataset.t; home(me); } };
+  const pv = root().querySelector('#pv');
+  const again = () => home(me);
+  if (tab === 'progress') pv.innerHTML = progress(h);
+  if (tab === 'meds') meds(pv, d, h.me, again);
+  if (tab === 'upload') uploads(pv, h, todo, again);
+  if (tab === 'me') profile(pv, h.me, again);
+}
+
+function progress(h) {
+  return h.cases.map((c) => {
+    const steps = c.steps;
+    const stages = [...new Set(steps.map((s) => s.stage))];
+    const done = steps.filter((s) => s.status !== 'todo').length;
+    return `<div class="card"><div class="hd"><div><div class="eyebrow">${esc(c.type_name || '')}</div><h2><span class="code">${esc(c.code)}</span></h2></div>
+      <span class="pill">${esc(STATUS_ZH[c.status] || c.status)}</span></div><div class="bd stack">
+      <div class="small muted">${esc(c.clinic || '')} · 进度 ${done}/${steps.length}</div><div class="progress"><i style="width:${steps.length ? (done / steps.length) * 100 : 0}%"></i></div>
+      <div class="stack small">${stages.map((st) => { const ss = steps.filter((s) => s.stage === st); if (!ss.length) return ''; const dn = ss.filter((s) => s.status !== 'todo').length;
+        return `<div class="row"><b style="min-width:80px">${esc(STAGE_ZH[st] || st)}</b><span class="grow muted">${ss.map((s) => `${s.status === 'done' ? '✓' : s.status === 'na' ? '–' : '○'} ${esc(s.name)}`).slice(0, 8).join('　')}</span><span class="pill ${dn === ss.length ? '' : 'grey'}">${dn}/${ss.length}</span></div>`; }).join('')}</div>
+    </div></div>`;
+  }).join('') || '<div class="empty card">还没有案例</div>';
+}
+
+function meds(pv, d, me, again) {
+  const groups = groupDosesByDay(d.doses);
+  pv.innerHTML = `<div class="card"><div class="hd"><h2>我的打针日历</h2><span class="muted small">时间按诊所当地时间，括号里是北京时间。打完请拍照或录视频上传。</span></div>
+    ${groups.map((g) => `<div class="p-day ${g.day === d.today ? 'today' : ''}">${fmtDate(g.day)}${g.day === d.today ? ' · 今天' : ''}<span class="grow"></span>
+        <button class="btn sm ghost" data-copy="${esc(g.key)}">⧉ 复制当天用药</button></div>
+      ${g.doses.map((x) => `<div class="p-dose ${x.proofs?.length ? 'proof' : ''}"><div class="grow"><b>${esc(doseWhat(x))}</b><div class="small muted">${esc(doseWhen(x))}${x.notes ? ` · ${esc(x.notes)}` : ''}</div>
+          ${x.proofs?.length ? `<div class="small">${x.proofs.map((f) => `<a href="/api/portal/documents/${f.id}" target="_blank">${/^video/.test(f.mime) ? '🎬' : '📷'} 已上传</a>`).join(' ')}</div>` : ''}</div>
+        ${x.proofs?.length ? '<span class="pill green">✓ 已上传</span>' : x.status === 'done' ? '<span class="pill">已打</span>' : x.status === 'missed' ? '<span class="pill red">漏打</span>' : ''}
+        <button class="btn sm ${x.proofs?.length ? 'ghost' : ''}" data-up="${x.id}">📷 ${x.proofs?.length ? '再传' : '上传照片 / 视频'}</button></div>`).join('')}`).join('')
+      || '<div class="empty">还没有用药安排</div>'}</div>`;
+  pv.onclick = async (e) => {
+    const c = e.target.closest('[data-copy]'); const u = e.target.closest('[data-up]');
+    try {
+      if (c) await copy(dayCopyText(groups.find((g) => g.key === c.dataset.copy).doses, me));
+      if (u) {
+        const file = await pickFile('image/*,video/*'); if (!file) return;
+        if (!/^(image|video)\//.test(file.type)) return toast('只能上传照片或视频', true);
+        const form = new FormData(); form.append('file', file);
+        u.disabled = true; u.textContent = '上传中…';
+        await api.upload(`/portal/doses/${u.dataset.up}/proof`, form);
+        toast('已上传，谢谢！'); again();
+      }
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
+function uploads(pv, h, todo, again) {
+  const recent = h.cases.flatMap((c) => c.uploads.map((u) => ({ ...u, code: c.code })));
+  pv.innerHTML = `<div class="card"><div class="hd"><h2>需要您传的文件</h2><span class="muted small">传上来后客服核对再归档</span></div><div class="list">
+    ${todo.map((s) => `<div class="item"><div class="grow"><b>${esc(s.name)}</b><div class="small muted"><span class="code">${esc(s.case.code)}</span>${s.due_at ? ` · ${fmtDate(String(s.due_at).slice(0, 10))} 前` : ''}</div>
+      <div class="row wrap small" style="gap:6px;margin-top:4px">${s.missing.map((m) => `<button class="btn sm ghost" data-case="${s.case.id}" data-label="${esc(m)}">⬆ ${esc(m)}</button>`).join('')}</div></div></div>`).join('')
+      || '<div class="empty">现在没有要传的 ✓</div>'}</div></div>
+    <div class="card"><div class="hd"><h2>其他文件</h2>${h.cases.length ? `<button class="btn sm ghost" data-case="${h.cases[0].id}" data-label="">⬆ 传一个文件</button>` : ''}</div><div class="list">
+      ${recent.map((u) => `<div class="item small"><span class="code">${esc(u.code)}</span><span class="grow">${esc(u.label)} <span class="muted">${esc(u.original_name)}</span></span><span class="pill ${u.status === 'unfiled' ? 'amber' : ''}">${u.status === 'unfiled' ? '客服核对中' : '已归档'}</span></div>`).join('') || '<div class="empty">还没有上传过</div>'}</div></div>`;
+  pv.onclick = async (e) => {
+    const b = e.target.closest('[data-case]'); if (!b) return;
+    const file = await pickFile(); if (!file) return;
+    const form = new FormData(); form.append('file', file); form.append('label', b.dataset.label || file.name);
+    try { b.disabled = true; await api.upload(`/portal/cases/${b.dataset.case}/upload`, form); toast('已上传，客服会核对'); again(); } catch (err) { toast(err.message, true); b.disabled = false; }
+  };
+}
+
+function profile(pv, p, again) {
+  const n = personNames(p);
+  pv.innerHTML = `<form class="card" id="pf"><div class="hd"><h2>我的资料</h2><span class="muted small">姓名、身份信息要改请联系客服</span></div><div class="bd stack">
+    <div class="grid g2"><div><div class="muted small">中文姓名</div>${esc(n.zh)}</div><div><div class="muted small">英文名（护照）</div>${esc(n.en || '—')}</div></div>
+    <div class="grid g2">
+      <label class="field"><span>微信</span><input class="input" name="wechat" value="${esc(p.wechat || '')}"></label>
+      <label class="field"><span>邮箱</span><input class="input" name="email" type="email" value="${esc(p.email || '')}"></label></div>
+    <div class="grid g2">${phoneField('phone', '电话', p.phone)}${phoneField('whatsapp', 'WhatsApp', p.whatsapp)}</div>
+    ${addressFields('a_', p.address, { title: '住址' })}
+    <div class="grid g2"><label class="field"><span>沟通语言</span>${langSelect('language', p.language || 'zh')}</label>
+      <div class="field"><span>打针微信提醒</span><label class="row small" style="padding:8px 0;gap:6px"><input type="checkbox" name="remind" ${p.remind ? 'checked' : ''}> 提前
+        <select class="input sm" name="remind_lead_min" style="width:auto">${[0, 15, 30, 60, 90, 120, 180].map((m) => `<option value="${m}" ${Number(p.remind_lead_min) === m ? 'selected' : ''}>${m >= 60 ? `${m / 60} 小时` : `${m} 分钟`}</option>`).join('')}</select> 提醒我</label></div></div>
+    <div><button class="btn">保存</button></div></div></form>`;
+  bindAddresses(pv);
+  pv.querySelector('#pf').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      await api.patch('/portal/me', { wechat: f.wechat.value, email: f.email.value, phone: readPhone(f, 'phone'), whatsapp: readPhone(f, 'whatsapp'),
+        address: readAddress(f, 'a_'), language: f.language.value, remind: f.remind.checked, remind_lead_min: Number(f.remind_lead_min.value) });
+      toast('已保存'); again();
+    } catch (err) { toast(err.message, true); }
+  };
+  void LANGUAGES;
+}

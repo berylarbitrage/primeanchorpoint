@@ -66,10 +66,11 @@ export function modal({ title, body, submit = '确定', wide = false, onSubmit, 
 }
 
 /** 选文件（隐藏的 input），返回 File 或 null */
-export function pickFile() {
+export function pickFile(accept = '') {
   return new Promise((resolve) => {
     const input = document.getElementById('file-picker');
     input.value = '';
+    input.accept = accept;
     input.onchange = () => resolve(input.files[0] || null);
     input.click();
   });
