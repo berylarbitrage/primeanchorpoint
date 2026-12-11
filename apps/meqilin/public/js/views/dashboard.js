@@ -1,5 +1,6 @@
 // 工作台：今天要做什么（按北京时间）、今日上传清单、本周日程、到期款项、另一边传来的更新、完成今日。
 import { api } from '../api.js';
+import { can } from '../session.js';
 import { esc, dual, fmtDate, money, ago, toast, modal, daysLate } from '../ui.js';
 
 const UPDATE_TEXT = (u) => {
@@ -16,7 +17,7 @@ const linkFor = (x, portal) => (x.case_id ? `/ivf/cases/${x.case_id}` : x.donor_
 export async function render(view, _params, ctx) {
   const ivf = ctx.portal === 'ivf';
   ctx.crumbs(ivf ? 'ivf.meqilin' : 'donor.meqilin', '工作台');
-  const d = await api.get('/dashboard');
+  const [d, wx] = await Promise.all([api.get('/dashboard'), ivf ? api.get('/wechat-reminders?hours=24').catch(() => null) : null]);
   const todo = [...d.todo.overdue, ...d.todo.today];
   const overdueIds = new Set(d.todo.overdue.map((t) => t.id));
   const otherSide = d.uploads.filter((u) => u.portal !== ctx.portal);
@@ -58,6 +59,7 @@ export async function render(view, _params, ctx) {
     </div>
 
     <div class="stack">
+      ${wx ? wechatCard(wx) : ''}
       <div class="card"><div class="hd"><h2>${ivf ? '夜间更新' : '更新'}</h2><span class="muted small">${ivf ? '美国白天发生的事 + donor 那边传来的' : 'ivf 那边传来的 + 最近变化'}</span></div>
         <div class="list">${d.updates.length ? d.updates.map((u) => `<div class="item"><span class="code" style="min-width:52px">${esc(u.ref || '')}</span>
           <div class="grow small">${UPDATE_TEXT(u)}<div class="muted">${esc(u.by_name || '')} · ${ago(u.at)}</div></div></div>`).join('') : '<div class="empty">没有新的更新</div>'}</div></div>
@@ -68,6 +70,22 @@ export async function render(view, _params, ctx) {
           <div class="num"><div>${money(p.amount_cents)}</div>${new Date(p.due_on) < new Date() ? '<span class="pill red">逾期</span>' : ''}</div></div>`).join('') : '<div class="empty">没有到期款项</div>'}</div></div>
     </div>
   </div>`;
+
+  view.querySelector('#wx')?.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-wx]'); if (!b) return;
+    const r = wx.rows.find((x) => x.id === Number(b.dataset.id));
+    try {
+      if (b.dataset.wx === 'copy') {
+        await navigator.clipboard.writeText(r.text);
+        b.textContent = '已复制'; toast(`已复制，到微信发给 ${r.person_name}${r.wechat ? `（${r.wechat}）` : ''}，发完点"已发"`);
+        return;
+      }
+      if (b.dataset.wx === 'cancel' && !confirm('这条不发了？')) return;
+      await api.post(`/wechat-reminders/${r.id}`, { status: b.dataset.wx === 'sent' ? 'sent' : 'cancelled' });
+      toast(b.dataset.wx === 'sent' ? '已记为已发，记进了沟通记录' : '已取消');
+      ctx.refresh();
+    } catch (err) { toast(err.message, true); }
+  });
 
   view.querySelector('#closeout').onclick = async () => {
     try {
@@ -80,4 +98,21 @@ export async function render(view, _params, ctx) {
         <div><h3>明天要做</h3>${li(s.tomorrow, '明天没有到期的步骤')}</div></div>`, onSubmit: () => ctx.refresh() });
     } catch (err) { toast(err.message, true); }
   };
+}
+
+/** 待发微信提醒：3 小时内到点的、过了点没发的。客服复制 → 在微信里发 → 点已发 */
+function wechatCard(wx) {
+  const now = Date.now();
+  const bj = (t) => new Date(t).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return `<div class="card" id="wx"><div class="hd"><h2>待发微信提醒</h2>
+    <span class="muted small">${wx.mode === 'wecom' ? '企业微信会自动推送；这里是推送失败、需要手动发的' : '24 小时内到点的打针提醒（北京时间）。复制 → 微信里发给客户 → 点"已发"'}</span></div>
+    <div class="list">${wx.rows.length ? wx.rows.map((r) => {
+      const late = new Date(r.send_at).getTime() < now;
+      return `<div class="item wx-item"><span class="code" style="min-width:52px">${esc(r.case_code || '')}</span>
+        <div class="grow"><div><b>${esc(r.person_name)}</b> <span class="small muted">${r.wechat ? `微信 ${esc(r.wechat)}` : '<span style="color:var(--red)">没登记微信</span>'}</span>
+          ${r.status === 'failed' ? `<span class="pill red" title="${esc(r.error || '')}">自动发失败</span>` : late ? '<span class="pill red">该发了</span>' : `<span class="pill amber">北京 ${bj(r.send_at)}</span>`}</div>
+          <div class="small wx-text">${esc(r.text)}</div></div>
+        ${can('step.work') ? `<div class="stack" style="gap:4px"><button class="btn sm" data-wx="copy" data-id="${r.id}">复制</button>
+          <button class="btn sm ghost" data-wx="sent" data-id="${r.id}">已发</button><button class="btn sm ghost" data-wx="cancel" data-id="${r.id}">不发</button></div>` : ''}</div>`;
+    }).join('') : '<div class="empty">现在没有要发的提醒 ✓</div>'}</div></div>`;
 }

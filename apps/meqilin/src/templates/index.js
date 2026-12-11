@@ -10,12 +10,12 @@ const SPERM = { key: 'sperm_source', label: '精子来源', options: { partner: 
 const COUNTRY = { key: 'country', label: '国家', options: { US: '美国', MX: '墨西哥' } };
 
 export const TEMPLATES = [
-  caseTemplate('freeze', '冻卵', ['consult', 'mom_tests', 'retrieval', 'freezing', 'closing'], [COUNTRY]),
+  caseTemplate('freeze', '冻卵', ['consult', 'mom_tests', 'consents', 'retrieval', 'freezing', 'closing'], [COUNTRY]),
   caseTemplate('own_egg_surrogacy', '自卵 + 代孕',
-    ['consult', 'mom_tests', 'dad_tests', 'retrieval', 'sperm_ready', 'embryo', 'surrogacy', 'transfer', 'birth', 'closing_trust', 'closing'],
+    ['consult', 'mom_tests', 'dad_tests', 'consents', 'retrieval', 'sperm_ready', 'embryo', 'surrogacy', 'transfer', 'birth', 'closing_trust', 'closing'],
     [SPERM, COUNTRY]),
   caseTemplate('donor_egg_surrogacy', '捐卵 + 代孕',
-    ['consult', 'dad_tests', 'donor_egg', 'sperm_ready', 'embryo', 'surrogacy', 'transfer', 'birth', 'closing_trust', 'closing'],
+    ['consult', 'dad_tests', 'consents', 'donor_egg', 'sperm_ready', 'embryo', 'surrogacy', 'transfer', 'birth', 'closing_trust', 'closing'],
     [SPERM, COUNTRY]),
   { key: 'donor_onboarding', name: '捐献者建档', portal: 'donor', subject: 'donor',
     definition: { stages: DONOR_STAGES, settings: [], steps: donorOnboarding } },

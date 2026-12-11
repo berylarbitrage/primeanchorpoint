@@ -7,6 +7,7 @@ import { renderSteps, bindSteps } from './steps.js';
 import { can } from '../session.js';
 import { renderMailPanel } from './mail.js';
 import { renderMedsPanel } from './meds.js';
+import { personCard, readPeople, peopleLine } from './people-form.js';
 
 const STAGE_COLS = [
   ['consult', '咨询签约'], ['testing', '检查'], ['retrieval', '取卵周期'], ['donor_egg', '捐卵'], ['freezing', '冻卵'], ['embryo', '胚胎'],
@@ -57,13 +58,17 @@ export async function renderBoard(view, _p, ctx) {
   await draw();
 }
 
-export async function newCaseModal(ctx) {
+/** 新建案例。client：给已有客户（家庭）再开一个案例；不传就是新家庭，先填家庭成员 */
+export async function newCaseModal(ctx, client = null) {
   const orgs = (await api.get('/orgs?kind=clinic')).filter((o) => o.active !== false);
-  modal({ title: '新建案例', submit: '建档并生成流程',
+  const { el } = modal({ title: client ? `${client.code} · ${client.name_zh} 再开一个案例` : '新建案例', submit: '建档并生成流程', wide: true,
     body: `<div class="stack">
-      <label class="field"><span>客户（准父母）</span><input class="input" name="name_zh" required placeholder="如：王女士 / 张先生 & 李女士"></label>
-      <div class="grid g2"><label class="field"><span>微信</span><input class="input" name="wechat"></label><label class="field"><span>电话</span><input class="input" name="phone"></label></div>
-      <div class="grid g2"><label class="field"><span>邮箱</span><input class="input" name="email" type="email"></label><label class="field"><span>来源</span><select class="input" name="source">${opts(CLIENT_SOURCES)}</select></label></div>
+      ${client ? `<div class="notice">家庭成员：${peopleLine(client.people)}。新案例的步骤按这些成员生成（女方 / 男方各自的检查和知情同意书）。</div>` : `
+      <div class="row" style="justify-content:space-between"><b>家庭成员</b>
+        <div class="seg" id="n-people"><button type="button" data-n="1">一个人</button><button type="button" data-n="2" class="on">两个人（夫妻 / 伴侣）</button></div></div>
+      <div id="people" class="stack">${personCard({ sex: 'F' }, 0, { removable: false })}${personCard({ sex: 'M' }, 1, { removable: false })}</div>
+      <div class="muted small">两个人时，女方 / 男方各自的检查（卵子、精子）、知情同意书会分开生成，文件也分开归档；机构协议、付款、代孕是全家一份。</div>
+      <label class="field"><span>来源</span><select class="input" name="source">${opts(CLIENT_SOURCES)}</select></label>`}
       <label class="field"><span>案例类型（决定用哪个流程模板）</span><select class="input" name="case_type">${opts(CASE_TYPES)}</select></label>
       <div class="grid g2"><label class="field"><span>精子来源</span><select class="input" name="sperm_source">${opts({ partner: '伴侣', donor: '捐精' })}</select></label>
         <label class="field"><span>国家</span><select class="input" name="country">${opts({ US: '美国', MX: '墨西哥' })}</select></label></div>
@@ -71,10 +76,20 @@ export async function newCaseModal(ctx) {
       <div class="muted small">系统按模板生成步骤清单：不适用的步骤（比如选了"伴侣"就没有"选用捐精"）不会出现。</div></div>`,
     onSubmit: async (f) => {
       const settings = { country: f.country.value, ...(f.case_type.value !== 'freeze' && { sperm_source: f.sperm_source.value }) };
-      const c = await api.post('/cases', { name_zh: f.name_zh.value, wechat: f.wechat.value, phone: f.phone.value, email: f.email.value, source: f.source.value, case_type: f.case_type.value, settings, clinic_id: Number(f.clinic_id.value) });
+      const base = { case_type: f.case_type.value, settings, clinic_id: Number(f.clinic_id.value) };
+      const body = client ? { ...base, client_id: client.id } : { ...base, source: f.source.value, people: readPeople(f) };
+      if (!client && body.people.some((p) => !p.name_zh.trim())) { toast('每位成员都要填称呼', true); return false; }
+      const c = await api.post('/cases', body);
       toast(`已建档 ${c.code}`);
       ctx.nav(`/ivf/cases/${c.id}`);
     } });
+  el.querySelector('#n-people')?.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    el.querySelectorAll('#n-people button').forEach((x) => x.classList.toggle('on', x === b));
+    const box = el.querySelector('#people');
+    if (b.dataset.n === '1') box.querySelectorAll('[data-person]')[1]?.remove();
+    else if (box.children.length < 2) box.insertAdjacentHTML('beforeend', personCard({ sex: 'M' }, 1, { removable: false }));
+  });
 }
 
 // ───────── 案例详情 ─────────
@@ -103,7 +118,8 @@ export async function renderDetail(view, [id], ctx, keep = {}) {
   <div class="card" style="margin-bottom:18px">
     <div class="summary">
       <div class="who"><div class="eyebrow">${esc(CASE_TYPES[c.case_type])}</div><div class="code">${esc(c.code)}</div><div class="name">${esc(c.name_zh)}</div>
-        <div class="small muted"><a href="/ivf/clients/${c.client_id}" title="看客户资料">${esc(c.client_code)}</a> · 微信 ${esc(c.wechat || '—')} · 来源 ${esc(c.source || '—')}</div></div>
+        <div class="small muted"><a href="/ivf/clients/${c.client_id}" title="看客户资料和家庭成员">${esc(c.client_code)}</a> · 来源 ${esc(c.source || '—')}</div>
+        ${c.people.length ? `<div class="small" style="margin-top:4px">${c.people.map((p) => `<span class="nowrap">${esc(p.name_zh)}${p.sex ? `<span class="muted">（${p.sex === 'F' ? '女' : '男'}）</span>` : ''} <span class="muted">微信 ${esc(p.wechat || '—')}</span>${p.remind ? ' <span title="开了打针微信提醒">⏰</span>' : ''}</span>`).join('<br>')}</div>` : ''}</div>
       <div><div class="k">状态</div><div class="v">${statusPill(c.status)}</div><div class="k" style="margin-top:10px">设置</div>
         <div class="v small">${c.settings.sperm_source ? `精子：${c.settings.sperm_source === 'donor' ? '捐精' : '伴侣'} · ` : ''}${c.settings.country === 'MX' ? '墨西哥' : '美国'}</div></div>
       <div><div class="k">诊所</div><div class="v small">${c.clinic_id ? `<a href="/ivf/clinics/${c.clinic_id}">${esc(c.clinic)}</a>` : '—'}</div>${primary(c.clinic_contacts)}<div class="k" style="margin-top:10px">负责人</div><div class="v small">${esc(c.owner || '—')}</div></div>

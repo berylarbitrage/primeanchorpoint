@@ -13,7 +13,7 @@ export const DOC_EN = {
   移植报告: 'Embryo transfer report', 移植日程和用药单: 'Transfer calendar & medication list', '第 5–7 天胚胎报告': 'Day 5–7 embryo report',
   筛查报告: 'Screening report', 签好的处置表: 'Signed embryo disposition form', 精液分析: 'Semen analysis', 精液分析报告: 'Semen analysis report',
   胚胎储存协议: 'Embryo storage agreement', 诊所签收确认: 'Clinic receipt confirmation', 运单: 'Shipping record', 遗传筛查: 'Genetic screening',
-  携带者筛查: 'Carrier screening', 面诊记录: 'Consultation notes', 预约结果: 'Appointment results', 首次产检记录: 'First OB visit record',
+  携带者筛查: 'Carrier screening', 诊所知情同意书: 'Clinic consent forms', 面诊记录: 'Consultation notes', 预约结果: 'Appointment results', 首次产检记录: 'First OB visit record',
   出院文件: 'Discharge documents', 出生通知: 'Birth notification', 签好的文件: 'Signed documents', 合同: 'Contract', 收据: 'Receipt',
   咨询记录中文摘要: 'Consultation summary', 报价单: 'Quote', 机构协议: 'Agency agreement', 价格单: 'Price list', 电汇凭证: 'Wire transfer receipt',
   护照或身份证件: 'Passport or ID', 机票: 'Flight itinerary', 酒店确认: 'Hotel confirmation', 精子库捐献者资料: 'Sperm bank donor profile',

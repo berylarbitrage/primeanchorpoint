@@ -94,6 +94,15 @@
 - `med_doses`：导入后的每一针 / 每次就诊，存诊所当地日期、时间和时区，`starts_at` 换算成绝对时间；`calendar_events` 视图加了 `med` 一类。
 - 权限：`mail.send`（给诊所发邮件），上传新附件、归档、解析、导入用 `step.work`，外发敏感文件要 `doc.sensitive`。
 
+### 3.5 家庭成员与微信提醒（migration 004）
+
+- `clients` 是**家庭**，`client_people` 是**成员**（每人一行：称呼、英文名、身份 F/M、微信、电话、邮箱、`remind`、`remind_lead_min`、`wecom_external_userid`）。旧数据按 `name_zh` 里的 `&` 拆成成员，家庭原来的联系方式给第一位。
+- `steps`、`documents`、`clinic_messages`、`instruction_parses`、`med_doses` 加 `person_id`（可空 = 全家共用）。
+- 模板步骤加 `who`：`F` 给女方、`M` 给男方、`each` 每人一份（诊所知情同意书）；不写 = 全家一份。单人家庭全给这一个人。两个人时步骤名后面加"（郑女士）"，文件标准名也带上人名。
+- 诊所邮件选了人时，病人标签用他的英文名；诊所回信和附件跟着原邮件的人走。用药解析默认给邮件的那个人，否则给女方，导入时可以改。
+- `wechat_reminders`：每一针 × 人一条（`UNIQUE(dose_id, person_id)`），`send_at = 打针时间 − 提前量`，状态 pending / sent / failed / cancelled，渠道 manual / wecom。针打完、漏打 → 取消；改回待打 → 重新生成；成员关提醒 → 取消还没发的，开提醒 → 给以后的针补上。
+- 发送：没配企业微信时 `manual`，工作台列出待发的，客服复制 → 发 → 点"已发"（写一条 wechat 沟通记录）。配了企业微信时每分钟跑一次 `sendDueReminders`，调 `externalcontact/add_msg_template` 建消息，员工在企业微信里确认；失败的退回手动。
+
 ## 4. 流程引擎
 
 ```

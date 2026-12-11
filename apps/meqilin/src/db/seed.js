@@ -29,6 +29,15 @@ const CLIENT_INFO = {
   '孙女士': { en: 'Ms. Sun', country: 'CN', phone: '+86 135-0555-0101', source: '网站', notes: '在墨西哥做，用精子库' },
   '吴先生 & 郑女士': { en: 'Wu & Zheng', phone: '+86 186-0555-0190', source: '转介' },
 };
+// 家庭成员（英文名给诊所用；联系方式都是虚构的 555 号段）。remind = 同意接收打针微信提醒
+const PEOPLE = {
+  '陈先生 & 刘先生': [{ name_en: 'Wei Chen', sex: 'M' }, { name_en: 'Jun Liu', sex: 'M', phone: '+86 138-0555-0178' }],
+  '张先生 & 李女士': [{ name_en: 'Hao Zhang', sex: 'M' }, { name_en: 'Na Li', sex: 'F', phone: '+86 139-0555-0124', remind: true }],
+  '王女士': [{ name_en: 'Fang Wang', sex: 'F', remind: true }],
+  '赵女士 & 周先生': [{ name_en: 'Min Zhao', sex: 'F', remind: true }, { name_en: 'Tao Zhou', sex: 'M', phone: '+86 136-0555-0146' }],
+  '孙女士': [{ name_en: 'Li Sun', sex: 'F' }],
+  '吴先生 & 郑女士': [{ name_en: 'Jie Wu', sex: 'M' }, { name_en: 'Yan Zheng', sex: 'F', phone: '+86 186-0555-0191', remind: true, remind_lead_min: 90 }],
+};
 
 /**
  * 诊所邮件演示数据（事务外跑：用的是真实的发信 / 收信逻辑，走本地发件箱）
@@ -46,12 +55,12 @@ async function seedClinicMail() {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date());
   const backdate = (id, hours) => query(`UPDATE clinic_messages SET created_at = now() - ($2 || ' hours')::interval WHERE id=$1`, [id, String(hours)]);
 
-  const send = async (owner, kind, requested, hoursAgo) => {
-    const info = await subjectInfo(owner);
+  const send = async (owner, kind, requested, hoursAgo, personId = null) => {
+    const info = await subjectInfo(owner, personId);
     const org = await orgOf(info.clinic_id);
     const c = primary(org);
     const draft = draftMail(kind, { ref: info.ref, patient: info.patient, contact: c.name.split(' ')[0], sender: cs.display_name, docs: requested.map((x) => x.label) });
-    const out = await sendClinicMail(undefined, cs, { owner, to: [c.email], kind, requested, ...draft });
+    const out = await sendClinicMail(undefined, cs, { owner, person_id: personId, to: [c.email], kind, requested, ...draft });
     await backdate(out.id, hoursAgo);
     const rep = simulatedReply({ ...out, requested }, c, today);
     const got = await receiveClinicMail(undefined, { from: `${c.name} <${c.email}>`, to: [`care+${out.ref_token}@meqilin.com`], subject: `Re: ${out.subject}`, text: rep.body,
@@ -66,6 +75,12 @@ async function seedClinicMail() {
 
   const y = await one(`SELECT y.id FROM donor_cycles y JOIN donors d ON d.id=y.donor_id WHERE d.code='D045' ORDER BY y.id DESC LIMIT 1`);
   await send({ donor_cycle_id: y.id }, 'progress', [], 26);
+
+  // C0126（吴先生 & 郑女士）：两个人分开做检查。只向诊所要吴先生的精液分析，回信附件等人归到"准爸爸检查（吴先生）"
+  const c126 = await one(`SELECT id FROM cases WHERE code='C0126'`);
+  const wu = await one(`SELECT p.id FROM client_people p JOIN cases c ON c.client_id=p.client_id WHERE c.id=$1 AND p.sex='M'`, [c126.id]);
+  const dad = await one(`SELECT id FROM steps WHERE case_id=$1 AND step_key='dad_tests'`, [c126.id]);
+  await send({ case_id: c126.id }, 'request_docs', [{ step_id: dad.id, label: '精液分析', cat: 'ip_tests' }], 9, wu.id);
 
   // C0123（冻卵）：促排已经开始，用药说明导入过
   const c123 = await one(`SELECT id FROM cases WHERE code='C0123'`);
@@ -162,6 +177,13 @@ export async function seed() {
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
         [`K${String(n).padStart(4, '0')}`, name, info.en || null, info.country || 'CN', `wx_${n}`, info.phone || null, info.email || null,
           info.source || '网站', info.notes || null, owner.id], q);
+      // 家庭成员：第一个人用家庭的电话和微信
+      const names = name.split(/ & /);
+      for (const [i, extra] of (PEOPLE[name] || names.map(() => ({}))).entries()) {
+        await query(`INSERT INTO client_people(client_id, sort, sex, name_zh, name_en, wechat, phone, remind, remind_lead_min) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [client.id, i + 1, extra.sex || null, names[i], extra.name_en || null, i === 0 ? `wx_${n}` : `wx_${n}_${i + 1}`,
+            i === 0 ? info.phone || null : extra.phone || null, Boolean(extra.remind), extra.remind_lead_min || 60], q);
+      }
       const t = await latestTemplate(type, q);
       const cn = (await one(`SELECT nextval('case_code_seq') AS n`, [], q)).n;
       const c = await one(`INSERT INTO cases(code, client_id, case_type, template_id, settings, clinic_id, owner_id, current_stage)
@@ -208,7 +230,7 @@ export async function seed() {
     const c123 = await newCase({ name: '王女士', type: 'freeze', settings: { country: 'US' }, clinic: sd });
     const c124 = await newCase({ name: '赵女士 & 周先生', type: 'donor_egg_surrogacy', settings: { sperm_source: 'partner', country: 'US' }, clinic: sd });
     const c125 = await newCase({ name: '孙女士', type: 'own_egg_surrogacy', settings: { sperm_source: 'donor', country: 'MX' }, clinic: tj });
-    const c126 = await newCase({ name: '吴先生 & 郑女士', type: 'freeze', settings: { country: 'US' }, clinic: la });
+    const c126 = await newCase({ name: '吴先生 & 郑女士', type: 'own_egg_surrogacy', settings: { sperm_source: 'partner', country: 'US' }, clinic: la });
 
     // C0077 捐卵 + 代孕：用了 D031（周期已结清），第 1 次移植阴性，现在第 2 次移植等验孕
     await advance('case', c077.id, 'donor_choose');

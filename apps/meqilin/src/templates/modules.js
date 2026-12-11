@@ -16,6 +16,8 @@
 //   loop    'transfer'：验孕阴性时这一组步骤重新生成
 //   outcome 'beta'：完成时要选阳性 / 阴性
 //   list    true：完成时设 donors.listed = true（上架）
+//   who     客户案例里落到哪个家庭成员：'F' 女方、'M' 男方、'each' 每人一条（如各自的知情同意书）。
+//           不写 = 全家的（机构协议、付款、代孕）。家庭只有一个人时就是这个人。
 
 const d = (cat, label) => ({ cat, label });
 
@@ -40,22 +42,25 @@ export const caseModules = {
     { key: 'clinic_consult', stage: 'consult', name: '诊所面诊', role: 'ip', docs: [d('clinic', '面诊记录')] },
   ],
   mom_tests: [
-    { key: 'mom_tests', stage: 'testing', name: '准妈妈检查', role: 'ip', docs: [d('ip_tests', 'AMH'), d('ip_tests', '传染病'), d('ip_tests', '携带者筛查')] },
+    { key: 'mom_tests', stage: 'testing', name: '准妈妈检查', role: 'ip', who: 'F', docs: [d('ip_tests', 'AMH'), d('ip_tests', '传染病'), d('ip_tests', '携带者筛查')] },
+  ],
+  consents: [
+    { key: 'person_consents', stage: 'testing', name: '诊所知情同意书', role: 'ip', who: 'each', docs: [d('contracts', '诊所知情同意书')] },
   ],
   dad_tests: [
-    { key: 'dad_tests', stage: 'testing', name: '准爸爸检查', role: 'ip', docs: [d('ip_tests', '传染病'), d('ip_tests', '精液分析')],
+    { key: 'dad_tests', stage: 'testing', name: '准爸爸检查', role: 'ip', who: 'M', docs: [d('ip_tests', '传染病'), d('ip_tests', '精液分析')],
       when: { sperm_source: 'partner' } },
     { key: 'donor_sperm', stage: 'testing', name: '选用捐精', role: 'ip', docs: [d('donor', '精子库捐献者资料'), d('donor', '购买确认')],
       when: { sperm_source: 'donor' } },
   ],
   retrieval: [
-    { key: 'stim_schedule', stage: 'retrieval', name: '促排日程', role: 'ip', docs: [d('clinic', '促排日程和用药单')] },
+    { key: 'stim_schedule', stage: 'retrieval', name: '促排日程', role: 'ip', who: 'F', docs: [d('clinic', '促排日程和用药单')] },
     { key: 'trip', stage: 'retrieval', name: '出行', role: 'ip', docs: [d('travel', '机票'), d('travel', '酒店确认')] },
-    { key: 'monitoring', stage: 'retrieval', name: '促排监测（4–5 次 B 超）', role: 'ip', docs: [d('clinic', 'B 超和抽血结果')] },
-    { key: 'retrieval', stage: 'retrieval', name: '取卵', role: 'ip', docs: [d('clinic', '取卵报告')] },
+    { key: 'monitoring', stage: 'retrieval', name: '促排监测（4–5 次 B 超）', role: 'ip', who: 'F', docs: [d('clinic', 'B 超和抽血结果')] },
+    { key: 'retrieval', stage: 'retrieval', name: '取卵', role: 'ip', who: 'F', docs: [d('clinic', '取卵报告')] },
   ],
   sperm_ready: [
-    { key: 'sperm_ready', stage: 'retrieval', name: '精子到位', role: 'ip', docs: [d('clinic', '取精确认或运单')] },
+    { key: 'sperm_ready', stage: 'retrieval', name: '精子到位', role: 'ip', who: 'M', docs: [d('clinic', '取精确认或运单')] },
   ],
   freezing: [
     { key: 'egg_freeze', stage: 'freezing', name: '冻卵', role: 'ip', docs: [d('clinic', '冻卵数量报告'), d('contracts', '储存协议')] },

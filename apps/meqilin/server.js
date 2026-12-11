@@ -14,6 +14,7 @@ import { router as orgRoutes } from './src/routes/orgs.js';
 import { router as staffRoutes } from './src/routes/staff.js';
 import { router as mailRoutes, inboundRouter } from './src/routes/mail.js';
 import { seed } from './src/db/seed.js';
+import { sendDueReminders, wechatMode } from './src/domain/wechat.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -41,4 +42,6 @@ app.use((err, _req, res, _next) => {
 
 await migrate();
 if (!(await one('SELECT 1 FROM users LIMIT 1'))) await seed();
-app.listen(config.port, () => console.log(`MeQilin portal on http://localhost:${config.port}/ivf  ·  /donor`));
+app.listen(config.port, () => console.log(`MeQilin portal on http://localhost:${config.port}/ivf  ·  /donor  ·  微信提醒：${wechatMode() === 'wecom' ? '企业微信自动发' : '工作台手动发'}`));
+// 打针提醒：每分钟看一次有没有到点要发的（只有接了企业微信才自动发）
+setInterval(() => sendDueReminders().catch((e) => console.warn('[wechat]', e.message)), 60_000).unref();

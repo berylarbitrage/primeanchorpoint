@@ -9,7 +9,7 @@ import path from 'node:path';
 import nodemailer from 'nodemailer';
 import { config } from '../config.js';
 import { one, many, query } from '../db/index.js';
-import { storage, standardName } from './documents.js';
+import { storage, standardName, stepPerson } from './documents.js';
 import { audit } from './audit.js';
 import { looksLikeInstruction } from '../../public/js/mail-templates.js';
 import { parseInstruction } from './instructions.js';
@@ -31,10 +31,14 @@ export const mailMode = () => (config.mail.smtpUrl ? 'smtp' : 'outbox');
 const replyAddress = (token) => `${config.mail.replyLocal}+${token}@${config.mail.replyDomain}`;
 
 /** 客户 / 捐献者 / 周期 → 编号、对外称呼、对接诊所 */
-export async function subjectInfo(owner) {
+export async function subjectInfo(owner, personId = null) {
   if (owner.case_id) {
     const r = await one(`SELECT c.code, cl.name_en, cl.name_zh, c.clinic_id FROM cases c JOIN clients cl ON cl.id=c.client_id WHERE c.id=$1`, [owner.case_id]);
-    return r && { ref: r.code, patient: `${r.name_en || 'our client'} (ref ${r.code})`, clinic_id: r.clinic_id };
+    if (!r) return null;
+    // 邮件是关于家里某一个人的（比如男方的精液分析）：对外称呼用这个人的英文名
+    const p = personId ? await one(`SELECT p.id, p.name_en, p.name_zh FROM client_people p JOIN cases c ON c.client_id=p.client_id WHERE c.id=$1 AND p.id=$2`, [owner.case_id, personId]) : null;
+    if (personId && !p) throw Object.assign(new Error('这个人不在这个家庭里'), { status: 400 });
+    return { ref: r.code, patient: `${p?.name_en || r.name_en || 'our client'} (ref ${r.code})`, clinic_id: r.clinic_id, person_id: p?.id || null };
   }
   if (owner.donor_cycle_id) {
     const r = await one(`SELECT y.code, d.code AS donor_code, COALESCE(y.clinic_id, d.clinic_id) AS clinic_id FROM donor_cycles y JOIN donors d ON d.id=y.donor_id WHERE y.id=$1`, [owner.donor_cycle_id]);
@@ -49,7 +53,8 @@ export async function subjectInfo(owner) {
  * files: 这次从电脑上传的附件（multer 文件），先存成文档（沟通记录类别）再附上。
  */
 export async function sendClinicMail(q, user, b, files = []) {
-  const info = await subjectInfo(b.owner);
+  const info = await subjectInfo(b.owner, b.owner.case_id ? Number(b.person_id) || null : null);
+  const personId = info?.person_id || null;
   if (!info) throw Object.assign(new Error('客户或捐献者不存在'), { status: 404 });
   if (!info.clinic_id) throw Object.assign(new Error('还没设置对接诊所，请先选诊所'), { status: 400 });
   const org = await one('SELECT * FROM organizations WHERE id=$1', [info.clinic_id], q);
@@ -74,19 +79,19 @@ export async function sendClinicMail(q, user, b, files = []) {
     const key = `${info.ref.replace('/', '_')}/${Date.now()}-${sha.slice(0, 8)}${path.extname(f.originalname || '')}`;
     await storage.put(key, f.buffer);
     docs.push(await one(
-      `INSERT INTO documents(case_id, donor_id, donor_cycle_id, category, label, file_name, original_name, storage_key, mime, size_bytes, sha256, status, uploaded_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'filed',$12) RETURNING *`,
+      `INSERT INTO documents(case_id, donor_id, donor_cycle_id, category, label, file_name, original_name, storage_key, mime, size_bytes, sha256, status, uploaded_by, person_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'filed',$12,$13) RETURNING *`,
       [b.owner.case_id, b.owner.donor_id, b.owner.donor_cycle_id, category, `发给诊所：${f.originalname}`,
         standardName({ code: info.ref.split('/')[0], category, label: `发给诊所_${path.parse(f.originalname).name}`, original: f.originalname }),
-        f.originalname, key, f.mimetype, f.size, sha, user.id], q));
+        f.originalname, key, f.mimetype, f.size, sha, user.id, personId], q));
   }
 
   const token = crypto.randomBytes(6).toString('base64url').replace(/[-_]/g, 'x').toLowerCase();
   const msg = await one(
-    `INSERT INTO clinic_messages(org_id, case_id, donor_id, donor_cycle_id, thread_id, direction, kind, ref_token, from_addr, to_addrs, cc_addrs, subject, body, requested, status, created_by)
-     VALUES ($1,$2,$3,$4,$5,'out',$6,$7,$8,$9,$10,$11,$12,$13,'outbox',$14) RETURNING *`,
+    `INSERT INTO clinic_messages(org_id, case_id, donor_id, donor_cycle_id, thread_id, direction, kind, ref_token, from_addr, to_addrs, cc_addrs, subject, body, requested, status, created_by, person_id)
+     VALUES ($1,$2,$3,$4,$5,'out',$6,$7,$8,$9,$10,$11,$12,$13,'outbox',$14,$15) RETURNING *`,
     [org.id, b.owner.case_id, b.owner.donor_id, b.owner.donor_cycle_id, b.thread_id || null, b.kind || 'other', token, config.mail.from, to, b.cc || [],
-      b.subject.trim(), b.body.trim(), JSON.stringify(b.requested || []), user.id], q);
+      b.subject.trim(), b.body.trim(), JSON.stringify(b.requested || []), user.id, personId], q);
   for (const d of docs) await query('INSERT INTO clinic_message_files(message_id, document_id) VALUES ($1,$2)', [msg.id, d.id], q);
 
   try {
@@ -139,9 +144,9 @@ export async function receiveClinicMail(q, p) {
   const thread = orig.thread_id || orig.id;
   const info = await subjectInfo(ownerOf(orig));
   const msg = await one(
-    `INSERT INTO clinic_messages(org_id, case_id, donor_id, donor_cycle_id, thread_id, direction, kind, from_addr, to_addrs, subject, body, status)
-     VALUES ($1,$2,$3,$4,$5,'in','reply',$6,$7,$8,$9,'received') RETURNING *`,
-    [orig.org_id, orig.case_id, orig.donor_id, orig.donor_cycle_id, thread, p.from || '', p.to || [], p.subject || '(无主题)', p.text || '']);
+    `INSERT INTO clinic_messages(org_id, case_id, donor_id, donor_cycle_id, thread_id, direction, kind, from_addr, to_addrs, subject, body, status, person_id)
+     VALUES ($1,$2,$3,$4,$5,'in','reply',$6,$7,$8,$9,'received',$10) RETURNING *`,
+    [orig.org_id, orig.case_id, orig.donor_id, orig.donor_cycle_id, thread, p.from || '', p.to || [], p.subject || '(无主题)', p.text || '', orig.person_id], q);
   const docs = [];
   for (const a of p.attachments || []) {
     const buf = Buffer.isBuffer(a.content) ? a.content : Buffer.from(String(a.content || ''), 'base64');
@@ -149,10 +154,10 @@ export async function receiveClinicMail(q, p) {
     const key = `${info.ref.replace('/', '_')}/${Date.now()}-${sha.slice(0, 8)}${path.extname(a.filename || '')}`;
     await storage.put(key, buf);
     docs.push(await one(
-      `INSERT INTO documents(case_id, donor_id, donor_cycle_id, category, label, file_name, original_name, storage_key, mime, size_bytes, sha256, status, source_message_id)
-       VALUES ($1,$2,$3,'unfiled',$4,$5,$6,$7,$8,$9,$10,'unfiled',$11) RETURNING *`,
+      `INSERT INTO documents(case_id, donor_id, donor_cycle_id, category, label, file_name, original_name, storage_key, mime, size_bytes, sha256, status, source_message_id, person_id)
+       VALUES ($1,$2,$3,'unfiled',$4,$5,$6,$7,$8,$9,$10,'unfiled',$11,$12) RETURNING *`,
       [orig.case_id, orig.donor_id, orig.donor_cycle_id, a.filename, `${info.ref.split('/')[0]}_待归档_诊所来件_${a.filename}`, a.filename, key,
-        a.contentType || 'application/octet-stream', buf.length, sha, msg.id], q));
+        a.contentType || 'application/octet-stream', buf.length, sha, msg.id, orig.person_id], q));
     await query('INSERT INTO clinic_message_files(message_id, document_id) VALUES ($1,$2)', [msg.id, docs.at(-1).id], q);
   }
   await query(`INSERT INTO communications(case_id, donor_id, donor_cycle_id, channel, counterparty, summary_zh, needs_followup) VALUES ($1,$2,$3,'email','clinic',$4,$5)`,
@@ -188,6 +193,7 @@ export async function fileDocument(q, user, docId, { step_id, label, category })
   let cat = category;
   let lbl = String(label || '').trim();
   let stepId = null;
+  let person = null;
   let owner = ownerOf(d);
   if (step_id) {
     const s = await one('SELECT * FROM steps WHERE id=$1', [Number(step_id)], q);
@@ -199,6 +205,7 @@ export async function fileDocument(q, user, docId, { step_id, label, category })
     const req = (s.def.docs || []).find((x) => x.label === lbl);
     cat = req?.cat || cat;
     stepId = s.id;
+    person = await stepPerson(q, s);
     owner = { case_id: s.case_id, donor_id: s.donor_id, donor_cycle_id: s.donor_cycle_id };
   }
   if (!cat) throw Object.assign(new Error('请选要归到哪一步，或选一个类别'), { status: 400 });
@@ -207,10 +214,11 @@ export async function fileDocument(q, user, docId, { step_id, label, category })
     : owner.donor_cycle_id ? (await one('SELECT d.code FROM donor_cycles y JOIN donors d ON d.id=y.donor_id WHERE y.id=$1', [owner.donor_cycle_id], q)).code
       : (await one('SELECT code FROM donors WHERE id=$1', [owner.donor_id], q)).code;
   const row = await one(
-    `UPDATE documents SET step_id=$2, category=$3, label=$4, file_name=$5, status='filed', sensitive=$6, case_id=$7, donor_id=$8, donor_cycle_id=$9
+    `UPDATE documents SET step_id=$2, category=$3, label=$4, file_name=$5, status='filed', sensitive=$6, case_id=$7, donor_id=$8, donor_cycle_id=$9,
+       person_id=COALESCE($10, person_id)
      WHERE id=$1 RETURNING *`,
-    [d.id, stepId, cat, lbl, standardName({ code, category: cat, label: lbl, original: d.original_name }), SENSITIVE.has(cat),
-      owner.case_id, owner.donor_id, owner.donor_cycle_id], q);
+    [d.id, stepId, cat, lbl, standardName({ code, category: cat, label: lbl, original: d.original_name, person: person?.name }), SENSITIVE.has(cat),
+      owner.case_id, owner.donor_id, owner.donor_cycle_id, person?.id || null], q);
   await audit(q, user.id, 'file', 'documents', d.id, { file_name: row.file_name, step_id: stepId, from: d.file_name });
   return row;
 }
@@ -218,8 +226,8 @@ export async function fileDocument(q, user, docId, { step_id, label, category })
 /** 某个客户 / 捐献者 / 诊所的邮件往来（带附件、AI 解析草稿） */
 export async function loadMessages(where, id) {
   const rows = await many(
-    `SELECT m.*, u.display_name AS by_name, o.name AS org_name, c.code AS case_code, d.code AS donor_code, y.code AS cycle_code
-     FROM clinic_messages m LEFT JOIN users u ON u.id=m.created_by JOIN organizations o ON o.id=m.org_id
+    `SELECT m.*, u.display_name AS by_name, o.name AS org_name, c.code AS case_code, d.code AS donor_code, y.code AS cycle_code, cp.name_zh AS person_name
+     FROM clinic_messages m LEFT JOIN users u ON u.id=m.created_by JOIN organizations o ON o.id=m.org_id LEFT JOIN client_people cp ON cp.id=m.person_id
      LEFT JOIN cases c ON c.id=m.case_id LEFT JOIN donors d ON d.id=m.donor_id LEFT JOIN donor_cycles y ON y.id=m.donor_cycle_id
      WHERE ${where} ORDER BY COALESCE(m.thread_id, m.id) DESC, m.id`, [id]);
   const ids = rows.map((r) => r.id);

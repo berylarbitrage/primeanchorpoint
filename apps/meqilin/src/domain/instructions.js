@@ -12,6 +12,7 @@ import { one, many, query } from '../db/index.js';
 import { storage } from './documents.js';
 import { beijingDate } from './time.js';
 import { parseInstructionRules } from '../../public/js/med-rules.js';
+import { scheduleReminders } from './wechat.js';
 
 const KINDS = ['injection', 'oral', 'patch', 'appointment', 'other'];
 
@@ -91,6 +92,7 @@ async function parseWithClaude({ text, doc, tz }) {
  */
 export async function parseInstruction(user, owner, source) {
   const tz = await subjectTimezone(owner);
+  const personId = await resolvePerson(owner, source);
   let text = source.text || '';
   let doc = null;
   if (source.document_id) doc = await one('SELECT * FROM documents WHERE id=$1', [source.document_id]);
@@ -120,30 +122,54 @@ export async function parseInstruction(user, owner, source) {
   }
   result = { ...result, warnings: [...warnings, ...result.warnings] };
   return one(
-    `INSERT INTO instruction_parses(case_id, donor_id, donor_cycle_id, document_id, message_id, engine, model, timezone, result, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-    [...ownerCols(owner), source.document_id || null, source.message_id || null, engine, model, tz, JSON.stringify(result), user?.id || null]);
+    `INSERT INTO instruction_parses(case_id, donor_id, donor_cycle_id, document_id, message_id, engine, model, timezone, result, created_by, person_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+    [...ownerCols(owner), source.document_id || null, source.message_id || null, engine, model, tz, JSON.stringify(result), user?.id || null, personId]);
+}
+
+/**
+ * 用药是给家里哪个人的：指定了就用；邮件是关于某个人的就是他；否则默认女方（没有女方就第一个人）。
+ * 捐献者那边没有家庭成员，返回 null。
+ */
+export async function resolvePerson(owner, source = {}, q) {
+  if (!owner.case_id) return null;
+  if (source.person_id) {
+    const p = await one(`SELECT p.id FROM client_people p JOIN cases c ON c.client_id=p.client_id WHERE c.id=$1 AND p.id=$2`, [owner.case_id, Number(source.person_id)], q);
+    if (!p) throw Object.assign(new Error('这个人不在这个家庭里'), { status: 400 });
+    return p.id;
+  }
+  if (source.message_id) {
+    const m = await one('SELECT person_id FROM clinic_messages WHERE id=$1', [source.message_id], q);
+    if (m?.person_id) return m.person_id;
+  }
+  const p = await one(`SELECT p.id FROM client_people p JOIN cases c ON c.client_id=p.client_id WHERE c.id=$1 ORDER BY (p.sex='F') DESC, p.sort, p.id LIMIT 1`, [owner.case_id], q);
+  return p?.id || null;
 }
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** 人核对后导入：items 是改过的条目。返回导入条数。 */
-export async function importParse(q, user, parseId, items) {
+export async function importParse(q, user, parseId, items, personId) {
   const p = await one('SELECT * FROM instruction_parses WHERE id=$1 FOR UPDATE', [parseId], q);
   if (!p) throw Object.assign(new Error('解析记录不存在'), { status: 404 });
   if (p.status !== 'draft') throw Object.assign(new Error('这份说明已经处理过了'), { status: 409 });
   const clean = (items || []).filter((x) => x && DATE.test(x.date) && String(x.drug || '').trim());
   if (!clean.length) throw Object.assign(new Error('没有可导入的条目（每条至少要有日期和药名）'), { status: 400 });
+  for (const x of clean) if (x.time && !TIME.test(x.time)) throw Object.assign(new Error(`时间格式不对：${x.time}（用 24 小时制 HH:MM）`), { status: 400 });
+  // 给谁：导入时可以改（核对时发现是男方的药）
+  const person = p.case_id ? (personId ? await resolvePerson({ case_id: p.case_id }, { person_id: personId }, q) : p.person_id) : null;
+  const ids = [];
   for (const x of clean) {
-    if (x.time && !TIME.test(x.time)) throw Object.assign(new Error(`时间格式不对：${x.time}（用 24 小时制 HH:MM）`), { status: 400 });
-    await query(
-      `INSERT INTO med_doses(case_id, donor_id, donor_cycle_id, parse_id, kind, drug, dose, route, on_date, at_time, timezone, starts_at, notes, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::date,$10::time,$11, (($9::date + COALESCE($10::time, time '09:00')) AT TIME ZONE $11), $12, $13)`,
+    const r = await one(
+      `INSERT INTO med_doses(case_id, donor_id, donor_cycle_id, parse_id, kind, drug, dose, route, on_date, at_time, timezone, starts_at, notes, created_by, person_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::date,$10::time,$11, (($9::date + COALESCE($10::time, time '09:00')) AT TIME ZONE $11), $12, $13, $14) RETURNING id`,
       [p.case_id, p.donor_id, p.donor_cycle_id, p.id, KINDS.includes(x.kind) ? x.kind : 'other', String(x.drug).trim(), x.dose || null, x.route || null,
-        x.date, x.time || null, p.timezone, x.notes_zh || null, user.id], q);
+        x.date, x.time || null, p.timezone, x.notes_zh || null, user.id, person], q);
+    ids.push(r.id);
   }
-  await query(`UPDATE instruction_parses SET status='imported' WHERE id=$1`, [p.id], q);
+  await query(`UPDATE instruction_parses SET status='imported', person_id=$2 WHERE id=$1`, [p.id, person], q);
+  await scheduleReminders(q, ids);
   return clean.length;
 }
 
@@ -154,10 +180,17 @@ export async function loadDoses(owner) {
   const id = owner.case_id || owner.donor_cycle_id || owner.donor_id;
   const pwhere = where.replaceAll('m.', 'p.');
   const [doses, parses] = await Promise.all([
-    many(`SELECT m.*, to_char(m.on_date,'YYYY-MM-DD') AS on_date, to_char(m.at_time,'HH24:MI') AS at_time, u.display_name AS done_by_name
-          FROM med_doses m LEFT JOIN users u ON u.id=m.done_by WHERE ${where} ORDER BY m.starts_at`, [id]),
-    many(`SELECT p.id, p.engine, p.model, p.timezone, p.result, p.status, p.message_id, p.document_id, p.created_at
+    many(`SELECT m.*, to_char(m.on_date,'YYYY-MM-DD') AS on_date, to_char(m.at_time,'HH24:MI') AS at_time, u.display_name AS done_by_name,
+                 cp.name_zh AS person_name, r.id AS reminder_id, r.status AS reminder_status, r.send_at AS reminder_at, r.channel AS reminder_channel
+          FROM med_doses m LEFT JOIN users u ON u.id=m.done_by LEFT JOIN client_people cp ON cp.id=m.person_id
+          LEFT JOIN wechat_reminders r ON r.dose_id=m.id AND r.person_id=m.person_id
+          WHERE ${where} ORDER BY m.starts_at`, [id]),
+    many(`SELECT p.id, p.engine, p.model, p.timezone, p.result, p.status, p.message_id, p.document_id, p.created_at, p.person_id
           FROM instruction_parses p WHERE ${pwhere} ORDER BY p.id DESC LIMIT 20`, [id]),
   ]);
-  return { doses, parses, today: beijingDate() };
+  const people = owner.case_id
+    ? await many(`SELECT p.id, p.sex, p.name_zh, p.remind, p.remind_lead_min, (p.wechat IS NOT NULL) AS has_wechat, (p.wecom_external_userid IS NOT NULL) AS on_wecom
+                  FROM client_people p JOIN cases c ON c.client_id=p.client_id WHERE c.id=$1 ORDER BY p.sort, p.id`, [owner.case_id])
+    : [];
+  return { doses, parses, people, today: beijingDate() };
 }

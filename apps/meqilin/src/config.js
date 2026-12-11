@@ -24,6 +24,12 @@ export const config = {
     inboundKey: process.env.INBOUND_KEY || '',
   },
   // AI 解析用药说明：有 ANTHROPIC_API_KEY 就用 Claude，没有就用内置规则（只认常见英文格式）
+  // 企业微信（可选）：配了才由系统自动发打针提醒，否则工作台列出来由客服手动发
+  wechat: {
+    corpId: process.env.WECOM_CORP_ID || '',
+    secret: process.env.WECOM_SECRET || '',
+    sender: process.env.WECOM_SENDER || '',   // 发送人：企业微信里的员工 userid
+  },
   ai: {
     enabled: Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) && process.env.MQ_AI !== 'off',
     model: process.env.MQ_AI_MODEL || 'claude-opus-5-5',

@@ -7,6 +7,7 @@ import { audit } from '../domain/audit.js';
 import { loadSteps } from '../domain/steps-view.js';
 import { sendClinicMail, receiveClinicMail, autoParseIfInstruction, fileDocument, loadMessages, subjectInfo, ownerOf, hasOwner, mailMode } from '../domain/mail.js';
 import { parseInstruction, importParse, loadDoses } from '../domain/instructions.js';
+import { onDoseStatus, dueReminders, markReminder, wechatMode, scheduleReminders } from '../domain/wechat.js';
 import { config } from '../config.js';
 
 export const router = Router();
@@ -46,12 +47,16 @@ router.get('/clinic-mail/context', async (req, res) => {
   const clinic = info.clinic_id ? await one('SELECT id, name, city, timezone, contacts FROM organizations WHERE id=$1', [info.clinic_id]) : null;
   const subject = owner.case_id ? 'case' : owner.donor_cycle_id ? 'donor_cycle' : 'donor';
   const steps = await loadSteps(subject, owner.case_id || owner.donor_cycle_id || owner.donor_id);
-  const missing = steps.filter((s) => s.status === 'todo' && !s.mirror).flatMap((s) => s.missing.map((m) => ({ step_id: s.id, step_name: s.name, label: m.label, cat: m.cat, due_at: s.due_at })));
+  const missing = steps.filter((s) => s.status === 'todo' && !s.mirror).flatMap((s) => s.missing.map((m) => ({ step_id: s.id, step_name: s.name, label: m.label, cat: m.cat, due_at: s.due_at, person_id: s.person_id })));
+  // 家庭成员：写邮件时选"关于谁"（关于男方的就用男方的英文名，只列男方缺的文件）
+  const people = owner.case_id ? await many(`SELECT p.id, p.sex, p.name_zh, p.name_en FROM client_people p JOIN cases c ON c.client_id=p.client_id
+    WHERE c.id=$1 ORDER BY p.sort, p.id`, [owner.case_id]) : [];
+  const patients = Object.fromEntries(await Promise.all(people.map(async (p) => [p.id, (await subjectInfo(owner, p.id)).patient])));
   const col = owner.case_id ? 'case_id' : owner.donor_cycle_id ? 'donor_cycle_id' : 'donor_id';
-  const docs = await many(`SELECT id, file_name, original_name, label, category, sensitive, status FROM documents WHERE ${col}=$1 ORDER BY uploaded_at DESC LIMIT 80`,
+  const docs = await many(`SELECT id, file_name, original_name, label, category, sensitive, status, person_id FROM documents WHERE ${col}=$1 ORDER BY uploaded_at DESC LIMIT 80`,
     [owner[col]]);
-  res.json({ ...info, clinic, missing, docs, sender: req.user.display_name, mode: mailMode(), ai: config.ai.enabled,
-    steps: steps.filter((s) => !s.mirror).map((s) => ({ id: s.id, name: s.name, status: s.status, required: s.required, missing: s.missing.map((m) => m.label) })) });
+  res.json({ ...info, clinic, missing, docs, people, patients, sender: req.user.display_name, mode: mailMode(), ai: config.ai.enabled,
+    steps: steps.filter((s) => !s.mirror).map((s) => ({ id: s.id, name: s.name, status: s.status, person_id: s.person_id, required: s.required, missing: s.missing.map((m) => m.label) })) });
 });
 
 router.get('/clinic-messages', async (req, res) => {
@@ -112,7 +117,7 @@ router.post('/clinic-messages/:id/simulate-reply', requirePerm('mail.send'), asy
 router.get('/med-doses', async (req, res) => {
   const owner = ownerOf(req.query);
   if (!hasOwner(owner)) return bad(res, '缺少客户或捐献者');
-  res.json({ ...(await loadDoses(owner)), ai: config.ai.enabled });
+  res.json({ ...(await loadDoses(owner)), ai: config.ai.enabled, wechat: wechatMode() });
 });
 
 router.post('/instructions/parse', requirePerm('step.work'), async (req, res) => {
@@ -121,19 +126,20 @@ router.post('/instructions/parse', requirePerm('step.work'), async (req, res) =>
   if (!hasOwner(owner)) return bad(res, '缺少客户或捐献者');
   if (!b.text?.trim() && !b.document_id && !b.message_id) return bad(res, '请粘贴说明文字，或选一个文件');
   try {
-    res.json(await parseInstruction(req.user, owner, { text: b.text, document_id: Number(b.document_id) || null, message_id: Number(b.message_id) || null }));
+    res.json(await parseInstruction(req.user, owner, { text: b.text, document_id: Number(b.document_id) || null, message_id: Number(b.message_id) || null, person_id: Number(b.person_id) || null }));
   } catch (e) { bad(res, e.message, e.status || 400); }
 });
 
 router.get('/instructions/:id', async (req, res) => {
   const p = await one('SELECT * FROM instruction_parses WHERE id=$1', [Number(req.params.id)]);
   if (!p) return bad(res, '不存在', 404);
+  p.people = p.case_id ? await many(`SELECT cp.id, cp.sex, cp.name_zh FROM client_people cp JOIN cases c ON c.client_id=cp.client_id WHERE c.id=$1 ORDER BY cp.sort, cp.id`, [p.case_id]) : [];
   res.json(p);
 });
 
 router.post('/instructions/:id/import', requirePerm('step.work'), async (req, res) => {
   try {
-    const n = await tx((q) => importParse(q, req.user, Number(req.params.id), req.body?.items));
+    const n = await tx((q) => importParse(q, req.user, Number(req.params.id), req.body?.items, Number(req.body?.person_id) || null));
     await audit(null, req.user.id, 'import', 'instruction_parses', Number(req.params.id), { doses: n });
     res.json({ imported: n });
   } catch (e) { bad(res, e.message, e.status || 400); }
@@ -148,7 +154,39 @@ router.post('/med-doses/:id', requirePerm('step.work'), async (req, res) => {
   const status = req.body?.status;
   if (status === 'delete') { await query('DELETE FROM med_doses WHERE id=$1', [Number(req.params.id)]); return res.json({ ok: true }); }
   if (!['planned', 'done', 'missed'].includes(status)) return bad(res, '状态不对');
-  await query(`UPDATE med_doses SET status=$2, done_at=CASE WHEN $2='planned' THEN NULL ELSE now() END, done_by=CASE WHEN $2='planned' THEN NULL ELSE $3::bigint END WHERE id=$1`,
-    [Number(req.params.id), status, req.user.id]);
+  await tx(async (q) => {
+    await query(`UPDATE med_doses SET status=$2, done_at=CASE WHEN $2='planned' THEN NULL ELSE now() END, done_by=CASE WHEN $2='planned' THEN NULL ELSE $3::bigint END WHERE id=$1`,
+      [Number(req.params.id), status, req.user.id], q);
+    await onDoseStatus(q, Number(req.params.id), status);
+  });
+  res.json({ ok: true });
+});
+
+// ───────── 打针微信提醒 ─────────
+// 工作台：3 小时内要发、和过点没发的。看不到客户联系方式的人，微信号显示 ***
+router.get('/wechat-reminders', async (req, res) => {
+  const rows = await dueReminders({ caseId: Number(req.query.case_id) || null, hours: Math.min(Number(req.query.hours) || 3, 48) });
+  if (!can(req.user, 'client.contact')) rows.forEach((r) => { r.wechat = r.wechat ? '***' : null; });
+  res.json({ mode: wechatMode(), rows });
+});
+// 客服在微信里发完了 / 这条不发了
+router.post('/wechat-reminders/:id', requirePerm('step.work'), async (req, res) => {
+  const status = req.body?.status;
+  if (!['sent', 'cancelled'].includes(status)) return bad(res, '状态不对');
+  const r = await markReminder(Number(req.params.id), req.user, status);
+  if (!r) return bad(res, '这条提醒已经处理过了', 409);
+  if (status === 'sent') {
+    const d = await one('SELECT case_id FROM med_doses WHERE id=$1', [r.dose_id]);
+    if (d?.case_id) {
+      await query(`INSERT INTO communications(case_id, channel, counterparty, summary_zh, created_by) VALUES ($1,'wechat','client',$2,$3)`,
+        [d.case_id, `打针提醒已发：${r.text.split('\n')[0].replace('【美麒麟提醒】', '')}`, req.user.id]);
+    }
+  }
+  res.json({ ok: true });
+});
+// 给某一针补一条提醒（成员开了提醒以后才有用）
+router.post('/med-doses/:id/remind', requirePerm('step.work'), async (req, res) => {
+  const n = await tx((q) => scheduleReminders(q, [Number(req.params.id)]));
+  if (!n) return bad(res, '没有生成：这个人没开微信提醒，或者时间已经过了');
   res.json({ ok: true });
 });

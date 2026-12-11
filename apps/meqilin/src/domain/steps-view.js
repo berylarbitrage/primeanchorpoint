@@ -29,7 +29,7 @@ export async function loadSteps(subject, id) {
     const missing = s.mirror_of ? [] : (s.def.docs || []).filter((d) => !got.has(d.label));
     const gates = (s.def.gate || []).filter((g) => (g === 'funded' ? !funded : !cleared.has(g)));
     return {
-      id: s.id, key: s.step_key, seq: s.seq, stage: s.stage, name: s.name, status: s.status,
+      id: s.id, key: s.step_key, seq: s.seq, stage: s.stage, name: s.name, status: s.status, person_id: s.person_id || null,
       role: s.def.role, required: s.def.docs || [], docs: own, missing, gates,
       outcome: s.def.outcome || null, attempt_no: s.attempt_no,
       due_at: s.due_at, done_at: s.done_at, done_by: s.done_by_name, na_reason: s.na_reason,

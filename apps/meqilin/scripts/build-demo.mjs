@@ -43,7 +43,7 @@ const owners = [...data['/cases'].map((c) => ['case_id', c.id, 'ivf']), ...data[
 for (const [k, id, portal] of owners) {
   const qs = `${k}=${id}`;
   const ctx = await get(`/clinic-mail/context?${qs}`, portal);
-  data.mailctx[qs] = { ref: ctx.ref, patient: ctx.patient, docs: ctx.docs };
+  data.mailctx[qs] = { ref: ctx.ref, patient: ctx.patient, docs: ctx.docs };  // people / patients 在线版按当前家庭成员现算
   for (const m of await get(`/clinic-messages?${qs}`, portal)) { delete m.parse; mail.set(m.id, m); }
   const md = await get(`/med-doses?${qs}`, portal);
   for (const x of md.doses) doses.set(x.id, x);
@@ -63,7 +63,7 @@ fs.writeFileSync(path.join(out, 'data.json'), JSON.stringify(data));
 let html = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
 html = html
   .replace('<title>美麒麟 · 内部门户</title>', `<title>美麒麟内部门户 · 在线演示</title>
-<meta name="claude:search" content="美麒麟内部门户的可操作原型：ivf 客户档案门户和 donor 捐献者门户。可以看工作台、案例看板、全部客户、对接诊所、员工与权限、案例流程、捐献者库、捐卵周期和日历，上传文件、勾完成步骤，管理员给客服勾选权限；给对接诊所发邮件要进展和文件，诊所来件归档到对应步骤，用药说明解析成打针日历。深墨绿配香槟金的后台管理界面，类似 CRM 和案例管理系统。">
+<meta name="claude:search" content="美麒麟内部门户的可操作原型：ivf 客户档案门户和 donor 捐献者门户。可以看工作台、案例看板、全部客户、对接诊所、员工与权限、案例流程、捐献者库、捐卵周期和日历，上传文件、勾完成步骤，管理员给客服勾选权限；给对接诊所发邮件要进展和文件，诊所来件归档到对应步骤，用药说明解析成打针日历；一个家庭里每人一份资料，检查和知情同意书分开；打针前给客户发微信提醒。深墨绿配香槟金的后台管理界面，类似 CRM 和案例管理系统。">
 <script>window.MQ_DEMO = true;</script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@500;600;700&family=Noto+Sans+SC:wght@300;400;500;700&display=swap">`)

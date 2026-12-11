@@ -5,10 +5,10 @@ import { one, many, tx, query } from '../db/index.js';
 import { requirePerm, can } from '../auth.js';
 import { completeStep, markNA, instantiate, latestTemplate, createCycleForCase, WorkflowError } from '../domain/workflow.js';
 import { loadSteps, summarize } from '../domain/steps-view.js';
-import { saveDocument, storage, logAccess } from '../domain/documents.js';
+import { saveDocument, storage, logAccess, stepPerson } from '../domain/documents.js';
 import { audit } from '../domain/audit.js';
 import { CASE_TYPES } from '../../public/js/categories.js';
-import { maskContact } from './clients.js';
+import { PEOPLE_SQL, viewPeople, normalizePerson } from './clients.js';
 
 export const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
@@ -33,13 +33,37 @@ router.get('/cases', async (req, res) => {
 
 // ───────── 新建客户 + 案例 ─────────
 router.post('/cases', requirePerm('client.edit'), async (req, res) => {
-  const { name_zh, wechat, phone, email, source, case_type, settings = {}, clinic_id } = req.body || {};
-  if (!name_zh || !CASE_TYPES[case_type]) return res.status(400).json({ error: '客户姓名和案例类型必填' });
+  const { source, case_type, settings = {}, clinic_id, client_id } = req.body || {};
+  if (!CASE_TYPES[case_type]) return res.status(400).json({ error: '请选案例类型' });
+  // 新家庭：people = 家庭成员（一人或两人，各自的称呼、联系方式）；老客户再开一个案例：传 client_id
+  const people = [];
+  if (!client_id) {
+    const raw = Array.isArray(req.body.people) && req.body.people.length ? req.body.people
+      : String(req.body.name_zh || '').split(/\s*&\s*/).filter(Boolean).map((n, i) => ({ name_zh: n, ...(i === 0 ? { wechat: req.body.wechat, phone: req.body.phone, email: req.body.email } : {}) }));
+    for (const p of raw.filter((x) => String(x.name_zh || '').trim())) {
+      const { person, error } = normalizePerson(p, true);
+      if (error) return res.status(400).json({ error });
+      people.push(person);
+    }
+    if (!people.length) return res.status(400).json({ error: '至少填一位家庭成员的称呼' });
+  }
   const c = await tx(async (q) => {
-    const n = (await one(`SELECT nextval('client_code_seq') AS n`, [], q)).n;
-    const client = await one(
-      `INSERT INTO clients(code, name_zh, wechat, phone, email, source, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [`K${String(n).padStart(4, '0')}`, name_zh, wechat || null, phone || null, email || null, source || null, req.user.id], q);
+    let client;
+    if (client_id) {
+      client = await one('SELECT * FROM clients WHERE id=$1', [Number(client_id)], q);
+      if (!client) throw new WorkflowError('客户不存在');
+    } else {
+      const n = (await one(`SELECT nextval('client_code_seq') AS n`, [], q)).n;
+      const familyName = String(req.body.family_name || '').trim() || people.map((p) => p.name_zh).join(' & ');
+      client = await one(
+        `INSERT INTO clients(code, name_zh, name_en, source, owner_id) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+        [`K${String(n).padStart(4, '0')}`, familyName, people.map((p) => p.name_en).filter(Boolean).join(' & ') || null, source || null, req.user.id], q);
+      for (const [i, p] of people.entries()) {
+        const cols = Object.keys(p);
+        await query(`INSERT INTO client_people(client_id, sort, ${cols.join(', ')}) VALUES ($1,$2,${cols.map((_, j) => `$${j + 3}`).join(', ')})`,
+          [client.id, i + 1, ...cols.map((k) => p[k])], q);
+      }
+    }
     const template = await latestTemplate(case_type, q);
     const cn = (await one(`SELECT nextval('case_code_seq') AS n`, [], q)).n;
     const created = await one(
@@ -57,12 +81,12 @@ router.post('/cases', requirePerm('client.edit'), async (req, res) => {
 router.get('/cases/:id', async (req, res) => {
   const id = Number(req.params.id);
   const c = await one(
-    `SELECT c.*, cl.code AS client_code, cl.name_zh, cl.name_en, cl.wechat, cl.phone, cl.email, cl.source,
+    `SELECT c.*, cl.code AS client_code, cl.name_zh, cl.name_en, cl.source, ${PEOPLE_SQL} AS people,
             o.name AS clinic, o.timezone AS clinic_tz, o.contacts AS clinic_contacts, u.display_name AS owner, t.name AS template_name, t.version AS template_version
      FROM cases c JOIN clients cl ON cl.id=c.client_id LEFT JOIN organizations o ON o.id=c.clinic_id
      LEFT JOIN users u ON u.id=c.owner_id JOIN workflow_templates t ON t.id=c.template_id WHERE c.id=$1`, [id]);
   if (!c) return res.status(404).json({ error: '案例不存在' });
-  if (!can(req.user, 'client.contact')) Object.assign(c, maskContact(c));
+  c.people = viewPeople(req.user, c.people);
   const template = await one('SELECT definition FROM workflow_templates WHERE id=$1', [c.template_id]);
   const steps = await loadSteps('case', id);
   const [docs, comms, payments, trust, cycles, surrogates, batches, attempts, appts, clearances] = await Promise.all([
@@ -116,18 +140,20 @@ router.post('/documents', requirePerm('step.work'), upload.single('file'), async
   const doc = await tx(async (q) => {
     let owner = { case_id: Number(b.case_id) || null, donor_id: Number(b.donor_id) || null, donor_cycle_id: Number(b.donor_cycle_id) || null };
     let category = b.category || null;
+    let person = null;
     if (b.step_id) {
       const s = await one('SELECT * FROM steps WHERE id=$1', [Number(b.step_id)], q);
       if (!s) throw new WorkflowError('步骤不存在');
       if (s.mirror_of) throw new WorkflowError('共享步骤的文件请在另一边上传');
       owner = { case_id: s.case_id, donor_id: s.donor_id, donor_cycle_id: s.donor_cycle_id, step_id: s.id };
       category ||= (s.def.docs || []).find((d) => d.label === b.label)?.cat;
+      person = await stepPerson(q, s);
     }
     const code = owner.case_id ? (await one('SELECT code FROM cases WHERE id=$1', [owner.case_id], q)).code
       : owner.donor_cycle_id ? (await one('SELECT d.code FROM donor_cycles y JOIN donors d ON d.id=y.donor_id WHERE y.id=$1', [owner.donor_cycle_id], q)).code
       : owner.donor_id ? (await one('SELECT code FROM donors WHERE id=$1', [owner.donor_id], q)).code : null;
     if (!code) throw new WorkflowError('请先选客户或捐献者');
-    return saveDocument(q, req.user, { owner, code, category, label: b.label || req.file.originalname, file: req.file, summary: b.summary, expiresOn: b.expires_on });
+    return saveDocument(q, req.user, { owner, code, category, label: b.label || req.file.originalname, file: req.file, summary: b.summary, expiresOn: b.expires_on, person });
   });
   res.json(doc);
 });

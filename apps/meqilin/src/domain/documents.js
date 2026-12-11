@@ -24,29 +24,37 @@ export const storage = {
 
 const clean = (s) => String(s).replace(/[\\/:*?"<>|\s]+/g, '').slice(0, 40);
 
-/** C0123_准父母检查_AMH_2026-12-10.pdf */
-export function standardName({ code, category, label, original }) {
+/** C0123_准父母检查_AMH_2026-12-10.pdf；落到家庭某个人的：C0125_准父母检查_传染病-郑女士_2026-12-10.pdf */
+export function standardName({ code, category, label, original, person }) {
   const ext = path.extname(original || '').toLowerCase() || '.pdf';
-  return `${code}_${ALL_CATEGORIES[category] || '待归档'}_${clean(label)}_${beijingDate()}${ext}`;
+  return `${code}_${ALL_CATEGORIES[category] || '待归档'}_${clean(label)}${person ? `-${clean(person)}` : ''}_${beijingDate()}${ext}`;
+}
+
+/** 步骤落到的家庭成员（只有家庭有两个人以上时才在文件名里写人名） */
+export async function stepPerson(q, step) {
+  if (!step?.person_id) return null;
+  const p = await one(`SELECT p.id, p.name_zh, (SELECT count(*)::int FROM client_people x WHERE x.client_id=p.client_id) AS n
+                       FROM client_people p WHERE p.id=$1`, [step.person_id], q);
+  return p && { id: p.id, name: p.n > 1 ? p.name_zh : null };
 }
 
 /**
  * 保存一个上传的文件。owner: { case_id | donor_id | donor_cycle_id, step_id? }
  * category 为空时进"待归档"。
  */
-export async function saveDocument(q, user, { owner, code, category, label, file, summary, expiresOn }) {
+export async function saveDocument(q, user, { owner, code, category, label, file, summary, expiresOn, person = null }) {
   const filed = Boolean(category && ALL_CATEGORIES[category]);
-  const name = standardName({ code, category: filed ? category : null, label, original: file.originalname });
+  const name = standardName({ code, category: filed ? category : null, label, original: file.originalname, person: person?.name });
   const sha = crypto.createHash('sha256').update(file.buffer).digest('hex');
   const key = `${code}/${Date.now()}-${sha.slice(0, 8)}${path.extname(file.originalname || '')}`;
   await storage.put(key, file.buffer);
   const doc = await one(
     `INSERT INTO documents(case_id, donor_id, donor_cycle_id, step_id, category, label, file_name, original_name,
-       storage_key, mime, size_bytes, sha256, sensitive, summary_zh, expires_on, status, uploaded_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *`,
+       storage_key, mime, size_bytes, sha256, sensitive, summary_zh, expires_on, status, uploaded_by, person_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
     [owner.case_id || null, owner.donor_id || null, owner.donor_cycle_id || null, owner.step_id || null,
       filed ? category : 'unfiled', label, name, file.originalname, key, file.mimetype, file.size, sha,
-      SENSITIVE.has(category), summary || null, expiresOn || null, filed ? 'filed' : 'unfiled', user.id],
+      SENSITIVE.has(category), summary || null, expiresOn || null, filed ? 'filed' : 'unfiled', user.id, person?.id || null],
     q,
   );
   await audit(q, user.id, 'upload', 'documents', doc.id, { file_name: name, step_id: owner.step_id });

@@ -31,15 +31,34 @@ export async function instantiate(q, { subject, id, template, settings = {}, onl
   const col = COL[subject];
   const defs = template.definition.steps.filter((s) => applies(s, settings) && (!onlyLoop || s.loop === onlyLoop));
   const all = template.definition.steps;
+  // 客户案例：按家庭成员拆（who = F / M / each）
+  const people = subject === 'case' ? await casePeople(q, id) : [];
+  let n = 0;
   for (const def of defs) {
-    await query(
-      `INSERT INTO steps(${col}, step_key, seq, stage, name, def, attempt_no) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-      [id, def.key, all.indexOf(def) + 1, def.stage, def.name, JSON.stringify(def), attemptNo],
-      q,
-    );
+    for (const person of stepPeople(def, people)) {
+      await query(
+        `INSERT INTO steps(${col}, step_key, seq, stage, name, def, attempt_no, person_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [id, def.key, all.indexOf(def) + 1, def.stage, stepName(def, person, people), JSON.stringify(def), attemptNo, person?.id || null],
+        q,
+      );
+      n += 1;
+    }
   }
-  return defs.length;
+  return n;
 }
+
+export const casePeople = (q, caseId) => many(
+  'SELECT p.id, p.sex, p.name_zh FROM client_people p JOIN cases c ON c.client_id=p.client_id WHERE c.id=$1 ORDER BY p.sort, p.id', [caseId], q);
+
+/** 这一步落到哪些人身上：[null] = 全家一条 */
+export function stepPeople(def, people) {
+  if (!def.who || !people.length) return [null];
+  if (def.who === 'each') return people;
+  if (people.length === 1) return people;
+  const hit = people.find((p) => p.sex === def.who);
+  return [hit || null];
+}
+export const stepName = (def, person, people) => (person && people.length > 1 ? `${def.name}（${person.name_zh}）` : def.name);
 
 /** 必传文件里还缺哪些（按 label 对上传到这一步的文件）。 */
 export async function missingDocs(q, step) {
