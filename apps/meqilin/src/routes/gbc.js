@@ -14,6 +14,7 @@ import { audit } from '../domain/audit.js';
 import { normalizeIdentity } from '../../public/js/validate.js';
 import { countryCode } from '../../public/js/intl.js';
 import { gbcTarget, GBC_STATUSES } from '../../public/js/gbc.js';
+import { cleanProfile } from './donors.js';
 
 export const router = Router();
 
@@ -47,6 +48,8 @@ export async function upsertFromGbc(q, a) {
     age: /^\d{4}-\d{2}-\d{2}/.test(a.date_of_birth || '') ? Math.floor((Date.now() - new Date(a.date_of_birth)) / 31557600000) : undefined,
     location: [a.city, a.state || a.region, a.zip || a.postal_code].filter(Boolean).join(', ') || undefined, source: 'goodbeginningsclub',
   }).filter(([, v]) => v !== undefined));
+  // GBC 完整申请里的去身份化资料（眼睛、头发、血型、族裔、学校、职业、自我介绍……）直接进档案
+  Object.assign(profile, cleanProfile(a.profile || {}, kind));
   const region = a.state || a.region || null;
 
   let donor = await one('SELECT * FROM donors WHERE gbc_application_id=$1', [appId], q);
@@ -78,7 +81,7 @@ export async function upsertFromGbc(q, a) {
       disqualify_reason=CASE WHEN $4='Disqualified' THEN COALESCE(disqualify_reason, 'GBC：' || $2) ELSE disqualify_reason END
     WHERE id=$1 RETURNING *`, [donor.id, a.status || null, target?.funnel_stage || null, target?.status || null], q);
   await audit(q, null, created ? 'create' : 'sync', 'donors', donor.id, { source: 'gbc', gbc_status: a.status, moved: target });
-  return { id: donor.id, code: donor.code, created, funnel_stage: donor.funnel_stage, status: donor.status, gbc_status: donor.gbc_status };
+  return { gbc_id: appId, id: donor.id, code: donor.code, created, funnel_stage: donor.funnel_stage, status: donor.status, gbc_status: donor.gbc_status };
 }
 
 router.post('/integrations/gbc/applications', async (req, res) => {
