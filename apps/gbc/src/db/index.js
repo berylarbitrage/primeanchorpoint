@@ -14,6 +14,8 @@ async function connect() {
     const { default: pg } = await import('pg');
     // bigint / numeric 以字符串返回会让前端很难用；这个系统的 id 和金额都在安全整数范围内
     pg.types.setTypeParser(20, (v) => Number(v));
+    pg.types.setTypeParser(1700, (v) => Number(v)); // numeric（BMI）
+    pg.types.setTypeParser(1082, (v) => v);         // date 保持 'YYYY-MM-DD'
     const pool = new pg.Pool({ connectionString: config.databaseUrl, ssl: config.databaseSsl ? { rejectUnauthorized: false } : undefined });
     driver = {
       query: (sql, params) => pool.query(sql, params),
@@ -37,7 +39,7 @@ async function connect() {
     const { PGlite, types } = await import('@electric-sql/pglite');
     fs.mkdirSync(config.dataDir, { recursive: true });
     const db = new PGlite(path.join(config.dataDir, 'pgdata'), {
-      parsers: { [types.INT8]: (v) => Number(v) },
+      parsers: { [types.INT8]: (v) => Number(v), [types.NUMERIC]: (v) => Number(v), [types.DATE]: (v) => v },
     });
     await db.waitReady;
     driver = {
