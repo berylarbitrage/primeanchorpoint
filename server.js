@@ -1202,6 +1202,23 @@ try { db.exec(`ALTER TABLE partners ADD COLUMN company_number TEXT DEFAULT ''`);
 // Invoice 账期: 付款期限天数 (Net N); 0 = 收到即付 (Due upon receipt)
 try { db.exec(`ALTER TABLE partners ADD COLUMN payment_terms_days INTEGER DEFAULT 0`); } catch {}
 const _payTermsDays = v => Math.max(0, Math.min(365, parseInt(v, 10) || 0));
+// 公司时薪表 (rate card): JSON [{position, rate, ot, ot_rate, workers}]
+//   position 职位 · rate 收公司 $/h · ot 是否有加班费 (false = 加班也按 rate 收) · ot_rate 加班 $/h (空 = rate × 1.5)
+//   workers 这档时薪适用的工人名字 (空 = 这家公司的默认档)。开发票时按工人名字自动带出时薪。
+try { db.exec(`ALTER TABLE partners ADD COLUMN rate_card TEXT DEFAULT '[]'`); } catch {}
+function _cleanRateCard(v) {
+  let arr = v;
+  if (typeof arr === 'string') { try { arr = JSON.parse(arr); } catch { arr = []; } }
+  if (!Array.isArray(arr)) return '[]';
+  const num = x => { const n = Math.round((parseFloat(x) || 0) * 100) / 100; return n > 0 && n < 10000 ? n : 0; };
+  const out = arr.slice(0, 100).map(r => {
+    r = r && typeof r === 'object' ? r : {};
+    const workers = (Array.isArray(r.workers) ? r.workers : String(r.workers || '').split(/[,，;；\n]/))
+      .map(w => String(w || '').trim().slice(0, 80)).filter(Boolean).slice(0, 300);
+    return { position: String(r.position || '').trim().slice(0, 80), rate: num(r.rate), ot: r.ot !== false && r.ot !== 0 && r.ot !== 'false', ot_rate: num(r.ot_rate), pay_rate: num(r.pay_rate), workers };
+  }).filter(r => r.position || r.rate || r.workers.length);
+  return JSON.stringify(out);
+}
 try { db.exec(`ALTER TABLE partners ADD COLUMN abolished INTEGER DEFAULT 0`); } catch {}
 try { db.exec(`ALTER TABLE partners ADD COLUMN container_submit_token TEXT DEFAULT ''`); } catch {}
 try { db.exec(`ALTER TABLE partners ADD COLUMN label_printed_at TEXT DEFAULT ''`); } catch {}
@@ -18461,6 +18478,7 @@ app.post('/api/admin/partners', requireAdmin, blockManager, (req, res) => {
     d.industry||'', d.services||'', d.notes||'', 0,
     d.contacts||'[]', d.addresses||'[]', d.social_media||'{}', d.links||'{}', companyNumber);
   if (d.payment_terms_days !== undefined) db.prepare('UPDATE partners SET payment_terms_days=? WHERE id=?').run(_payTermsDays(d.payment_terms_days), r.lastInsertRowid);
+  if (d.rate_card !== undefined) db.prepare('UPDATE partners SET rate_card=? WHERE id=?').run(_cleanRateCard(d.rate_card), r.lastInsertRowid);
   res.json({ success: true, id: r.lastInsertRowid, company_number: companyNumber });
 });
 
@@ -18472,11 +18490,62 @@ app.put('/api/admin/partners/:id', requireAdmin, blockManager, staffGuard('updat
       d.contacts||'[]', d.addresses||'[]', d.social_media||'{}', d.links||'{}', req.params.id);
   // 账期只在带了这个字段时才改 (别的地方调这个接口不会把它清掉)
   if (d.payment_terms_days !== undefined) db.prepare('UPDATE partners SET payment_terms_days=? WHERE id=?').run(_payTermsDays(d.payment_terms_days), req.params.id);
+  if (d.rate_card !== undefined) db.prepare('UPDATE partners SET rate_card=? WHERE id=?').run(_cleanRateCard(d.rate_card), req.params.id);
   // 公司改名时同步付款记录里的名字快照，避免按月/按周汇总同一公司拆成两行
   try {
     db.prepare('UPDATE company_worker_payments SET partner_name=? WHERE partner_id=?').run(d.name, req.params.id);
   } catch (e) {}
   res.json({ success: true });
+});
+
+// 时薪表「从 Invoice 抓取」: 这家公司历史发票 (不含作废) 里每个工人最近一次的
+// 开票时薪 / 加班时薪 / Markup / 实付时薪，给编辑页列出来核对后写进时薪表。
+// 发票里没记实付时薪的，用「按月付款」里这个工人最近一次的 hourly_rate 补。
+app.get('/api/admin/partners/:id/invoice-rates', requireAdmin, blockManager, (req, res) => {
+  try {
+    const p = db.prepare('SELECT id, name FROM partners WHERE id=?').get(req.params.id);
+    if (!p) return res.status(404).json({ error: '没找到这家公司' });
+    const key = _companyNameKey(p.name);
+    const invs = db.prepare(`SELECT id, invoice_number, invoice_date, company_name, items_json, markup_rate FROM invoices
+      WHERE COALESCE(abolished,0)=0 AND items_json IS NOT NULL ORDER BY invoice_date DESC, id DESC`).all()
+      .filter(r => _companyNameKey(r.company_name) === key).slice(0, 80);
+    const nk = n => String(n || '').replace(/^chinese[-_\s]+/i, '').toLowerCase().replace(/[^a-z0-9一-鿿]+/g, ' ').trim().split(/\s+/).filter(Boolean).sort().join(' ');
+    const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+    const workers = new Map();
+    for (const inv of invs) {
+      let items = [];
+      try { items = JSON.parse(inv.items_json || '[]'); } catch (_) {}
+      if (!Array.isArray(items)) continue;
+      for (const it of items) {
+        const k = nk(it && it.name);
+        if (!k || !(Number(it.rate) > 0)) continue;
+        let w = workers.get(k);
+        if (!w) {
+          const mk = Number(it.markup) > 0 ? Number(it.markup) : (Number(inv.markup_rate) > 0 ? Number(inv.markup_rate) : 1);
+          w = { name: String(it.name).replace(/^chinese[-_\s]+/i, '').trim(), key: k, category: it.category || '',
+            rate: r2(it.rate), ot_rate: r2(it.otRate), markup: Math.round(mk * 10000) / 10000,
+            billed_per_hour: Number(it.hours) > 0 && Number(it.billed) > 0 ? r2(Number(it.billed) / Number(it.hours)) : r2(Number(it.rate) * mk),
+            pay_rate: r2(it.wage_rate), pay_from: Number(it.wage_rate) > 0 ? 'invoice' : '',
+            invoice_number: inv.invoice_number, invoice_date: inv.invoice_date, invoices: 0, rates_seen: [] };
+          workers.set(k, w);
+        }
+        w.invoices++;
+        const rr = r2(it.rate);
+        if (!w.rates_seen.includes(rr)) w.rates_seen.push(rr);
+        if (!w.category && it.category) w.category = it.category;
+        if (!(w.pay_rate > 0) && Number(it.wage_rate) > 0) { w.pay_rate = r2(it.wage_rate); w.pay_from = 'invoice'; }
+      }
+    }
+    // 实付时薪兜底: 按月付款记录
+    try {
+      const pays = db.prepare(`SELECT worker_name, hourly_rate FROM company_worker_payments WHERE partner_id=? AND hourly_rate>0 ORDER BY payment_date DESC, id DESC`).all(p.id);
+      for (const r of pays) {
+        const w = workers.get(nk(r.worker_name));
+        if (w && !(w.pay_rate > 0)) { w.pay_rate = r2(r.hourly_rate); w.pay_from = 'payments'; }
+      }
+    } catch (_) {}
+    res.json({ partner: p.name, invoice_count: invs.length, workers: [...workers.values()].sort((a, b) => a.name.localeCompare(b.name)) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // Invoice 页直接改公司账期 (Net 天数), 只动这一个字段
