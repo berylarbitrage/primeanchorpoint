@@ -34175,6 +34175,7 @@ const _invpSortDefs = {
   wage:      { get: r => r.wage_cost || 0,                        type: 'num',  first: 'desc' },
   profit:    { get: r => (r.subtotal || 0) - (r.wage_cost || 0),  type: 'num',  first: 'desc' },
   date:      { get: r => r.invoice_date || '',                    type: 'text', first: 'desc' },
+  terms:     { get: r => invpTermsInfo(r).due || '',              type: 'text', first: 'asc'  },
   status:    { get: r => r.status || '',                          type: 'text', first: 'asc'  },
   paystatus: { get: r => r.payment_status === 'paid' ? 1 : 0,     type: 'num',  first: 'desc' },
   payamt:    { get: r => (r.payment_status === 'paid' && r.payment_amount != null) ? Number(r.payment_amount) : null, type: 'num', first: 'desc' },
@@ -34425,9 +34426,62 @@ function invpEmailMailto() {
   const D = _invpEmailData;
   window.location.href = `mailto:${encodeURIComponent(D.to || '')}?subject=${encodeURIComponent(D.subject)}&body=${encodeURIComponent(D.body)}`;
 }
+// ── 发票列表「账期 / 到期」列: 账期按客户公司设置 (公司编辑里的 Net 天数) ──
+// 到期日 = Invoice 日期 + Net 天数。未收款: 过了到期日标红「逾期 N 天」, 7 天内到期标黄。
+// 点 ✎ 直接给这家公司改账期 (存到公司, 以后新开的 Invoice 也按这个写)。
+function _invpPartnerByName(name) {
+  const k = String(name || '').trim().toLowerCase();
+  return k ? (window._invpPartners || []).find(p => String(p.name || '').trim().toLowerCase() === k) : null;
+}
+function invpTermsInfo(r) {
+  const p = _invpPartnerByName(r.company_name) || _invpPartnerByName(r.bill_to_name);
+  const days = p ? Math.max(0, parseInt(p.payment_terms_days, 10) || 0) : 0;
+  const due = days && r.invoice_date ? _invpAddDays(r.invoice_date, days) : '';
+  let overdue = 0;
+  if (due && r.payment_status !== 'paid' && !r.abolished) {
+    const t = new Date(); const today = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+    overdue = Math.round((Date.parse(today) - Date.parse(due)) / 864e5);
+  }
+  return { partner: p, days, due, overdue };
+}
+function invpTermsCell(r) {
+  const { partner, days, due, overdue } = invpTermsInfo(r);
+  const edit = partner
+    ? ` <span onclick='event.stopPropagation();invpEditTerms(${partner.id})' title="改「${esc(partner.name)}」的账期" style="cursor:pointer;color:#0e7490;font-size:.72rem">✎</span>`
+    : '';
+  if (!days) return `<span style="color:var(--gray-400);font-size:.78rem">收到即付</span>${edit}`;
+  const isPaid = r.payment_status === 'paid';
+  let status = '';
+  if (!isPaid && !r.abolished && due) {
+    if (overdue > 0) status = `<span style="color:#dc2626;font-weight:700">逾期 ${overdue} 天</span>`;
+    else if (overdue >= -7) status = `<span style="color:#b45309;font-weight:600">${overdue === 0 ? '今天到期' : `${-overdue} 天后到期`}</span>`;
+  }
+  return `<span style="display:inline-block;background:#ecfeff;color:#0e7490;border:1px solid #a5f3fc;border-radius:999px;padding:0 7px;font-size:.72rem;font-weight:700">Net ${days}</span>${edit}`
+    + (due ? `<div style="font-size:.72rem;color:var(--gray-500)">到期 ${esc(due)}${status ? ' · ' + status : ''}</div>` : '');
+}
+async function invpEditTerms(partnerId) {
+  const p = (window._invpPartners || []).find(x => x.id === partnerId);
+  if (!p) return;
+  const cur = Math.max(0, parseInt(p.payment_terms_days, 10) || 0);
+  const v = await showPrompt(`「${p.name}」的账期（Net 天数）\n填 30 = Net 30；留空或 0 = 收到即付`, cur ? String(cur) : '');
+  if (v == null) return;
+  const s = String(v).trim();
+  if (s && !/^\d{1,3}$/.test(s)) return showAlert('请填 0–365 的整数天数');
+  const d = Math.min(365, parseInt(s || '0', 10));
+  const res = await api('/admin/partners/' + p.id + '/payment-terms', { method: 'PUT', body: JSON.stringify({ payment_terms_days: d }) }).catch(e => ({ error: e.message }));
+  if (res && res.error) return showAlert('账期保存失败：' + res.error);
+  p.payment_terms_days = d;
+  const ap = (typeof allPartners !== 'undefined' ? allPartners : []).find(x => x.id === p.id);
+  if (ap) ap.payment_terms_days = d;
+  showToast(d ? `✅「${p.name}」账期改为 Net ${d}` : `✅「${p.name}」改为收到即付`);
+  renderInvpList();
+}
+
 async function loadInvpList() {
   const wrap = document.getElementById('invpListWrap');
   if (!wrap) return;
+  // 「账期 / 到期」列要用公司设置里的 Net 天数
+  if (!(window._invpPartners || []).length) await loadInvpCompanies().catch(() => {});
   const rows = await api('/admin/invoices').catch(() => []);
   _invpAllRows = Array.isArray(rows) ? rows : [];
   if (!_invpAllRows.length) {
@@ -34927,6 +34981,7 @@ function renderInvpList() {
         ${th('工资', 'wage', 'right', true)}
         ${th('利润', 'profit', 'right', true)}
         ${th('Invoice 日期', 'date', 'left', true)}
+        ${th('账期 / 到期', 'terms', 'left')}
         ${th('状态', 'status', 'center')}
         ${th('付款状态', 'paystatus', 'center')}
         ${th('实付金额', 'payamt', 'right')}
@@ -35069,6 +35124,7 @@ function renderInvpList() {
           <td class="invp-frz" style="padding:8px 10px;text-align:right;white-space:nowrap;color:${subMismatch ? '#dc2626' : 'var(--gray-600)'}" ${subMismatch ? 'title="分包付款金额与工资不一致"' : wageUnknown ? 'title="这张发票没填工资，点 ✎ 填写"' : ''}>${wageUnknown ? '<span style="color:var(--gray-400)">未填</span>' : '$' + (r.wage_cost||0).toFixed(2)} <span onclick="event.stopPropagation();invpEditWageCost(${r.id},${wageUnknown?0:(r.wage_cost||0)},'${esc(r.invoice_mode||'')}')" title="手动修正这张发票的工资成本" style="cursor:pointer;color:#b45309;font-size:.72rem">✎</span></td>
           <td class="invp-frz" style="padding:8px 10px;text-align:right;font-weight:600;white-space:nowrap;color:${wageUnknown?'var(--gray-400)':profit>=0?'#16a34a':'#dc2626'}" ${wageUnknown ? 'title="没填工资，利润不确定"' : ''}>${wageUnknown ? '不确定' : '$' + profit.toFixed(2)}</td>
           <td class="invp-frz" style="padding:8px 10px;color:var(--gray-500)">${r.invoice_date||''}</td>
+          <td style="padding:8px 10px">${invpTermsCell(r)}</td>
           <td style="padding:8px 10px;text-align:center">${r.abolished ? abolishedBadge(r) : statusBadge(r.status)}</td>
           <td style="padding:8px 10px;text-align:center">${paidStatusCell}</td>
           <td style="padding:8px 10px;text-align:right;white-space:nowrap;font-weight:600">${payAmountCell}</td>
