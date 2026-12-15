@@ -94,7 +94,9 @@ function buildFromSlmStatement(rows) {
     rate: cs(x => x.startsWith('pay rate')), markup: cs(x => x.startsWith('markup %') || x === 'markup'),
     from: c('rate from'), to: c('rate to'),
     regHours: c('regular hours'), regPay: c('regular pay'),
-    ot: c('ot 1.5x'), otAmt: c('ot 1.5x amount'), dt: c('double ot 2x'), dtAmt: c('double ot amount'),
+    // 表头有两种写法: "OT 1.5x" / "OT 1.5x Hours"、"Double OT 2x" / "Double OT 2x Hours"
+    ot: cs(x => x === 'ot 1.5x' || x === 'ot 1.5x hours'), otAmt: c('ot 1.5x amount'),
+    dt: cs(x => x === 'double ot 2x' || x === 'double ot 2x hours'), dtAmt: c('double ot amount'),
     bonus: c('bonus'), fees: c('fees'),
     bpReg: c('back pay regular hours'), bpOt: c('back pay ot hours'), bpDt: c('back pay dt hours'),
     bpWages: c('back pay wages'), bpMarkup: c('back pay markup'), bpTotal: c('back pay total'), bpPeriod: c('back pay period'),
@@ -126,14 +128,16 @@ function buildFromSlmStatement(rows) {
     const rate = num(get(r, 'rate')) || 0;
     const regHours = num(get(r, 'regHours')) || 0;
     const otHours = num(get(r, 'ot')) || 0;
-    const otRate = rateInFormula(get(r, 'ot')) || (rate ? r2(rate * 1.5) : null);
+    const otRate = rateInFormula(get(r, 'ot')) || rateInFormula(get(r, 'otAmt')) || (rate ? r2(rate * 1.5) : null);
     const dtHours = num(get(r, 'dt')) || 0;
     let mk = num(get(r, 'markup'));
     mk = mk == null ? 0 : (mk > 1 ? mk / 100 : mk);          // "20" → 0.20
     const key = mk.toFixed(4);
     markupCounts[key] = (markupCounts[key] || 0) + 1;
 
-    if (dtHours > 0) dtRows.push(`${name} ${dtHours}h（${money(num(get(r, 'dtAmt')))}）`);
+    // 金额格可能是纯数字, 也可能是算式 "7.74 h x $31.50 = $243.81" (开头的数是工时, 不是金额)
+    const amt = k => { const v = get(r, k); const f = amountInFormula(v); return f != null ? f : num(v); };
+    if (dtHours > 0) dtRows.push(`${name} ${dtHours}h（${money(amt('dtAmt'))}）`);
     const bpTotal = num(get(r, 'bpTotal')) || num(get(r, 'bpWages')) || 0;
     if (bpTotal) backPay.push(`${name}${str(r, 'bpPeriod') ? '（' + str(r, 'bpPeriod') + '）' : ''} ${money(bpTotal)}`);
     const bonus = num(get(r, 'bonus')) || 0, fees = num(get(r, 'fees')) || 0;
@@ -141,7 +145,7 @@ function buildFromSlmStatement(rows) {
     if (fees) extras.push(`${name} Fees ${money(fees)}`);
 
     const regPay = amountInFormula(get(r, 'regPay'));
-    const otPay = num(get(r, 'otAmt')) != null ? num(get(r, 'otAmt')) : amountInFormula(get(r, 'ot'));
+    const otPay = amt('otAmt') != null ? amt('otAmt') : amountInFormula(get(r, 'ot'));
     const from = isoDate(get(r, 'from')), to = isoDate(get(r, 'to'));
     employees.push({
       name, type: '',
