@@ -7829,7 +7829,7 @@ tr:hover td.invp-frz{background:var(--sky-light)}
     <div id="pFilesList" class="pf-list"></div>
     <div class="field-row" style="margin-top:.5rem">
       <div class="field"><label>文件类型</label><select id="pFileType">
-        <option value="contract">合同</option><option value="agreement">协议</option><option value="license">营业执照</option>
+        <option value="contract">合同</option><option value="agreement">协议</option><option value="signed_agreement">已签协议</option><option value="insurance">保险</option><option value="license">营业执照</option>
         <option value="photo">照片</option><option value="invoice">发票</option><option value="other">其他</option>
       </select></div>
       <div class="field"><label>文件标签</label><input id="pFileLabel" placeholder="例：2026年合同"></div>
@@ -13094,6 +13094,7 @@ function renderPartners(partners) {
           : (p.contract_file_count||0)>0
             ? `<button class="btn btn-sm" style="background:#FEF3C7;color:#92400E;border:1px solid #FDE68A" onclick="event.stopPropagation();showPartnerById(${p.id})">📋 签署中</button><button class="btn btn-sm" style="background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE" onclick="event.stopPropagation();openPartnerDocuSign(${p.id})">🔄 重新发送</button>`
             : `<button class="btn btn-sm" style="background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE" onclick="event.stopPropagation();openPartnerDocuSign(${p.id})">✍ 发送合同</button>`}
+        <button class="btn btn-sm" style="background:${(p.ins_agr_count||0)>0?'#ECFDF5;color:#047857;border:1px solid #A7F3D0':'#FFF7ED;color:#C2410C;border:1px solid #FED7AA'}" onclick='event.stopPropagation();openPartnerInsAgr(${p.id}, ${JSON.stringify(p.name||"")})' title="上传 / 查看该公司的保险证书和已签协议">📎 保险/协议${(p.ins_agr_count||0)>0?` (${p.ins_agr_count})`:''}</button>
         <button class="btn btn-sm" style="background:#EFF6FF;color:#0E7BB8;border:1px solid #BFDBFE" onclick='event.stopPropagation();openBlankWorksheetPrint(${p.id}, ${JSON.stringify(p.name||"")})'>📋 空白表</button>
         <button class="btn btn-sm" style="background:#F0FDF4;color:#047857;border:1px solid #BBF7D0" onclick='event.stopPropagation();openBlankWorksheetList(${p.id}, ${JSON.stringify(p.name||"")})'>📥 回传</button>
         <button class="btn btn-sm" style="background:#FEF3C7;color:#92400E;border:1px solid #FDE68A" onclick='event.stopPropagation();openContainerQrModal(${p.id}, ${JSON.stringify(p.name||"")})' title="生成扫码录入 Container 二维码">📱 扫码录入</button>
@@ -14456,7 +14457,7 @@ async function showPartnerById(id) {
     html += `<div class="detail-section"><h4>合作服务</h4><div class="detail-tags">${svcList.map(s=>'<span>'+esc(s)+'</span>').join('')}</div></div>`;
   }
   if (files.length) {
-    const typeLabels={contract:'合同',agreement:'协议',license:'营业执照',photo:'照片',invoice:'发票',termination_notice:'终止通知',breach_notice:'违约通知',amendment:'合同修改',mutual_termination:'协商解除',other:'其他'};
+    const typeLabels={contract:'合同',agreement:'协议',license:'营业执照',photo:'照片',invoice:'发票',termination_notice:'终止通知',breach_notice:'违约通知',amendment:'合同修改',mutual_termination:'协商解除',insurance:'保险',signed_agreement:'已签协议',other:'其他'};
     html += `<div class="detail-section"><h4>文件 (${files.length})</h4>` +
       files.map(f=>{
         const isSignableFile = ['contract','agreement','amendment','mutual_termination'].includes(f.file_type);
@@ -14593,7 +14594,9 @@ function renderPartnerHistory(p, files) {
     breach_notice:      { icon: '⚠️', color: '#b45309', bg: '#FFFBEB', label: '违约终止通知' },
     amendment:          { icon: '✏️', color: '#7c3aed', bg: '#F5F3FF', label: '合同修改协议' },
     mutual_termination: { icon: '🤝', color: '#065f46', bg: '#ECFDF5', label: '协商解除协议' },
-    other:              { icon: '📎', color: '#6B7280', bg: '#F9FAFB', label: '其他文件' },
+    insurance:          { icon: '🛡', color: '#C2410C', bg: '#FFF7ED', label: '保险证书' },
+    signed_agreement:   { icon: '📑', color: '#047857', bg: '#ECFDF5', label: '已签协议' },
+    other:             { icon: '📎', color: '#6B7280', bg: '#F9FAFB', label: '其他文件' },
   };
   const events = [];
   let seq = 0;
@@ -15274,7 +15277,7 @@ function closePartnerModal() {
 
 async function loadPartnerFiles(pid) {
   const files = await api(`/admin/partners/${pid}/files`);
-  const typeLabels={contract:'合同',agreement:'协议',license:'营业执照',photo:'照片',invoice:'发票',termination_notice:'终止通知',breach_notice:'违约通知',amendment:'合同修改',mutual_termination:'协商解除',other:'其他'};
+  const typeLabels={contract:'合同',agreement:'协议',license:'营业执照',photo:'照片',invoice:'发票',termination_notice:'终止通知',breach_notice:'违约通知',amendment:'合同修改',mutual_termination:'协商解除',insurance:'保险',signed_agreement:'已签协议',other:'其他'};
   const signable = new Set(['contract','agreement']);
   document.getElementById('pFilesList').innerHTML = files.length ? files.map(f=>{
     const dsLabel = f.ds_status ? (DS_STATUS_LABELS[f.ds_status] || f.ds_status) : '';
@@ -44190,6 +44193,36 @@ function printInvoice() {
   </div>
 </div>
 
+<!-- ════════════════════ PARTNER INSURANCE / AGREEMENT UPLOAD MODAL (保险/协议) ════════════════════ -->
+<div class="modal-bg" id="partnerInsAgrModal" style="display:none;z-index:2000" onclick="if(event.target===this)closePartnerInsAgr()">
+  <div class="modal" style="max-width:640px;width:96vw;max-height:92vh;display:flex;flex-direction:column;padding:0">
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:.85rem 1rem;border-bottom:1px solid var(--gray-200)">
+      <h2 style="margin:0;font-size:1.05rem">📎 保险 / 协议 — <span id="piaPartnerName">—</span></h2>
+      <button class="btn btn-sm btn-outline" onclick="closePartnerInsAgr()">关闭</button>
+    </div>
+    <div style="padding:.85rem 1rem;overflow:auto;flex:1">
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:flex-end">
+        <div class="field" style="margin:0"><label>类型</label>
+          <select id="piaType" onchange="document.getElementById('piaExpWrap').style.display=this.value==='insurance'?'':'none'">
+            <option value="insurance">🛡 保险证书 (COI)</option>
+            <option value="signed_agreement">📑 已签协议</option>
+          </select></div>
+        <div class="field" style="margin:0;flex:1;min-width:160px"><label>标签（可选）</label><input id="piaLabel" placeholder="例：2027 General Liability"></div>
+        <div class="field" style="margin:0" id="piaExpWrap"><label>到期日（可选）</label><input id="piaExpires" type="date"></div>
+      </div>
+      <div id="piaDrop" style="margin-top:.6rem;border:2px dashed var(--gray-300);border-radius:10px;padding:1rem;text-align:center;cursor:pointer;color:var(--gray-500);font-size:.85rem">
+        <div style="font-size:1.3rem;line-height:1">⬆️</div>
+        <div style="margin-top:.25rem">把文件拖到这里，或 <span style="color:var(--sky);text-decoration:underline">点击选择文件</span><span style="color:var(--gray-400)">（可多选，PDF / 图片 / Word，≤20MB）</span></div>
+        <div id="piaFileName" style="margin-top:.35rem;font-weight:600;color:var(--gray-700)">未选择文件</div>
+        <input type="file" id="piaFileInput" multiple accept=".pdf,.jpg,.jpeg,.png,.gif,.doc,.docx" style="display:none">
+      </div>
+      <div style="margin-top:.5rem"><button class="btn btn-sm" id="piaUploadBtn" style="background:#0E7BB8;color:#fff" onclick="uploadPartnerInsAgr()">上传</button></div>
+      <h4 style="margin:1rem 0 .4rem;font-size:.9rem">已上传</h4>
+      <div id="piaList" class="pf-list"></div>
+    </div>
+  </div>
+</div>
+
 <!-- ════════════════════ PARTNER BLANK WORKSHEET — LIST / RETURNS MODAL ════════════════════ -->
 <div class="modal-bg" id="blankWorksheetListModal" style="display:none;z-index:2000" onclick="if(event.target===this)closeBlankWorksheetList()">
   <div class="modal" style="max-width:880px;width:96vw;max-height:92vh;display:flex;flex-direction:column;padding:0">
@@ -47757,6 +47790,110 @@ async function openBlankWorksheetList(partnerId, partnerName) {
 function closeBlankWorksheetList() {
   document.getElementById('blankWorksheetListModal').style.display = 'none';
   _bwListPartnerId = null;
+}
+
+// ─── 合作公司：保险证书 / 已签协议 上传（列表行里的「📎 保险/协议」）───
+// 用独立的 file_type（insurance / signed_agreement），不会被当成待签合同，
+// 也不会被「重置合同」删掉。
+let _piaPartnerId = null;
+function _piaInitDrop() {
+  const drop = document.getElementById('piaDrop');
+  if (drop._inited) return;
+  drop._inited = true;
+  const input = document.getElementById('piaFileInput');
+  const show = () => {
+    const n = input.files.length;
+    document.getElementById('piaFileName').textContent = n ? (n === 1 ? input.files[0].name : `已选 ${n} 个文件`) : '未选择文件';
+  };
+  drop.addEventListener('click', () => input.click());
+  input.addEventListener('change', show);
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.style.borderColor = 'var(--sky)'; drop.style.background = '#F0F9FF'; });
+  drop.addEventListener('dragleave', () => { drop.style.borderColor = ''; drop.style.background = ''; });
+  drop.addEventListener('drop', e => {
+    e.preventDefault(); drop.style.borderColor = ''; drop.style.background = '';
+    if (e.dataTransfer.files.length) { input.files = e.dataTransfer.files; show(); }
+  });
+}
+async function openPartnerInsAgr(partnerId, partnerName) {
+  _piaPartnerId = partnerId;
+  _piaInitDrop();
+  document.getElementById('piaPartnerName').textContent = partnerName || '—';
+  document.getElementById('piaFileInput').value = '';
+  document.getElementById('piaFileName').textContent = '未选择文件';
+  document.getElementById('piaLabel').value = '';
+  document.getElementById('piaExpires').value = '';
+  document.getElementById('partnerInsAgrModal').style.display = 'flex';
+  await loadPartnerInsAgr();
+}
+function closePartnerInsAgr() {
+  document.getElementById('partnerInsAgrModal').style.display = 'none';
+  _piaPartnerId = null;
+}
+async function loadPartnerInsAgr() {
+  const pid = _piaPartnerId;
+  const listEl = document.getElementById('piaList');
+  listEl.innerHTML = '<div style="color:var(--gray-400);font-size:.82rem">加载中…</div>';
+  let files;
+  try { files = await api(`/admin/partners/${pid}/files`); }
+  catch (e) { listEl.innerHTML = `<div style="color:#b91c1c;font-size:.82rem">加载失败：${esc(e.message || e)}</div>`; return; }
+  if (pid !== _piaPartnerId) return;
+  const mine = (files || []).filter(f => f.file_type === 'insurance' || f.file_type === 'signed_agreement');
+  const pp = allPartners.find(x => x.id === pid);
+  if (pp && (pp.ins_agr_count || 0) !== mine.length) { pp.ins_agr_count = mine.length; filterPartners(); }
+  const today = new Date().toISOString().slice(0, 10);
+  const soon = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+  listEl.innerHTML = mine.length ? mine.map(f => {
+    const isIns = f.file_type === 'insurance';
+    let exp = '';
+    if (f.expires_on) {
+      const [c, t] = f.expires_on < today ? ['#b91c1c', '已过期'] : f.expires_on <= soon ? ['#b45309', '快到期'] : ['#047857', '有效'];
+      exp = `<span class="badge" style="background:${c}15;color:${c};font-size:.7rem">到期 ${esc(f.expires_on)} · ${t}</span>`;
+    }
+    return `<div class="pf-item" style="display:flex;gap:.4rem;align-items:center;flex-wrap:wrap">
+      <span class="badge" style="background:${isIns ? '#FFF7ED;color:#C2410C' : '#ECFDF5;color:#047857'}">${isIns ? '🛡 保险' : '📑 已签协议'}</span>
+      <a href="/api/admin/partner-files/${f.id}/download?token=${TOKEN}" target="_blank">${esc(f.file_name || '文件')}</a>
+      ${f.file_label ? `<span style="font-size:.72rem;color:var(--gray-500)">${esc(f.file_label)}</span>` : ''}
+      ${exp}
+      <span style="font-size:.72rem;color:var(--gray-400)">${new Date(f.uploaded_at).toLocaleDateString()}</span>
+      <button class="btn btn-sm btn-red" style="margin-left:auto" onclick="deletePartnerInsAgr(${f.id})">删除</button>
+    </div>`;
+  }).join('') : '<p style="font-size:.82rem;color:var(--gray-400)">还没有上传保险或协议</p>';
+}
+async function uploadPartnerInsAgr() {
+  const pid = _piaPartnerId;
+  const input = document.getElementById('piaFileInput');
+  if (!input.files.length) return showAlert('请选择或拖入文件');
+  const type = document.getElementById('piaType').value;
+  const btn = document.getElementById('piaUploadBtn');
+  btn.disabled = true; btn.textContent = '上传中…';
+  let ok = 0; const fails = [];
+  for (const f of input.files) {
+    const fd = new FormData();
+    fd.append('file', f);
+    fd.append('file_type', type);
+    fd.append('file_label', document.getElementById('piaLabel').value.trim());
+    if (type === 'insurance') fd.append('expires_on', document.getElementById('piaExpires').value);
+    try {
+      const r = await fetch(`${API}/admin/partners/${pid}/files`, {
+        method: 'POST', headers: { 'Authorization': `Bearer ${TOKEN}` }, body: fd
+      }).then(r => r.json());
+      if (r.success) ok++; else fails.push(`${f.name}: ${r.error || '上传失败'}`);
+    } catch (e) { fails.push(`${f.name}: ${e.message || e}`); }
+  }
+  btn.disabled = false; btn.textContent = '上传';
+  if (ok) {
+    input.value = ''; document.getElementById('piaFileName').textContent = '未选择文件';
+    document.getElementById('piaLabel').value = ''; document.getElementById('piaExpires').value = '';
+    await loadPartnerInsAgr();
+  }
+  if (fails.length) showAlert(`已上传 ${ok} 个；失败：\n${fails.join('\n')}`);
+  else if (ok) showToast(`已上传 ${ok} 个文件 ✓`);
+}
+async function deletePartnerInsAgr(fid) {
+  if (!await showConfirm('确定删除此文件？', { danger: true })) return;
+  try { await api(`/admin/partner-files/${fid}`, { method: 'DELETE' }); }
+  catch (e) { showAlert('删除失败：' + (e.message || e)); return; }
+  await loadPartnerInsAgr();
 }
 
 function renderBlankWorksheetList(rows) {

@@ -1541,6 +1541,8 @@ try { db.exec("ALTER TABLE assignments ADD COLUMN task_requirements TEXT DEFAULT
 ['ds_envelope_id TEXT DEFAULT \'\'','ds_status TEXT DEFAULT \'\'','ds_partner_signed_at DATETIME','ds_company_signed_at DATETIME'].forEach(col => { try { db.exec(`ALTER TABLE partner_files ADD COLUMN ${col}`); } catch {} });
 try { db.exec("ALTER TABLE partner_files ADD COLUMN ds_decline_reason TEXT DEFAULT ''"); } catch {}
 try { db.exec("ALTER TABLE partner_files ADD COLUMN contract_content TEXT DEFAULT ''"); } catch {}
+// 保险证书 / 已签协议上传：可选到期日 (YYYY-MM-DD)，到期前后在列表里提示
+try { db.exec("ALTER TABLE partner_files ADD COLUMN expires_on TEXT DEFAULT ''"); } catch {}
 
 db.exec(`CREATE TABLE IF NOT EXISTS assignment_status_history (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -18430,7 +18432,7 @@ app.delete('/api/admin/quotes/:id', requireAdmin, blockManager, staffGuard('dele
 
 // Partners CRUD
 app.get('/api/admin/partners', requireAdmin, blockManager, (req, res) => {
-  const rows = db.prepare(`SELECT p.*, (SELECT COUNT(*) FROM partner_files f WHERE f.partner_id=p.id) as file_count, (SELECT COUNT(*) FROM partner_files f WHERE f.partner_id=p.id AND f.ds_status='completed') as signed_contract_count, (SELECT COUNT(*) FROM partner_files f WHERE f.partner_id=p.id AND f.file_type IN ('contract','agreement')) as contract_file_count FROM partners p ORDER BY p.created_at DESC`).all();
+  const rows = db.prepare(`SELECT p.*, (SELECT COUNT(*) FROM partner_files f WHERE f.partner_id=p.id) as file_count, (SELECT COUNT(*) FROM partner_files f WHERE f.partner_id=p.id AND f.ds_status='completed') as signed_contract_count, (SELECT COUNT(*) FROM partner_files f WHERE f.partner_id=p.id AND f.file_type IN ('contract','agreement')) as contract_file_count, (SELECT COUNT(*) FROM partner_files f WHERE f.partner_id=p.id AND f.file_type IN ('insurance','signed_agreement')) as ins_agr_count FROM partners p ORDER BY p.created_at DESC`).all();
   res.json(rows);
 });
 
@@ -20160,9 +20162,11 @@ app.get('/api/admin/partners/:id/files', requireAdmin, blockManager, (req, res) 
 app.post('/api/admin/partners/:id/files', requireAdmin, blockManager, docUpload.single('file'), (req, res) => {
   const p = db.prepare('SELECT id FROM partners WHERE id=?').get(req.params.id);
   if (!p) return res.status(404).json({ error: 'Partner not found' });
-  const r = db.prepare(`INSERT INTO partner_files (partner_id,file_type,file_label,file_path,file_name,notes) VALUES(?,?,?,?,?,?)`).run(
+  if (!req.file) return res.status(400).json({ error: '没有收到文件（只支持 PDF / 图片 / Word，最大 20MB）' });
+  const expiresOn = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.expires_on || '')) ? req.body.expires_on : '';
+  const r = db.prepare(`INSERT INTO partner_files (partner_id,file_type,file_label,file_path,file_name,notes,expires_on) VALUES(?,?,?,?,?,?,?)`).run(
     req.params.id, req.body.file_type||'other', req.body.file_label||'',
-    req.file?req.file.filename:'', req.file?req.file.originalname:'', req.body.notes||'');
+    req.file.filename, req.file.originalname, req.body.notes||'', expiresOn);
   res.json({ success: true, id: r.lastInsertRowid });
 });
 
