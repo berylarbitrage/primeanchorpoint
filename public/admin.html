@@ -1177,7 +1177,12 @@ tr:hover td.invp-frz{background:var(--sky-light)}
       <option value="1">合作中</option>
       <option value="0">已停止</option>
     </select>
+    <select id="partnerDocFilter" onchange="filterPartners()" title="按保险 / 已签协议上传情况筛选">
+      <option value="">保险/协议：全部</option>
+      <option value="issue">⚠ 缺资料或保险到期</option>
+    </select>
   </div>
+  <div id="partnerDocReminder" style="display:none;margin:0 0 .75rem;padding:.6rem .9rem;border:1px solid #FED7AA;background:#FFF7ED;color:#9A3412;border-radius:10px;font-size:.85rem;line-height:1.6"></div>
   <div class="card" style="padding:1rem 1.25rem"><div id="partnersScroll" style="overflow:auto;max-height:calc(100vh - 250px)"><table style="width:max-content;min-width:100%"><thead><tr><th class="pt-frz pt-c1" style="text-align:center"><input type="checkbox" id="partnerSelectAll" onclick="togglePartnerSelectAll(this)" title="全选/取消"></th><th class="pt-frz pt-c2">公司编号</th><th class="pt-frz pt-c3">公司名称</th><th>联系人</th><th>电话</th><th>行业</th><th>状态</th><th>操作</th></tr></thead><tbody id="partnersTable"></tbody></table></div></div>
 </div>
 
@@ -13039,7 +13044,44 @@ let currentPartner = null;
 
 async function loadPartners() {
   allPartners = await api('/admin/partners');
-  renderPartners(allPartners);
+  filterPartners();
+}
+
+// ── 保险 / 已签协议 提醒 ──
+// 已作废的公司不提醒。缺保险 / 缺已签协议（DocuSeal 已签完的合同也算有协议）/
+// 保险已过期 / 30 天内到期。没填到期日的保险视为有效。
+function partnerDocIssues(p) {
+  if (p.abolished) return [];
+  const out = [];
+  const today = new Date().toISOString().slice(0, 10);
+  const soon = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+  if (!(p.ins_count > 0)) out.push({ key: 'no_ins', text: '缺保险', level: 'red' });
+  else if (!(p.ins_noexp_count > 0) && p.ins_max_exp) {
+    if (p.ins_max_exp < today) out.push({ key: 'ins_expired', text: `保险已过期 (${p.ins_max_exp})`, level: 'red' });
+    else if (p.ins_max_exp <= soon) out.push({ key: 'ins_soon', text: `保险 ${p.ins_max_exp} 到期`, level: 'amber' });
+  }
+  if (!(p.agr_ok_count > 0)) out.push({ key: 'no_agr', text: '缺已签协议', level: 'red' });
+  return out;
+}
+
+function renderPartnerDocReminder() {
+  const el = document.getElementById('partnerDocReminder');
+  if (!el) return;
+  const groups = { no_ins: [], ins_expired: [], ins_soon: [], no_agr: [] };
+  for (const p of allPartners) for (const i of partnerDocIssues(p)) groups[i.key].push(p);
+  const total = new Set(Object.values(groups).flat().map(p => p.id)).size;
+  if (!total) { el.style.display = 'none'; return; }
+  const names = arr => arr.slice(0, 6).map(p => `<a href="javascript:void(0)" style="color:inherit;text-decoration:underline" onclick='openPartnerInsAgr(${p.id}, ${JSON.stringify(p.name || "")})'>${esc(p.name)}</a>`).join('、') + (arr.length > 6 ? ` 等 ${arr.length} 家` : '');
+  const line = (label, arr) => arr.length ? `<div><strong>${label}（${arr.length}）：</strong>${names(arr)}</div>` : '';
+  el.innerHTML = `<div style="display:flex;justify-content:space-between;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.2rem">
+      <strong style="font-size:.9rem">⚠ ${total} 家合作公司保险 / 协议需要处理</strong>
+      <button class="btn btn-sm" style="background:#fff;color:#9A3412;border:1px solid #FED7AA" onclick="document.getElementById('partnerDocFilter').value='issue';filterPartners()">只看这些公司</button>
+    </div>` +
+    line('🛡 保险已过期', groups.ins_expired) +
+    line('⏰ 保险 30 天内到期', groups.ins_soon) +
+    line('🛡 还没上传保险', groups.no_ins) +
+    line('📑 还没上传已签协议', groups.no_agr);
+  el.style.display = '';
 }
 
 function filterPartners() {
@@ -13055,6 +13097,9 @@ function filterPartners() {
     });
   }
   if (statusFilter !== '') filtered = filtered.filter(p => p.active === parseInt(statusFilter));
+  const docFilterEl = document.getElementById('partnerDocFilter');
+  if (docFilterEl && docFilterEl.value === 'issue') filtered = filtered.filter(p => partnerDocIssues(p).length);
+  renderPartnerDocReminder();
   renderPartners(filtered);
 }
 
@@ -13094,7 +13139,16 @@ function renderPartners(partners) {
           : (p.contract_file_count||0)>0
             ? `<button class="btn btn-sm" style="background:#FEF3C7;color:#92400E;border:1px solid #FDE68A" onclick="event.stopPropagation();showPartnerById(${p.id})">📋 签署中</button><button class="btn btn-sm" style="background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE" onclick="event.stopPropagation();openPartnerDocuSign(${p.id})">🔄 重新发送</button>`
             : `<button class="btn btn-sm" style="background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE" onclick="event.stopPropagation();openPartnerDocuSign(${p.id})">✍ 发送合同</button>`}
-        <button class="btn btn-sm" style="background:${(p.ins_agr_count||0)>0?'#ECFDF5;color:#047857;border:1px solid #A7F3D0':'#FFF7ED;color:#C2410C;border:1px solid #FED7AA'}" onclick='event.stopPropagation();openPartnerInsAgr(${p.id}, ${JSON.stringify(p.name||"")})' title="上传 / 查看该公司的保险证书和已签协议">📎 保险/协议${(p.ins_agr_count||0)>0?` (${p.ins_agr_count})`:''}</button>
+        ${(() => {
+          const iss = partnerDocIssues(p);
+          const red = iss.some(i => i.level === 'red');
+          const sty = !iss.length ? 'background:#ECFDF5;color:#047857;border:1px solid #A7F3D0'
+            : red ? 'background:#FEF2F2;color:#B91C1C;border:1px solid #FCA5A5;font-weight:600'
+            : 'background:#FFFBEB;color:#B45309;border:1px solid #FCD34D;font-weight:600';
+          const label = iss.length ? `⚠ ${iss.map(i => i.text.replace(/ \(.*\)$/, '')).join(' · ')}` : `📎 保险/协议${(p.ins_agr_count||0)>0?` (${p.ins_agr_count})`:''}`;
+          const tip = iss.length ? '需要处理：' + iss.map(i => i.text).join('；') + '。点击上传' : '上传 / 查看该公司的保险证书和已签协议';
+          return `<button class="btn btn-sm" style="${sty}" onclick='event.stopPropagation();openPartnerInsAgr(${p.id}, ${JSON.stringify(p.name||"")})' title="${esc(tip)}">${esc(label)}</button>`;
+        })()}
         <button class="btn btn-sm" style="background:#EFF6FF;color:#0E7BB8;border:1px solid #BFDBFE" onclick='event.stopPropagation();openBlankWorksheetPrint(${p.id}, ${JSON.stringify(p.name||"")})'>📋 空白表</button>
         <button class="btn btn-sm" style="background:#F0FDF4;color:#047857;border:1px solid #BBF7D0" onclick='event.stopPropagation();openBlankWorksheetList(${p.id}, ${JSON.stringify(p.name||"")})'>📥 回传</button>
         <button class="btn btn-sm" style="background:#FEF3C7;color:#92400E;border:1px solid #FDE68A" onclick='event.stopPropagation();openContainerQrModal(${p.id}, ${JSON.stringify(p.name||"")})' title="生成扫码录入 Container 二维码">📱 扫码录入</button>
@@ -47838,8 +47892,6 @@ async function loadPartnerInsAgr() {
   catch (e) { listEl.innerHTML = `<div style="color:#b91c1c;font-size:.82rem">加载失败：${esc(e.message || e)}</div>`; return; }
   if (pid !== _piaPartnerId) return;
   const mine = (files || []).filter(f => f.file_type === 'insurance' || f.file_type === 'signed_agreement');
-  const pp = allPartners.find(x => x.id === pid);
-  if (pp && (pp.ins_agr_count || 0) !== mine.length) { pp.ins_agr_count = mine.length; filterPartners(); }
   const today = new Date().toISOString().slice(0, 10);
   const soon = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
   listEl.innerHTML = mine.length ? mine.map(f => {
@@ -47885,6 +47937,7 @@ async function uploadPartnerInsAgr() {
     input.value = ''; document.getElementById('piaFileName').textContent = '未选择文件';
     document.getElementById('piaLabel').value = ''; document.getElementById('piaExpires').value = '';
     await loadPartnerInsAgr();
+    loadPartners().catch(() => {});   // 刷新列表上的提醒 / 按钮颜色
   }
   if (fails.length) showAlert(`已上传 ${ok} 个；失败：\n${fails.join('\n')}`);
   else if (ok) showToast(`已上传 ${ok} 个文件 ✓`);
@@ -47894,6 +47947,7 @@ async function deletePartnerInsAgr(fid) {
   try { await api(`/admin/partner-files/${fid}`, { method: 'DELETE' }); }
   catch (e) { showAlert('删除失败：' + (e.message || e)); return; }
   await loadPartnerInsAgr();
+  loadPartners().catch(() => {});
 }
 
 function renderBlankWorksheetList(rows) {
