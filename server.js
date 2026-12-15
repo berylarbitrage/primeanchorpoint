@@ -1202,6 +1202,23 @@ try { db.exec(`ALTER TABLE partners ADD COLUMN company_number TEXT DEFAULT ''`);
 // Invoice 账期: 付款期限天数 (Net N); 0 = 收到即付 (Due upon receipt)
 try { db.exec(`ALTER TABLE partners ADD COLUMN payment_terms_days INTEGER DEFAULT 0`); } catch {}
 const _payTermsDays = v => Math.max(0, Math.min(365, parseInt(v, 10) || 0));
+// 公司时薪表 (rate card): JSON [{position, rate, ot, ot_rate, workers}]
+//   position 职位 · rate 收公司 $/h · ot 是否有加班费 (false = 加班也按 rate 收) · ot_rate 加班 $/h (空 = rate × 1.5)
+//   workers 这档时薪适用的工人名字 (空 = 这家公司的默认档)。开发票时按工人名字自动带出时薪。
+try { db.exec(`ALTER TABLE partners ADD COLUMN rate_card TEXT DEFAULT '[]'`); } catch {}
+function _cleanRateCard(v) {
+  let arr = v;
+  if (typeof arr === 'string') { try { arr = JSON.parse(arr); } catch { arr = []; } }
+  if (!Array.isArray(arr)) return '[]';
+  const num = x => { const n = Math.round((parseFloat(x) || 0) * 100) / 100; return n > 0 && n < 10000 ? n : 0; };
+  const out = arr.slice(0, 100).map(r => {
+    r = r && typeof r === 'object' ? r : {};
+    const workers = (Array.isArray(r.workers) ? r.workers : String(r.workers || '').split(/[,，;；\n]/))
+      .map(w => String(w || '').trim().slice(0, 80)).filter(Boolean).slice(0, 300);
+    return { position: String(r.position || '').trim().slice(0, 80), rate: num(r.rate), ot: r.ot !== false && r.ot !== 0 && r.ot !== 'false', ot_rate: num(r.ot_rate), workers };
+  }).filter(r => r.position || r.rate || r.workers.length);
+  return JSON.stringify(out);
+}
 try { db.exec(`ALTER TABLE partners ADD COLUMN abolished INTEGER DEFAULT 0`); } catch {}
 try { db.exec(`ALTER TABLE partners ADD COLUMN container_submit_token TEXT DEFAULT ''`); } catch {}
 try { db.exec(`ALTER TABLE partners ADD COLUMN label_printed_at TEXT DEFAULT ''`); } catch {}
@@ -18461,6 +18478,7 @@ app.post('/api/admin/partners', requireAdmin, blockManager, (req, res) => {
     d.industry||'', d.services||'', d.notes||'', 0,
     d.contacts||'[]', d.addresses||'[]', d.social_media||'{}', d.links||'{}', companyNumber);
   if (d.payment_terms_days !== undefined) db.prepare('UPDATE partners SET payment_terms_days=? WHERE id=?').run(_payTermsDays(d.payment_terms_days), r.lastInsertRowid);
+  if (d.rate_card !== undefined) db.prepare('UPDATE partners SET rate_card=? WHERE id=?').run(_cleanRateCard(d.rate_card), r.lastInsertRowid);
   res.json({ success: true, id: r.lastInsertRowid, company_number: companyNumber });
 });
 
@@ -18472,6 +18490,7 @@ app.put('/api/admin/partners/:id', requireAdmin, blockManager, staffGuard('updat
       d.contacts||'[]', d.addresses||'[]', d.social_media||'{}', d.links||'{}', req.params.id);
   // 账期只在带了这个字段时才改 (别的地方调这个接口不会把它清掉)
   if (d.payment_terms_days !== undefined) db.prepare('UPDATE partners SET payment_terms_days=? WHERE id=?').run(_payTermsDays(d.payment_terms_days), req.params.id);
+  if (d.rate_card !== undefined) db.prepare('UPDATE partners SET rate_card=? WHERE id=?').run(_cleanRateCard(d.rate_card), req.params.id);
   // 公司改名时同步付款记录里的名字快照，避免按月/按周汇总同一公司拆成两行
   try {
     db.prepare('UPDATE company_worker_payments SET partner_name=? WHERE partner_id=?').run(d.name, req.params.id);

@@ -1183,7 +1183,7 @@ tr:hover td.invp-frz{background:var(--sky-light)}
     </select>
   </div>
   <div id="partnerDocReminder" style="display:none;margin:0 0 .75rem;padding:.6rem .9rem;border:1px solid #FED7AA;background:#FFF7ED;color:#9A3412;border-radius:10px;font-size:.85rem;line-height:1.6"></div>
-  <div class="card" style="padding:1rem 1.25rem"><div id="partnersScroll" style="overflow:auto;max-height:calc(100vh - 250px)"><table style="width:max-content;min-width:100%"><thead><tr><th class="pt-frz pt-c1" style="text-align:center"><input type="checkbox" id="partnerSelectAll" onclick="togglePartnerSelectAll(this)" title="全选/取消"></th><th class="pt-frz pt-c2">公司编号</th><th class="pt-frz pt-c3">公司名称</th><th>联系人</th><th>电话</th><th>行业</th><th>状态</th><th>操作</th></tr></thead><tbody id="partnersTable"></tbody></table></div></div>
+  <div class="card" style="padding:1rem 1.25rem"><div id="partnersScroll" style="overflow:auto;max-height:calc(100vh - 250px)"><table style="width:max-content;min-width:100%"><thead><tr><th class="pt-frz pt-c1" style="text-align:center"><input type="checkbox" id="partnerSelectAll" onclick="togglePartnerSelectAll(this)" title="全选/取消"></th><th class="pt-frz pt-c2">公司编号</th><th class="pt-frz pt-c3">公司名称</th><th>联系人</th><th>电话</th><th>行业</th><th>账期 / 时薪</th><th>状态</th><th>操作</th></tr></thead><tbody id="partnersTable"></tbody></table></div></div>
 </div>
 
 <!-- Subcontractors -->
@@ -7859,6 +7859,23 @@ tr:hover td.invp-frz{background:var(--sky-light)}
       <div style="font-size:.75rem;color:#64748b;margin-top:.2rem">填 30 → 这家公司的 Invoice 自动写「Net 30」和到期日（Invoice 日期 + 30 天）</div></div>
   </div>
 
+  <div class="form-section"><h4>时薪表（收公司 $/h）</h4>
+    <div style="font-size:.75rem;color:#64748b;margin-bottom:.45rem;line-height:1.55">
+      每个职位一行：时薪、有没有加班费。「适用工人」填名字（逗号分隔）→ 开 Invoice 时这些人自动带这档时薪；留空的第一行 = 这家公司其他工人的默认时薪。<br>
+      开发票时只需核对自动匹配的名字对不对。
+    </div>
+    <div style="overflow-x:auto">
+      <table style="width:100%;border-collapse:collapse;font-size:.83rem">
+        <thead><tr style="background:var(--gray-50);color:var(--gray-600);text-align:left">
+          <th style="padding:4px 6px">职位</th><th style="padding:4px 6px">时薪 $/h</th><th style="padding:4px 6px;text-align:center">有加班费</th>
+          <th style="padding:4px 6px">加班 $/h</th><th style="padding:4px 6px">适用工人（空 = 默认）</th><th></th>
+        </tr></thead>
+        <tbody id="pRateCardBody"></tbody>
+      </table>
+    </div>
+    <button type="button" class="btn-add-sm" style="margin-top:.4rem" onclick="addRateCardRow()">+ 添加职位 / 时薪</button>
+  </div>
+
   <div class="form-section"><h4>备注</h4>
     <div class="field"><textarea id="pNotes" placeholder="合作细节、合同信息等..."></textarea></div>
   </div>
@@ -13124,6 +13141,12 @@ function renderPartners(partners) {
       <td>${esc(mainContact)}${contacts.length>1?` <span style="color:var(--gray-400)">(+${contacts.length-1})</span>`:''}</td>
       <td>${esc(mainPhone)}</td>
       <td>${esc(p.industry)}</td>
+      <td style="white-space:nowrap;font-size:.8rem;line-height:1.35" onclick="event.stopPropagation();editPartnerById(${p.id})" title="点击编辑账期和时薪表">${(() => {
+        const nd = parseInt(p.payment_terms_days, 10) || 0;
+        const terms = nd > 0 ? `<span style="color:#1e40af;font-weight:600">Net ${nd}</span>` : '<span style="color:var(--gray-400)">收到即付</span>';
+        const rs = _rateCardSummary(p);
+        return terms + '<br>' + (rs ? `<span style="color:#047857">${esc(rs)}</span>` : '<span style="color:#b45309">⚠ 未填时薪</span>');
+      })()}</td>
       <td>${statusCell}</td>
       <td>
         <div class="partner-ops" style="display:flex;flex-wrap:nowrap;gap:4px;align-items:center;white-space:nowrap">
@@ -13160,7 +13183,7 @@ function renderPartners(partners) {
         </div>
       </td>
     </tr>`;
-  }).join('') : '<tr><td colspan="8" class="empty">暂无合作公司，点击 "+ 新增公司" 添加</td></tr>';
+  }).join('') : '<tr><td colspan="9" class="empty">暂无合作公司，点击 "+ 新增公司" 添加</td></tr>';
   onPartnerSelectChange();
 }
 
@@ -15214,6 +15237,77 @@ async function geocodePartnerAddr(btnOrRow) {
   }
 }
 
+// ── 公司时薪表 (rate card) ──
+// partners.rate_card = [{position, rate, ot, ot_rate, workers:[names]}]
+// 有名字的行只给这些人用；第一条没填名字的行 = 这家公司的默认时薪。
+function _rateCardOf(p) {
+  if (!p) return [];
+  let rc = p.rate_card;
+  if (typeof rc === 'string') { try { rc = JSON.parse(rc || '[]'); } catch (e) { rc = []; } }
+  return Array.isArray(rc) ? rc.filter(r => r && (Number(r.rate) > 0 || r.position)) : [];
+}
+function addRateCardRow(r) {
+  r = r || {};
+  const tb = document.getElementById('pRateCardBody');
+  const tr = document.createElement('tr');
+  tr.className = 'p-rc-row';
+  const inp = 'border:1px solid var(--gray-200);border-radius:5px;padding:3px 6px;font-size:.83rem';
+  const workers = Array.isArray(r.workers) ? r.workers.join(', ') : (r.workers || '');
+  tr.innerHTML = `
+    <td style="padding:3px 4px"><input class="p-rc-pos" value="${esc(r.position || '')}" placeholder="例：仓库分拣员" style="${inp};width:130px"></td>
+    <td style="padding:3px 4px"><input class="p-rc-rate" type="number" min="0" step="0.01" value="${Number(r.rate) > 0 ? Number(r.rate) : ''}" placeholder="18.00" style="${inp};width:76px;text-align:right" oninput="_rcSyncOt(this.closest('tr'))"></td>
+    <td style="padding:3px 4px;text-align:center"><input class="p-rc-ot" type="checkbox" ${r.ot === false ? '' : 'checked'} title="不勾 = 没有加班费，加班也按正常时薪收" onchange="_rcSyncOt(this.closest('tr'))" style="width:16px;height:16px"></td>
+    <td style="padding:3px 4px"><input class="p-rc-otrate" type="number" min="0" step="0.01" value="${Number(r.ot_rate) > 0 ? Number(r.ot_rate) : ''}" placeholder="×1.5" title="留空 = 时薪 × 1.5" style="${inp};width:76px;text-align:right"></td>
+    <td style="padding:3px 4px"><input class="p-rc-workers" value="${esc(workers)}" placeholder="空 = 默认（其他所有工人）" style="${inp};width:100%;min-width:180px"></td>
+    <td style="padding:3px 4px"><button type="button" onclick="this.closest('tr').remove()" title="删除" style="background:none;border:none;color:var(--gray-400);cursor:pointer">✕</button></td>`;
+  tb.appendChild(tr);
+  _rcSyncOt(tr);
+}
+function _rcSyncOt(tr) {
+  const ot = tr.querySelector('.p-rc-ot').checked;
+  const o = tr.querySelector('.p-rc-otrate');
+  const rate = parseFloat(tr.querySelector('.p-rc-rate').value) || 0;
+  o.disabled = !ot;
+  o.style.opacity = ot ? '' : '.4';
+  o.placeholder = ot ? (rate ? (rate * 1.5).toFixed(2) : '×1.5') : '无';
+}
+function _readRateCardRows() {
+  return [...document.querySelectorAll('#pRateCardBody .p-rc-row')].map(tr => ({
+    position: tr.querySelector('.p-rc-pos').value.trim(),
+    rate: parseFloat(tr.querySelector('.p-rc-rate').value) || 0,
+    ot: tr.querySelector('.p-rc-ot').checked,
+    ot_rate: tr.querySelector('.p-rc-ot').checked ? (parseFloat(tr.querySelector('.p-rc-otrate').value) || 0) : 0,
+    workers: tr.querySelector('.p-rc-workers').value.split(/[,，;；\n]/).map(s => s.trim()).filter(Boolean),
+  })).filter(r => r.position || r.rate > 0 || r.workers.length);
+}
+// 名字归一: 小写、去标点和 "Chinese-" 前缀；再按词排序，「Zhang San」=「San Zhang」
+function _rcNameKey(n) {
+  const w = String(n || '').replace(/^chinese[-_\s]+/i, '').toLowerCase().replace(/[^a-z0-9一-鿿]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  return w.sort().join(' ');
+}
+// 按工人名字在公司时薪表里找时薪。返回 {row, by:'name'|'default'} 或 null。
+function _rateCardMatch(card, name) {
+  if (!Array.isArray(card) || !card.length) return null;
+  const k = _rcNameKey(name);
+  if (k) {
+    for (const r of card) {
+      if (!(Number(r.rate) > 0)) continue;
+      if ((r.workers || []).some(w => _rcNameKey(w) === k)) return { row: r, by: 'name' };
+    }
+  }
+  const def = card.find(r => Number(r.rate) > 0 && !(r.workers || []).length);
+  return def ? { row: def, by: 'default' } : null;
+}
+// 列表里显示的一句话摘要: "$18 – $20/h · 3 职位"
+function _rateCardSummary(p) {
+  const rc = _rateCardOf(p).filter(r => Number(r.rate) > 0);
+  if (!rc.length) return '';
+  const rates = rc.map(r => Number(r.rate));
+  const lo = Math.min(...rates), hi = Math.max(...rates);
+  const f = v => '$' + (Number.isInteger(v) ? v : v.toFixed(2));
+  return (lo === hi ? f(lo) : f(lo) + '–' + f(hi)) + '/h' + (rc.length > 1 ? ` · ${rc.length}档` : '') + (rc.some(r => r.ot === false) ? ' · 部分无加班费' : '');
+}
+
 function openPartnerModal(p) {
   document.getElementById('partnerModalTitle').textContent = p ? '编辑合作公司' : '新增合作公司';
   document.getElementById('partnerId').value = p ? p.id : '';
@@ -15221,6 +15315,9 @@ function openPartnerModal(p) {
   document.getElementById('pIndustry').value = p ? (p.industry||'') : '';
   document.getElementById('pNotes').value = p ? p.notes : '';
   document.getElementById('pPayTermsDays').value = p && Number(p.payment_terms_days) > 0 ? Number(p.payment_terms_days) : '';
+  document.getElementById('pRateCardBody').innerHTML = '';
+  _rateCardOf(p).forEach(r => addRateCardRow(r));
+  if (!document.querySelector('#pRateCardBody tr')) addRateCardRow();
   document.getElementById('pActive').checked = p ? !!p.active : true;
   // Addresses (each carries its own contacts now). Legacy data stays compatible:
   // a flat company-level contacts array is migrated onto the FIRST address.
@@ -15878,6 +15975,7 @@ async function savePartner() {
     services: JSON.stringify(allSvcs),
     notes: document.getElementById('pNotes').value,
     payment_terms_days: Math.max(0, Math.min(365, parseInt(document.getElementById('pPayTermsDays').value, 10) || 0)),
+    rate_card: JSON.stringify(_readRateCardRows()),
     active: document.getElementById('pActive').checked,
     contacts: JSON.stringify(contacts),
     addresses: JSON.stringify(addrs),
@@ -33997,7 +34095,7 @@ async function openInvpForEdit(id) {
   }
   if (inv.items && inv.items.length) {
     window._invpManualEmps = inv.items.map(item => {
-      const emp = { uid: _invpManualUidSeq++, name: item.name || '', category: item.category || '', subcontractor: item.subcontractor || '', referrer: item.referrer || '', missedPay: item.missedPay ? 1 : 0, note: item.note || '', noteType: item.noteType || '', noteDate: item.noteDate || '', rate: String(item.rate || ''), otRate: item.otRate ? String(item.otRate) : '', markup: (item.markup && item.markup > 0) ? String(item.markup) : '', days: {}, linked_employee_id: item.employee_id || null, linked_employee_code: item.employee_code || '', linked_employee_name: item.employee_name || '', wage_rate: Number(item.wage_rate) > 0 ? String(item.wage_rate) : '' };
+      const emp = { uid: _invpManualUidSeq++, name: item.name || '', category: item.category || '', subcontractor: item.subcontractor || '', referrer: item.referrer || '', missedPay: item.missedPay ? 1 : 0, note: item.note || '', noteType: item.noteType || '', noteDate: item.noteDate || '', rate: String(item.rate || ''), otRate: item.otRate ? String(item.otRate) : '', markup: (item.markup && item.markup > 0) ? String(item.markup) : '', days: {}, linked_employee_id: item.employee_id || null, linked_employee_code: item.employee_code || '', linked_employee_name: item.employee_name || '', wage_rate: Number(item.wage_rate) > 0 ? String(item.wage_rate) : '', rcLock: true };
       // 恢复 Excel 锁定拆分行（补差价/跨账期行），重开后金额保持与工资表一致
       if (Number(item.stmt_billed) > 0) emp.stmtBilled = Number(item.stmt_billed);
       if (item.fixed_split) {
@@ -38476,6 +38574,10 @@ function selectInvPartner(id) {
   if (sugg) sugg.style.display = 'none';
   window._invpSelectedPartnerId = partner.id;
   refreshInvpInboxBadge();
+  // 换了公司 → 按这家公司的时薪表给员工行带时薪
+  if ((window._invpMode || 'hourly') !== 'container' && document.getElementById('invPageEmpWrap') && (window._invpManualEmps || []).length) {
+    renderInvpManualTable();
+  }
   // Default to the first address (also sets state + refreshes invoice number).
   _invpApplyBillAddr(addrs[0] || partner.address || '');
   // Per-customer memory: bring out the 抬头/银行/联系人 this customer was last billed with.
@@ -38614,6 +38716,8 @@ function _invpSaveTableState() {
       emp.note = _invpNoteStr(emp.noteType, emp.noteDate);
     }
     emp.rate = row.querySelector('.invp-man-rate').value;
+    // 时薪表自动带出的时薪被手动改了 → 以后不再自动覆盖
+    if (emp.rateFrom === 'card' && Math.abs((parseFloat(emp.rate) || 0) - (Number(emp.rcRate) || 0)) > 0.004) emp.rateFrom = null;
     const wageInp = row.querySelector('.invp-man-wage');
     if (wageInp) emp.wage_rate = wageInp.value;
     const otRateInp = row.querySelector('.invp-man-ot-rate');
@@ -38627,9 +38731,87 @@ function _invpSaveTableState() {
   });
 }
 
+// ── 公司时薪表自动带时薪 ──
+// 选了客户公司后，时薪空着的行按名字去这家公司的时薪表 (合作公司 → 编辑 → 时薪表) 找：
+// 名字对上 → 那一档；对不上 → 默认档 (没写名字的第一行)。自动填的行名字旁有标记，
+// 开票人只需核对匹配的名字是不是这个人。手动改过时薪的行不会再被覆盖；
+// 打开已保存的发票也不自动改 (rcLock)，要用「按时薪表填」按钮。
+function _invpCurrentPartner() {
+  const list = window._invpPartners || [];
+  let pid = window._invpSelectedPartnerId;
+  if (pid) return list.find(p => String(p.id) === String(pid)) || null;
+  const nm = String((document.getElementById('invPageBillName') || {}).value || '').trim().toLowerCase();
+  return nm ? (list.find(p => String(p.name || '').trim().toLowerCase() === nm) || null) : null;
+}
+function _invpFillFromCard(emp, m) {
+  const r = m.row, rate = Number(r.rate);
+  emp.rate = String(rate);
+  emp.otRate = r.ot === false ? String(rate) : (Number(r.ot_rate) > 0 ? String(Number(r.ot_rate)) : '');
+  emp.rateFrom = 'card'; emp.rcBy = m.by; emp.rcPos = r.position || ''; emp.rcRate = rate; emp.rcNoOt = r.ot === false;
+}
+function _invpApplyRateCard() {
+  const p = _invpCurrentPartner();
+  const card = _rateCardOf(p);
+  if (!p || !card.length) return;
+  (window._invpManualEmps || []).forEach(emp => {
+    if (emp.rcLock || !String(emp.name || '').trim()) return;
+    const key = p.id + '|' + _rcNameKey(emp.name);
+    if (emp.rcKey === key) return;
+    const empty = !(parseFloat(emp.rate) > 0);
+    if (!empty && emp.rateFrom !== 'card') return;   // 手填的时薪不动
+    emp.rcKey = key;
+    const m = _rateCardMatch(card, emp.name);
+    if (m) _invpFillFromCard(emp, m);
+    else if (emp.rateFrom === 'card') { emp.rate = ''; emp.otRate = ''; emp.rateFrom = null; }
+  });
+}
+// 改了名字 → 立刻按时薪表重新匹配这一行（重渲染后把光标放回原来的格子）
+function invpNameChanged(inp) {
+  _invpSaveTableState();
+  const emp = (window._invpManualEmps || []).find(e => String(e.uid) === String(inp.dataset.uid));
+  if (!emp) return;
+  const before = emp.rate + '|' + emp.rateFrom;
+  _invpApplyRateCard();
+  if (emp.rate + '|' + emp.rateFrom === before) return;
+  setTimeout(() => {
+    const a = document.activeElement;
+    const cls = a && a.dataset && a.dataset.uid ? [...a.classList].find(c => c.startsWith('invp-man-')) : null;
+    const uid = cls ? a.dataset.uid : null, date = a && a.dataset ? a.dataset.date : null;
+    renderInvpManualTable(true);
+    if (cls) {
+      const sel = `.${cls}[data-uid="${uid}"]` + (date ? `[data-date="${date}"]` : '');
+      const el = document.querySelector(sel); if (el) el.focus();
+    }
+  }, 0);
+}
+// 按钮: 全部行强制按时薪表重填 (包括已保存发票、手填过的)，并报告没匹配上的名字
+async function invpApplyRateCardAll() {
+  _invpSaveTableState();
+  const p = _invpCurrentPartner();
+  const card = _rateCardOf(p);
+  if (!p) { showToast('请先在上方选择已登记的客户公司', 'error'); return; }
+  if (!card.length) { showToast(`「${p.name}」还没填时薪表：到 合作公司 → 编辑 → 时薪表 填写`, 'error', 6000); return; }
+  const emps = (window._invpManualEmps || []).filter(e => String(e.name || '').trim());
+  if (!emps.length) { showToast('表里还没有员工', 'error'); return; }
+  const changed = emps.filter(e => { const m = _rateCardMatch(card, e.name); return m && Math.abs((parseFloat(e.rate) || 0) - Number(m.row.rate)) > 0.004; });
+  if (changed.length && !(await showConfirm(`将按「${esc(p.name)}」的时薪表重填全部员工的时薪，其中 ${changed.length} 人的时薪会改变：<br><br>${changed.slice(0, 15).map(e => `${esc(e.name)}: $${(parseFloat(e.rate) || 0).toFixed(2)} → $${Number(_rateCardMatch(card, e.name).row.rate).toFixed(2)}`).join('<br>')}${changed.length > 15 ? '<br>…' : ''}`, { confirmLabel: '确认重填', html: true }))) return;
+  let byName = 0, byDef = 0; const miss = [];
+  emps.forEach(e => {
+    const m = _rateCardMatch(card, e.name);
+    e.rcLock = false; e.rcKey = p.id + '|' + _rcNameKey(e.name);
+    if (!m) { miss.push(e.name); return; }
+    _invpFillFromCard(e, m);
+    if (m.by === 'name') byName++; else byDef++;
+  });
+  window._invpDirty = true;
+  renderInvpManualTable(true);
+  showToast(`已按时薪表填好：${byName} 人按名字匹配，${byDef} 人用默认档${miss.length ? `；${miss.length} 人没匹配上（${miss.slice(0, 5).join('、')}${miss.length > 5 ? '…' : ''}）` : ''}`, miss.length ? 'error' : 'success', 7000);
+}
+
 function renderInvpManualTable(skipSave) {
   invpUpdatePeriodHint(); // 周期提示随任何重渲染同步（模板/手改日期/导入/重开）
   if (!skipSave) _invpSaveTableState();
+  _invpApplyRateCard();
   const dates = _invpGetDates();
   const wrap = document.getElementById('invPageEmpWrap');
   if (!dates.length) {
@@ -38714,8 +38896,11 @@ function renderInvpManualTable(skipSave) {
       <td style="padding:3px 6px;position:sticky;left:0;background:#fff;z-index:1;box-shadow:1px 0 0 var(--gray-200)">
         <div style="display:flex;align-items:center;gap:4px">
           <input type="text" class="invp-man-name" data-uid="${emp.uid}" value="${esc(emp.name||'')}"
-            placeholder="员工姓名" style="width:110px;border:1px solid var(--gray-200);border-radius:4px;padding:3px 6px;font-size:.84rem">
-          ${linkBadge}${emp.missedPay ? '<span title="已标注漏发补发——会出现在客户发票和分包商对账单该员工名下" style="background:#fef2f2;border:1px solid #fca5a5;border-radius:10px;color:#dc2626;font-size:.68rem;font-weight:700;padding:0 5px;line-height:1.6;white-space:nowrap;flex-shrink:0">漏发</span>' : ''}
+            placeholder="员工姓名" style="width:110px;border:1px solid var(--gray-200);border-radius:4px;padding:3px 6px;font-size:.84rem"
+            onchange="invpNameChanged(this)">
+          ${linkBadge}${emp.rateFrom === 'card'
+            ? `<span title="时薪按公司时薪表自动带出：${esc(emp.rcPos || '默认')} $${(Number(emp.rcRate) || 0).toFixed(2)}/h${emp.rcNoOt ? '（无加班费）' : ''}。${emp.rcBy === 'name' ? '按名字匹配——请核对是不是这个人' : '名字不在时薪表里，用的是默认档'}" style="background:${emp.rcBy === 'name' ? '#ecfdf5;border:1px solid #6ee7b7;color:#047857' : '#f1f5f9;border:1px solid #cbd5e1;color:#475569'};border-radius:10px;font-size:.68rem;font-weight:600;padding:0 5px;line-height:1.6;white-space:nowrap;flex-shrink:0">${emp.rcBy === 'name' ? '✓ ' + esc(emp.rcPos || '时薪表') : '默认档'}</span>`
+            : ''}${emp.missedPay ? '<span title="已标注漏发补发——会出现在客户发票和分包商对账单该员工名下" style="background:#fef2f2;border:1px solid #fca5a5;border-radius:10px;color:#dc2626;font-size:.68rem;font-weight:700;padding:0 5px;line-height:1.6;white-space:nowrap;flex-shrink:0">漏发</span>' : ''}
         </div>
       </td>
       <td style="padding:3px 4px">
@@ -38838,6 +39023,7 @@ function renderInvpManualTable(skipSave) {
     <div style="margin-top:.5rem;display:flex;gap:.5rem;flex-wrap:wrap">
       <button class="btn btn-outline" style="font-size:.83rem;padding:.3rem .9rem" onclick="invpAddEmp()">＋ 添加员工</button>
       <button class="btn btn-outline" style="font-size:.83rem;padding:.3rem .9rem;color:#7c3aed;border-color:#c4b5fd" onclick="invpOpenPasteImport()" title="粘贴一份名单（每行：姓名 时薪$ 工时H）一次性导入并自动填好时薪与工时">📋 粘贴名单</button>
+      <button class="btn btn-outline" style="font-size:.83rem;padding:.3rem .9rem;color:#047857;border-color:#6ee7b7" onclick="invpApplyRateCardAll()" title="按这家公司的时薪表（合作公司 → 编辑 → 时薪表），按名字给所有员工填时薪">📋 按时薪表填时薪</button>
       <button class="btn btn-outline" style="font-size:.83rem;padding:.3rem .9rem;color:var(--sky);border-color:var(--sky)" onclick="invpOpenDistribute(0)" title="一次给所有员工分配工时">⇆ 批量分配工时</button>
       <button class="btn btn-outline" style="font-size:.83rem;padding:.3rem .9rem;color:#dc2626;border-color:#fca5a5" onclick="invpClearAllHours()" title="一键清空所有员工的所有工时格子">🗑 清空全部工时</button>
       <button class="btn btn-outline" style="font-size:.83rem;padding:.3rem .9rem;color:#047857;border-color:#6ee7b7" onclick="invpBulkSetSubcontractor()" title="一次给多名员工填写同一个分包商">👥 批量填写分包商</button>
