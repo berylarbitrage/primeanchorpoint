@@ -1435,6 +1435,7 @@ input,select,textarea{padding:.4rem .5rem;border:1px solid var(--g300);border-ra
         <button class="btn btn-outline" id="btnBankCfg" onclick="document.getElementById('bankCfgCard').style.display='';" style="display:none">⚙️ 配置</button>
         <button class="btn btn-outline" id="btnBankSync" onclick="bankSync()">🔄 立即同步</button>
         <button class="btn btn-outline" onclick="showTab('zelle')" title="所有 Zelle 转账按收款人汇总，每个人的全部时间点和金额">💸 Zelle 统计</button>
+        <button class="btn btn-outline" onclick="bankExportOpen()" title="把交易下载成 Excel：当前筛选 / 全部；可按分类、账户、月份、标注拆成多个工作表">⬇️ 下载 Excel</button>
         <span id="bankSyncMsg" style="font-size:.8rem;color:var(--g500)"></span>
       </div>
       <div id="bankAcctCards" style="display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:.8rem"></div>
@@ -12538,6 +12539,224 @@ async function bankReviewNote(id, note) {
     await bapi('/api/acct/bank/transactions/' + id + '/review', { method: 'POST', body: JSON.stringify({ reviewed: x ? x.reviewed : 0, note }) });
     if (x) x.review_note = note;
   } catch (e) { toast(e.message || '保存失败', true); }
+}
+
+// ── 银行直连 → 下载 Excel ──
+// 范围: 当前筛选结果 / 当前账户全部 / 所有账户全部 (后两种重新拉一次, 只保留日期范围)
+// 拆分: 不拆 / 按分类 / 按账户 / 按月 / 按周 / 按标注 → 每组一个工作表, 前面带「汇总」和「全部」表
+function bankExportOpen() {
+  const old = document.getElementById('bankExpOv'); if (old) old.remove();
+  const shown = (_bankLastShown || []).length;
+  const loaded = (_bankMode === 'plaid' ? _plaidTxns : _bankTxns).length;
+  const f = document.getElementById('bankFltFrom').value, t = document.getElementById('bankFltTo').value;
+  const rng = f || t ? `（日期 ${f || '最早'} → ${t || '最新'}）` : '（不限日期）';
+  const opt = (name, val, label, checked) => `<label style="display:block;padding:.3rem .2rem;cursor:pointer"><input type="radio" name="${name}" value="${val}" ${checked ? 'checked' : ''}> ${label}</label>`;
+  const ov = document.createElement('div');
+  ov.id = 'bankExpOv';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:3000;display:flex;align-items:center;justify-content:center';
+  ov.innerHTML = `<div style="background:#fff;border-radius:12px;padding:1.1rem 1.3rem;width:440px;max-width:94vw;box-shadow:0 12px 40px rgba(0,0,0,.25);font-size:.86rem">
+    <div style="font-weight:800;font-size:1rem;margin-bottom:.6rem">⬇️ 下载 Excel</div>
+    <div style="font-weight:700;color:#0f4c6b;margin:.2rem 0">范围</div>
+    ${opt('bexScope', 'shown', `当前筛选结果 <span style="color:#64748b">（${shown} 笔，和页面一致）</span>`, true)}
+    ${opt('bexScope', 'acct', `当前账户的全部交易 <span style="color:#64748b">${rng}</span>`)}
+    ${opt('bexScope', 'all', `所有账户的全部交易 <span style="color:#64748b">${rng}</span>`)}
+    <div style="font-weight:700;color:#0f4c6b;margin:.6rem 0 .2rem">拆分成多个工作表</div>
+    ${opt('bexSplit', '', '不拆，一个表', true)}
+    ${opt('bexSplit', 'category', '按分类（每个分类一个表）')}
+    ${opt('bexSplit', 'account', '按账户')}
+    ${opt('bexSplit', 'month', '按月')}
+    ${opt('bexSplit', 'week', '按周')}
+    ${opt('bexSplit', 'ann', '按标注（未标注 / 待审核 / 已审核 / 各收款方）')}
+    <div style="font-size:.74rem;color:#64748b;margin-top:.4rem">拆分时第一个表是「汇总」（每组笔数、收入、支出、净额），第二个表是「全部」。${loaded >= 5000 ? '<br><span style="color:#b45309">⚠ 单次最多 5000 笔，太多请缩小日期范围</span>' : ''}</div>
+    <div style="display:flex;justify-content:flex-end;gap:.5rem;margin-top:.9rem">
+      <button class="btn btn-outline" onclick="document.getElementById('bankExpOv').remove()">取消</button>
+      <button class="btn" id="bexGo" style="background:#0f4c6b;color:#fff" onclick="bankExportRun()">下载</button>
+    </div>
+  </div>`;
+  document.body.appendChild(ov);
+  ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
+}
+async function _bankExportFetch(scope) {
+  const acct = document.getElementById('bankFltAcct').value;
+  const f = document.getElementById('bankFltFrom').value, t = document.getElementById('bankFltTo').value;
+  const q = new URLSearchParams();
+  if (scope === 'acct' && acct) q.set('account_id', acct);
+  if (_bankMode === 'plaid') {
+    if (f) q.set('start', f); if (t) q.set('end', t);
+    q.set('limit', '5000');
+    const [d] = await Promise.all([bapi('/api/plaid/transactions?' + q.toString()), annLoadAll()]);
+    return d.transactions || [];
+  }
+  if (f) q.set('from', f); if (t) q.set('to', t);
+  const d = await bapi('/api/acct/bank/transactions?' + q.toString());
+  return d.transactions || [];
+}
+function _bankExpRow(x) {
+  const accs = _bankMode === 'plaid' ? ((_plaidAccts && _plaidAccts.accounts) || []) : ((_bankStatus && _bankStatus.accounts) || []);
+  const a = accs.find(z => z.account_id === x.account_id) || {};
+  const amt = -(Number(x.amount) || 0);   // 收入为正、支出为负 (和页面一致)
+  const b = (typeof ANN !== 'undefined' && ANN && ANN[x.txn_id]) || null;
+  const typ = Object.keys(_BANK_TYPE_PATTERNS).find(k => _BANK_TYPE_PATTERNS[k].test(_bankTxnText(x))) || '';
+  const TYP = { zelle: 'Zelle', gusto: 'Gusto 工资', wire: 'Wire 电汇', ach: 'ACH', check: 'Check 支票', deposit: '存款', fee: '银行费用', interest: '利息', atm: 'ATM/现金' };
+  const annLabel = b ? String(_bsPayeeDisplay(b.payee) || (b.direction === 'in' ? '收入（待填）' : '支出（待填）')).replace(/^[^\w一-鿿$]+\s*/, '') : '';
+  const annSt = !b ? '未标注' : b.ann_status === 'pending' ? '待审核' : b.ann_status === 'approved' ? '已审核' : '已标注';
+  return {
+    date: x.date || '',
+    company: a.company_label || '',
+    account: _bankMode === 'plaid' ? `${a.institution || ''} ${a.name || ''} ··${a.mask || ''}`.trim() : `${x.institution_name || ''} ${x.account_name || ''} ··${x.account_mask || ''}`.trim(),
+    merchant: x.merchant || '', desc: x.name || '',
+    category: x.category || '', type: TYP[typ] || '', internal: _bankInternalParty(x) || '',
+    inAmt: amt > 0 ? amt : null, outAmt: amt < 0 ? -amt : null, amt,
+    status: x.pending ? '待入账' : '已入账',
+    ann: annLabel, annSt,
+    inv: b ? (b.invoice_number || '') : '', period: b && (b.period_start || b.period_end) ? `${b.period_start || ''} ~ ${b.period_end || ''}` : '',
+    note: b ? (b.note || '') : (x.review_note || ''),
+  };
+}
+async function bankExportRun() {
+  const scope = (document.querySelector('input[name=bexScope]:checked') || {}).value || 'shown';
+  const split = (document.querySelector('input[name=bexSplit]:checked') || {}).value || '';
+  const btn = document.getElementById('bexGo'); btn.disabled = true; btn.textContent = '准备中…';
+  let list;
+  try { list = scope === 'shown' ? (_bankLastShown || []).slice() : await _bankExportFetch(scope); }
+  catch (e) { toast(e.message || '拉取交易失败', true); btn.disabled = false; btn.textContent = '下载'; return; }
+  if (!list.length) { toast('没有可以下载的交易', true); btn.disabled = false; btn.textContent = '下载'; return; }
+  const rows = list.map(_bankExpRow).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const HEAD = ['日期', '公司', '银行 / 账户', '商户', '描述', '分类', '类型', '内部往来', '收入', '支出', '金额 (收+ / 支−)', '状态', '标注', '标注状态', '发票号', '账期', '备注'];
+  const W = [11, 22, 30, 24, 60, 22, 11, 18, 12, 12, 14, 8, 30, 9, 14, 22, 40];
+  const MONEY = [8, 9, 10];
+  const toRows = rs => {
+    const body = rs.map(r => [r.date, r.company, r.account, r.merchant, r.desc, r.category, r.type, r.internal, r.inAmt, r.outAmt, r.amt, r.status, r.ann, r.annSt, r.inv, r.period, r.note]);
+    const s = _bankSums(rs);
+    body.push(['合计', `${rs.length} 笔`, '', '', '', '', '', '', s.inSum, s.outSum, s.net, '', '', '', '', '', '']);
+    return body;
+  };
+  const sheets = [];
+  if (!split) sheets.push({ name: '银行交易', head: HEAD, rows: toRows(rows), widths: W, money: MONEY, totalRow: true });
+  else {
+    const keyOf = {
+      category: r => r.category || '（无分类）',
+      account: r => (r.company ? r.company + ' ' : '') + (r.account.match(/··\S*$/) || [r.account])[0],
+      month: r => String(r.date).slice(0, 7) || '（无日期）',
+      week: r => _plaidWeek(r.date).label,
+      ann: r => r.annSt === '未标注' ? '未标注' : r.annSt === '待审核' ? '待审核' : (r.ann || '已标注'),
+    }[split];
+    const groups = new Map();
+    rows.forEach(r => { const k = keyOf(r); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+    let keys = [...groups.keys()];
+    if (split === 'month' || split === 'week') keys.sort().reverse();
+    else keys.sort((a, b) => groups.get(b).length - groups.get(a).length || a.localeCompare(b));
+    const sumRows = keys.map(k => { const s = _bankSums(groups.get(k)); return [k, groups.get(k).length, s.inSum, s.outSum, s.net]; });
+    const all = _bankSums(rows);
+    sumRows.push(['合计', rows.length, all.inSum, all.outSum, all.net]);
+    const LBL = { category: '分类', account: '账户', month: '月份', week: '周', ann: '标注' }[split];
+    sheets.push({ name: '汇总', head: [LBL, '笔数', '收入', '支出', '净额'], rows: sumRows, widths: [40, 8, 14, 14, 14], money: [2, 3, 4], totalRow: true });
+    sheets.push({ name: '全部', head: HEAD, rows: toRows(rows), widths: W, money: MONEY, totalRow: true });
+    keys.forEach(k => sheets.push({ name: k, head: HEAD, rows: toRows(groups.get(k)), widths: W, money: MONEY, totalRow: true }));
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const scopeTxt = { shown: '筛选', acct: '本账户', all: '全部账户' }[scope];
+  const splitTxt = split ? '_按' + { category: '分类', account: '账户', month: '月', week: '周', ann: '标注' }[split] : '';
+  _xlsxDownload(sheets, `银行交易_${scopeTxt}${splitTxt}_${today}.xlsx`);
+  document.getElementById('bankExpOv').remove();
+  toast(`✅ 已下载 ${rows.length} 笔${split ? `，${sheets.length - 2} 个分组工作表` : ''}`);
+}
+function _bankSums(rs) {
+  let inSum = 0, outSum = 0;
+  rs.forEach(r => { if (r.amt > 0) inSum += r.amt; else outSum += -r.amt; });
+  const r2 = v => Math.round(v * 100) / 100;
+  return { inSum: r2(inSum), outSum: r2(outSum), net: r2(inSum - outSum) };
+}
+// 极简 .xlsx 生成器 (不依赖外部库): 多工作表、表头加粗冻结、金额千分位、合计行加粗、自动筛选
+function _xlsxDownload(sheets, filename) {
+  const X = s => String(s == null ? '' : s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const col = n => { let s = ''; n++; while (n) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+  const used = new Set();
+  const sheetName = raw => {
+    let n = String(raw || 'Sheet').replace(/[\[\]:*?\/\\]/g, ' ').replace(/^'+|'+$/g, '').trim().slice(0, 31) || 'Sheet';
+    let base = n, i = 2;
+    while (used.has(n.toLowerCase())) { const suf = ' (' + i++ + ')'; n = base.slice(0, 31 - suf.length) + suf; }
+    used.add(n.toLowerCase());
+    return n;
+  };
+  // styles: 0 普通, 1 表头粗体底色, 2 金额, 3 合计粗体, 4 合计金额粗体
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00;[Red]-#,##0.00"/></numFmts>
+<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>
+<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE0F2FE"/><bgColor indexed="64"/></patternFill></fill></fills>
+<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="5">
+<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
+<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+<xf numFmtId="164" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/>
+</cellXfs></styleSheet>`;
+  const files = [];
+  const names = sheets.map(s => sheetName(s.name));
+  sheets.forEach((sh, si) => {
+    const all = [sh.head].concat(sh.rows);
+    const lastR = all.length;
+    const xmlRows = all.map((r, ri) => {
+      const isHead = ri === 0, isTot = sh.totalRow && ri === lastR - 1 && ri > 0;
+      return `<row r="${ri + 1}">` + r.map((v, ci) => {
+        const ref = col(ci) + (ri + 1);
+        if (v == null || v === '') return isHead ? `<c r="${ref}" s="1"/>` : '';
+        if (typeof v === 'number' && isFinite(v) && !isHead) {
+          const st = sh.money.includes(ci) ? (isTot ? 4 : 2) : (isTot ? 3 : 0);
+          return `<c r="${ref}" s="${st}"><v>${v}</v></c>`;
+        }
+        const st = isHead ? 1 : isTot ? 3 : 0;
+        return `<c r="${ref}" t="inlineStr" s="${st}"><is><t xml:space="preserve">${X(v)}</t></is></c>`;
+      }).join('') + '</row>';
+    }).join('');
+    const cols = (sh.widths || []).map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
+    const lastCol = col(sh.head.length - 1);
+    const filterEnd = sh.totalRow ? lastR - 1 : lastR;
+    files.push({ name: `xl/worksheets/sheet${si + 1}.xml`, data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"${si === 0 ? ' tabSelected="1"' : ''}><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${xmlRows}</sheetData>${filterEnd > 1 ? `<autoFilter ref="A1:${lastCol}${filterEnd}"/>` : ''}</worksheet>` });
+  });
+  const wb = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${names.map((n, i) => `<sheet name="${X(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`;
+  const wbRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${names.map((n, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${names.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+  const ct = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${names.map((n, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`;
+  const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
+  files.unshift({ name: '[Content_Types].xml', data: ct }, { name: '_rels/.rels', data: rels }, { name: 'xl/workbook.xml', data: wb }, { name: 'xl/_rels/workbook.xml.rels', data: wbRels }, { name: 'xl/styles.xml', data: styles });
+  const blob = new Blob([_zipStore(files)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+// 不压缩的 zip (store), xlsx 本质就是 zip
+function _zipStore(files) {
+  const enc = new TextEncoder();
+  const T = _zipStore._t || (_zipStore._t = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })());
+  const crc = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = T[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  const parts = [], central = []; let off = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), data = enc.encode(f.data), c = crc(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+    h.setUint16(10, 0, true); h.setUint16(12, 0x21, true); h.setUint32(14, c, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true);
+    h.setUint16(26, name.length, true); h.setUint16(28, 0, true);
+    parts.push(new Uint8Array(h.buffer), name, data);
+    const cd = new DataView(new ArrayBuffer(46));
+    cd.setUint32(0, 0x02014b50, true); cd.setUint16(4, 20, true); cd.setUint16(6, 20, true); cd.setUint16(8, 0x0800, true); cd.setUint16(10, 0, true);
+    cd.setUint16(12, 0, true); cd.setUint16(14, 0x21, true); cd.setUint32(16, c, true); cd.setUint32(20, data.length, true); cd.setUint32(24, data.length, true);
+    cd.setUint16(28, name.length, true); cd.setUint32(42, off, true);
+    central.push(new Uint8Array(cd.buffer), name);
+    off += 30 + name.length + data.length;
+  }
+  const cdSize = central.reduce((s, p) => s + p.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, off, true);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)]);
 }
 
 // ── init：本地有 token 就直接进 ──
