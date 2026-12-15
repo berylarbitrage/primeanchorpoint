@@ -1476,6 +1476,8 @@ input,select,textarea{padding:.4rem .5rem;border:1px solid var(--g300);border-ra
         <input type="date" id="bankFltFrom" onchange="bankLoadTxns()">
         <span style="color:var(--g400)">→</span>
         <input type="date" id="bankFltTo" onchange="bankLoadTxns()">
+        <input type="month" id="bankFltMonth" onchange="bankPickMonth(this.value)" title="选一个月：自动把日期设成这个月的 1 号到月底" style="width:140px">
+        <button class="btn btn-outline" onclick="bankExportExcel()" title="按当前所有筛选（日期 / 账户 / 收支 / 分类 / 类型 / 标注 / 搜索 / 表头筛选）导出 Excel：明细 + 按分类汇总">⬇ 导出 Excel</button>
         <span id="bankTxnStats" style="font-size:.8rem;color:var(--g500)"></span>
         <a id="bankCsfClear" onclick="csfClear('bank')" style="display:none;font-size:.78rem;color:#1d4ed8;cursor:pointer;text-decoration:underline">✕ 清除表头排序/筛选</a>
       </div>
@@ -12403,6 +12405,7 @@ async function bankLoadTxns() {
       <td><input type="text" value="${esc(x.review_note || '')}" placeholder="备注…" style="width:130px;font-size:.78rem;padding:4px 6px" onchange="bankReviewNote(${x.id}, this.value)"></td>
     </tr>`;
   }).join('') || '<tr><td colspan="9" style="color:var(--g400)">没有符合条件的交易（先点「立即同步」）</td></tr>';
+  _bankShown = shown;
   _bankRenderSum(shown);
 }
 // /banking(Plaid) 数据源的交易列表: 按笔/按周/按月分组, 备注走同一套标注(会计保存即待审核)
@@ -12521,7 +12524,116 @@ function _plaidRenderTxns() {
     }).join('');
   }
   document.getElementById('bankTxnBody').innerHTML = body || '<tr><td colspan="8" style="color:var(--g400)">没有符合条件的交易。</td></tr>';
+  _bankShown = list;
   _bankRenderSum(list);
+}
+
+// ── 银行直连: 按月快捷选日期 + 导出 Excel (导出的就是当前筛选后看到的交易) ──
+var _bankShown = [];
+function bankPickMonth(ym) {
+  const m = /^(\d{4})-(\d{2})$/.exec(ym || '');
+  if (!m) return;
+  const last = new Date(+m[1], +m[2], 0).getDate();
+  document.getElementById('bankFltFrom').value = `${m[1]}-${m[2]}-01`;
+  document.getElementById('bankFltTo').value = `${m[1]}-${m[2]}-${String(last).padStart(2, '0')}`;
+  bankLoadTxns();
+}
+function _loadXlsxLib() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = '/vendor/xlsx.full.min.js';
+    s.onload = () => window.XLSX ? resolve(window.XLSX) : reject(new Error('Excel 组件加载失败'));
+    s.onerror = () => reject(new Error('Excel 组件加载失败'));
+    document.head.appendChild(s);
+  });
+}
+// 标注的类别: payee 形如「员工:公司|姓名」「保险:公司」「内部转账:公司」…, 冒号前就是类别; 其它是普通往来公司
+function _bankAnnParts(x) {
+  const b = (typeof ANN !== 'undefined' && x.txn_id) ? ANN[x.txn_id] : null;
+  if (!b) return { cat: '未标注', who: '', status: '', note: '' };
+  const p = String(b.payee || '');
+  const i = p.indexOf(':');
+  // 固定选项 (银行费用 / 办公费用 / 律师费用 / 取现金 …) 本身就是类别
+  const fixed = typeof BS_PAYEE_BANKFEE === 'undefined' ? [] : [BS_PAYEE_BANKFEE, BS_PAYEE_CLAIM, BS_PAYEE_CC, BS_PAYEE_CC_BINTIQUE,
+    BS_PAYEE_PAP, BS_PAYEE_PAW, BS_PAYEE_BINTIQUE, BS_PAYEE_DREAMHORSE, BS_PAYEE_DREAMHORSE_IN, BS_PAYEE_CASH, BS_PAYEE_CASH_DEP,
+    BS_PAYEE_LAWSUIT, BS_PAYEE_LAWYER, BS_PAYEE_RETURNED, BS_PAYEE_WAGERETURN, BS_PAYEE_TEST, BS_PAYEE_NA,
+    BS_PAYEE_OFFICE, BS_PAYEE_COMPFEE, BS_PAYEE_MEAL, BS_PAYEE_ACCT];
+  const people = typeof BS_PAYEE_PEOPLE === 'undefined' ? [] : BS_PAYEE_PEOPLE;
+  const prefixName = { '员工': '员工工资' };
+  let cat = i > 0 ? (prefixName[p.slice(0, i)] || p.slice(0, i))
+    : fixed.includes(p) ? p
+    : people.includes(p) ? '个人'
+    : (p ? '往来公司' : ((b.direction === 'in' ? '收入' : '支出') + '（待填）'));
+  const disp = (typeof _bsPayeeDisplay === 'function' ? _bsPayeeDisplay(p) : p) || '';
+  const who = disp.replace(/^[^\w一-龥]+/, '').trim();   // 去掉开头的图标
+  const status = b.ann_status === 'pending' ? '待审核' : b.ann_status === 'approved' ? '已审核' : '';
+  return { cat, who, status, note: String(b.note || b.reason || '').trim() };
+}
+async function bankExportExcel() {
+  const list = _bankShown || [];
+  if (!list.length) return toast('当前没有交易可导出', true);
+  let XLSX;
+  try { XLSX = await _loadXlsxLib(); } catch (e) { return toast(e.message, true); }
+  const accts = ((typeof _plaidAccts !== 'undefined' && _plaidAccts && _plaidAccts.accounts) || []);
+  const acctLabel = x => {
+    const a = accts.find(z => z.account_id === x.account_id);
+    if (a) return `${a.institution || ''}${a.company_label ? ' · ' + a.company_label : ''} ··${a.mask || ''}`.trim();
+    return `${x.institution_name || ''} ${x.account_name || ''} ··${x.account_mask || ''}`.trim();
+  };
+  const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
+  // 银行数据: 正数 = 支出, 负数 = 收入
+  const rows = list.slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))).map(x => {
+    const amt = Number(x.amount) || 0, ann = _bankAnnParts(x);
+    return {
+      '日期': x.date || '', '月份': String(x.date || '').slice(0, 7),
+      '银行 / 账户': acctLabel(x),
+      '商户': x.merchant || '', '描述': x.name || '',
+      '银行分类': x.category || '',
+      '收入': amt < 0 ? r2(-amt) : null, '支出': amt > 0 ? r2(amt) : null, '金额(收入为正)': r2(-amt),
+      '入账状态': x.pending ? '待入账' : '已入账',
+      '标注类别': ann.cat, '标注对象': ann.who, '标注审核': ann.status,
+      '标注备注': ann.note || x.review_note || '',
+    };
+  });
+  const ws1 = XLSX.utils.json_to_sheet(rows);
+  ws1['!cols'] = [12, 9, 30, 28, 60, 20, 12, 12, 14, 9, 14, 30, 9, 30].map(w => ({ wch: w }));
+  ws1['!autofilter'] = { ref: ws1['!ref'] };
+  // 汇总: 按 标注类别、银行分类 各一段, 每段 收入 / 支出 / 净额 / 笔数
+  const sumBy = key => {
+    const m = new Map();
+    for (const r of rows) {
+      const k = r[key] || '（空）';
+      const s = m.get(k) || { n: 0, i: 0, o: 0 };
+      s.n++; s.i += r['收入'] || 0; s.o += r['支出'] || 0; m.set(k, s);
+    }
+    return [...m.entries()].sort((a, b) => (b[1].i + b[1].o) - (a[1].i + a[1].o))
+      .map(([k, s]) => [k, s.n, r2(s.i), r2(s.o), r2(s.i - s.o)]);
+  };
+  const tot = rows.reduce((s, r) => ({ n: s.n + 1, i: s.i + (r['收入'] || 0), o: s.o + (r['支出'] || 0) }), { n: 0, i: 0, o: 0 });
+  const from = document.getElementById('bankFltFrom').value, to = document.getElementById('bankFltTo').value;
+  const head = ['', '笔数', '收入', '支出', '净额'];
+  const aoa = [
+    ['银行交易汇总', from || to ? `${from || '最早'} ~ ${to || '最新'}` : '全部日期'],
+    [],
+    ['合计', tot.n, r2(tot.i), r2(tot.o), r2(tot.i - tot.o)],
+    [],
+    ['按标注类别', ...head.slice(1)], ...sumBy('标注类别'),
+    [],
+    ['按银行分类', ...head.slice(1)], ...sumBy('银行分类'),
+    [],
+    ['按月', ...head.slice(1)], ...sumBy('月份').sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+  ];
+  const ws2 = XLSX.utils.aoa_to_sheet(aoa);
+  ws2['!cols'] = [{ wch: 26 }, { wch: 8 }, { wch: 14 }, { wch: 14 }, { wch: 14 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws1, '交易明细');
+  XLSX.utils.book_append_sheet(wb, ws2, '分类汇总');
+  const acctSel = document.getElementById('bankFltAcct');
+  const acctName = acctSel && acctSel.value ? (acctSel.options[acctSel.selectedIndex].text || '').replace(/[\\/:*?"<>|]+/g, ' ').trim() : '全部账户';
+  const range = from || to ? `${from || '最早'}_${to || '最新'}` : '全部日期';
+  XLSX.writeFile(wb, `银行交易_${acctName}_${range}.xlsx`);
+  toast(`✅ 已导出 ${rows.length} 笔`);
 }
 function _bankTxnById(id) { return _bankTxns.find(x => x.id === id); }
 async function bankReview(id, checked) {

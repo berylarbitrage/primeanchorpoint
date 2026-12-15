@@ -4230,6 +4230,11 @@ app.get(['/sms-phone.apk', '/app/sms-phone'], async (req, res) => {
 app.get('/api/sms-phone-version', async (req, res) => {
   try { const a = await smsPhoneLatestApk(); res.json({ tag: a.tag }); } catch (e) { res.json({ tag: '' }); }
 });
+// 浏览器端导出 Excel 用 SheetJS (服务端已依赖 xlsx, 直接把它的浏览器版发给前端, 按需加载)
+app.get('/vendor/xlsx.full.min.js', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=604800');
+  res.sendFile(require.resolve('xlsx/dist/xlsx.full.min.js'));
+});
 app.use(express.static('public', {
   extensions: ['html'],
   setHeaders(res, filePath) {
