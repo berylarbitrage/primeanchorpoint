@@ -7868,12 +7868,15 @@ tr:hover td.invp-frz{background:var(--sky-light)}
       <table style="width:100%;border-collapse:collapse;font-size:.83rem">
         <thead><tr style="background:var(--gray-50);color:var(--gray-600);text-align:left">
           <th style="padding:4px 6px">职位</th><th style="padding:4px 6px">时薪 $/h</th><th style="padding:4px 6px;text-align:center">有加班费</th>
-          <th style="padding:4px 6px">加班 $/h</th><th style="padding:4px 6px">适用工人（空 = 默认）</th><th></th>
+          <th style="padding:4px 6px">加班 $/h</th><th style="padding:4px 6px;color:#15803d" title="我们实际发给工人的时薪，只用来算成本/利润，不上客户发票">实付 $/h</th><th style="padding:4px 6px">适用工人（空 = 默认）</th><th></th>
         </tr></thead>
         <tbody id="pRateCardBody"></tbody>
       </table>
     </div>
-    <button type="button" class="btn-add-sm" style="margin-top:.4rem" onclick="addRateCardRow()">+ 添加职位 / 时薪</button>
+    <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.4rem">
+      <button type="button" class="btn-add-sm" onclick="addRateCardRow()">+ 添加职位 / 时薪</button>
+      <button type="button" class="btn-add-sm" style="background:#ECFDF5;color:#047857;border-color:#6EE7B7" onclick="rateCardFromInvoices()" title="从这家公司已开的 Invoice 里抓每个工人的开票时薪和实付时薪，核对后填进时薪表">📥 从 Invoice 抓取</button>
+    </div>
   </div>
 
   <div class="form-section"><h4>备注</h4>
@@ -15258,6 +15261,7 @@ function addRateCardRow(r) {
     <td style="padding:3px 4px"><input class="p-rc-rate" type="number" min="0" step="0.01" value="${Number(r.rate) > 0 ? Number(r.rate) : ''}" placeholder="18.00" style="${inp};width:76px;text-align:right" oninput="_rcSyncOt(this.closest('tr'))"></td>
     <td style="padding:3px 4px;text-align:center"><input class="p-rc-ot" type="checkbox" ${r.ot === false ? '' : 'checked'} title="不勾 = 没有加班费，加班也按正常时薪收" onchange="_rcSyncOt(this.closest('tr'))" style="width:16px;height:16px"></td>
     <td style="padding:3px 4px"><input class="p-rc-otrate" type="number" min="0" step="0.01" value="${Number(r.ot_rate) > 0 ? Number(r.ot_rate) : ''}" placeholder="×1.5" title="留空 = 时薪 × 1.5" style="${inp};width:76px;text-align:right"></td>
+    <td style="padding:3px 4px"><input class="p-rc-pay" type="number" min="0" step="0.01" value="${Number(r.pay_rate) > 0 ? Number(r.pay_rate) : ''}" placeholder="实付" title="实际发给工人的时薪（不上客户发票）" style="${inp};width:76px;text-align:right;border-color:#86efac;background:#f0fdf4;color:#15803d"></td>
     <td style="padding:3px 4px"><input class="p-rc-workers" value="${esc(workers)}" placeholder="空 = 默认（其他所有工人）" style="${inp};width:100%;min-width:180px"></td>
     <td style="padding:3px 4px"><button type="button" onclick="this.closest('tr').remove()" title="删除" style="background:none;border:none;color:var(--gray-400);cursor:pointer">✕</button></td>`;
   tb.appendChild(tr);
@@ -15277,9 +15281,105 @@ function _readRateCardRows() {
     rate: parseFloat(tr.querySelector('.p-rc-rate').value) || 0,
     ot: tr.querySelector('.p-rc-ot').checked,
     ot_rate: tr.querySelector('.p-rc-ot').checked ? (parseFloat(tr.querySelector('.p-rc-otrate').value) || 0) : 0,
+    pay_rate: parseFloat(tr.querySelector('.p-rc-pay').value) || 0,
     workers: tr.querySelector('.p-rc-workers').value.split(/[,，;；\n]/).map(s => s.trim()).filter(Boolean),
   })).filter(r => r.position || r.rate > 0 || r.workers.length);
 }
+// ── 时薪表「从 Invoice 抓取」──
+// 列出这家公司历史发票里每个工人最近一次的开票时薪 / 加班 / Markup / 实付，勾选核对后
+// 按「职位 + 时薪 + 加班 + 实付」合并成档写进时薪表。
+const _RC_CAT_LABEL = { warehouse_sorter: '仓库分拣员', labeler: '贴标员', packer: '打包员', forklift_operator: '叉车操作员', cdl_driver: 'CDL卡车司机', delivery_driver: '送货司机', order_checker: '复核员', shift_supervisor: '班组长', site_manager: '现场主管', quality_inspector: '质检员', machine_operator: '机器操作员', assembly_line: '装配线工人', material_handler: '物料搬运工', inventory_clerk: '库存文员', general_labor: '普工', janitorial: '清洁工', food_processing: '食品加工', warehouse_lead: '仓库领班', loading_unloading: '装卸工', order_picker: '拣货员', welder: '焊接工' };
+async function rateCardFromInvoices() {
+  const pid = document.getElementById('partnerId').value;
+  if (!pid) { showToast('请先保存这家公司，再从 Invoice 抓取', 'error'); return; }
+  let d;
+  try { d = await api('/admin/partners/' + pid + '/invoice-rates'); } catch (e) { showToast('抓取失败：' + (e.message || e), 'error'); return; }
+  if (!d || d.error) { showToast('抓取失败：' + ((d && d.error) || ''), 'error'); return; }
+  const ws = d.workers || [];
+  if (!ws.length) { showToast(`没找到「${d.partner || ''}」带时薪的 Invoice`, 'error', 5000); return; }
+  window._rcImportWorkers = ws;
+  const m = v => Number(v) > 0 ? '$' + Number(v).toFixed(2) : '<span style="color:#cbd5e1">—</span>';
+  const td = 'padding:4px 6px;border-bottom:1px solid #f1f5f9;white-space:nowrap';
+  const rows = ws.map((w, i) => {
+    const otNone = Number(w.ot_rate) > 0 && Math.abs(Number(w.ot_rate) - Number(w.rate)) < 0.005;
+    const margin = Number(w.pay_rate) > 0 ? Number(w.billed_per_hour) - Number(w.pay_rate) : null;
+    const warn = (w.rates_seen || []).length > 1 ? `<div style="color:#b45309;font-size:.7rem">⚠ 历史开过不同时薪：${w.rates_seen.map(r => '$' + r).join(' / ')}</div>` : '';
+    return `<tr>
+      <td style="${td}"><input type="checkbox" class="rcImpChk" data-i="${i}" checked></td>
+      <td style="${td}"><strong>${esc(w.name)}</strong>${warn}</td>
+      <td style="${td};color:#475569">${esc(_RC_CAT_LABEL[w.category] || w.category || '')}</td>
+      <td style="${td};text-align:right;color:#1d4ed8;font-weight:600">${m(w.rate)}</td>
+      <td style="${td};text-align:right">${otNone ? '<span style="color:#b45309">无加班费</span>' : m(w.ot_rate)}</td>
+      <td style="${td};text-align:right;color:#9a3412">×${Number(w.markup || 1).toFixed(2)}</td>
+      <td style="${td};text-align:right;font-weight:600" title="实际向公司收的每小时金额（含 Markup）">${m(w.billed_per_hour)}</td>
+      <td style="${td};text-align:right;color:#15803d;font-weight:600" title="${w.pay_from === 'payments' ? '来自按月付款记录' : '来自发票里的实付时薪'}">${m(w.pay_rate)}${w.pay_from === 'payments' ? '<sup style="color:#94a3b8">付</sup>' : ''}</td>
+      <td style="${td};text-align:right;color:${margin == null ? '#cbd5e1' : margin < 0 ? '#dc2626' : '#047857'}">${margin == null ? '—' : (margin < 0 ? '−' : '') + '$' + Math.abs(margin).toFixed(2)}</td>
+      <td style="${td};color:#64748b;font-size:.74rem">${esc(w.invoice_number || '')}<br>${esc(w.invoice_date || '')} · 共${w.invoices}张</td>
+    </tr>`;
+  }).join('');
+  const th = 'padding:5px 6px;text-align:left;white-space:nowrap;position:sticky;top:0;background:#f8fafc';
+  const hasRows = _readRateCardRows().length > 0;
+  const ov = document.createElement('div');
+  ov.id = 'rcImpOverlay';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:3000;display:flex;align-items:center;justify-content:center';
+  ov.innerHTML = `<div style="background:#fff;border-radius:10px;padding:1rem 1.1rem;max-width:1000px;width:96%;max-height:86vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.25)">
+    <div style="font-weight:700;font-size:1rem">📥 从 Invoice 抓取时薪 — ${esc(d.partner || '')}</div>
+    <div style="font-size:.78rem;color:#64748b;margin:.25rem 0 .55rem">扫描了 ${d.invoice_count} 张发票（不含作废），每个工人取最近一次。请核对「开发票多少」和「实际付多少」，不对的取消勾选，确认后写进时薪表（保存公司后生效）。</div>
+    <div style="overflow:auto;border:1px solid #e2e8f0;border-radius:6px;flex:1">
+      <table style="border-collapse:collapse;font-size:.82rem;width:100%">
+        <thead><tr>
+          <th style="${th}"><input type="checkbox" checked onclick="document.querySelectorAll('.rcImpChk').forEach(c=>c.checked=this.checked)"></th>
+          <th style="${th}">工人</th><th style="${th}">职位</th>
+          <th style="${th};text-align:right;color:#1d4ed8">开票 $/h</th><th style="${th};text-align:right">加班 $/h</th>
+          <th style="${th};text-align:right;color:#9a3412">Markup</th><th style="${th};text-align:right">实收 $/h<br><span style="font-weight:400;font-size:.7rem">含 Markup</span></th>
+          <th style="${th};text-align:right;color:#15803d">实付 $/h</th><th style="${th};text-align:right">每小时差价</th><th style="${th}">最近发票</th>
+        </tr></thead><tbody>${rows}</tbody>
+      </table>
+    </div>
+    <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center;margin-top:.7rem;font-size:.82rem">
+      <label><input type="checkbox" id="rcImpDefault" checked> 人数最多的那档另设为默认（新工人也用它）</label>
+      ${hasRows ? '<label><input type="checkbox" id="rcImpReplace"> 替换现有时薪表（不勾 = 追加）</label>' : ''}
+      <span style="flex:1"></span>
+      <button type="button" class="btn btn-outline" onclick="document.getElementById('rcImpOverlay').remove()">取消</button>
+      <button type="button" class="btn btn-green" onclick="rateCardApplyImport()">确认，写进时薪表</button>
+    </div>
+  </div>`;
+  document.body.appendChild(ov);
+  ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
+}
+function rateCardApplyImport() {
+  const ws = window._rcImportWorkers || [];
+  const picked = [...document.querySelectorAll('.rcImpChk:checked')].map(c => ws[+c.dataset.i]).filter(Boolean);
+  if (!picked.length) { showToast('没有勾选任何工人', 'error'); return; }
+  // 相同 职位+时薪+加班+实付 合并成一档
+  const groups = new Map();
+  picked.forEach(w => {
+    const noOt = Number(w.ot_rate) > 0 && Math.abs(Number(w.ot_rate) - Number(w.rate)) < 0.005;
+    const otRate = noOt ? 0 : (Math.abs(Number(w.ot_rate) - Number(w.rate) * 1.5) < 0.01 ? 0 : Number(w.ot_rate) || 0);
+    const pos = _RC_CAT_LABEL[w.category] || w.category || '';
+    const k = [pos, w.rate, noOt, otRate, w.pay_rate || 0].join('|');
+    if (!groups.has(k)) groups.set(k, { position: pos, rate: Number(w.rate), ot: !noOt, ot_rate: otRate, pay_rate: Number(w.pay_rate) || 0, workers: [] });
+    groups.get(k).workers.push(w.name);
+  });
+  const list = [...groups.values()].sort((a, b) => b.workers.length - a.workers.length);
+  const names = new Set(picked.map(w => _rcNameKey(w.name)));
+  // 追加时: 旧行里跟抓取重名的人去掉 (以抓取的为准)；名字被去光的旧行整行删掉，免得变成默认档
+  const out = (document.getElementById('rcImpReplace') || {}).checked ? [] : _readRateCardRows()
+    .map(r => ({ ...r, _had: r.workers.length, workers: r.workers.filter(n => !names.has(_rcNameKey(n))) }))
+    .filter(r => !(r._had && !r.workers.length))
+    .map(({ _had, ...r }) => r);
+  const wantDef = document.getElementById('rcImpDefault').checked;
+  if (wantDef && !out.some(r => r.rate > 0 && !r.workers.length)) {
+    const top = list[0];
+    out.push({ ...top, position: top.position || '默认', workers: [] });
+  }
+  out.push(...list);
+  document.getElementById('pRateCardBody').innerHTML = '';
+  out.forEach(r => addRateCardRow(r));
+  document.getElementById('rcImpOverlay').remove();
+  showToast(`已写进时薪表：${picked.length} 名工人，合并成 ${list.length} 档。记得点「保存」`, 'success', 6000);
+}
+
 // 名字归一: 小写、去标点和 "Chinese-" 前缀；再按词排序，「Zhang San」=「San Zhang」
 function _rcNameKey(n) {
   const w = String(n || '').replace(/^chinese[-_\s]+/i, '').toLowerCase().replace(/[^a-z0-9一-鿿]+/g, ' ').trim().split(/\s+/).filter(Boolean);
@@ -38747,6 +38847,7 @@ function _invpFillFromCard(emp, m) {
   const r = m.row, rate = Number(r.rate);
   emp.rate = String(rate);
   emp.otRate = r.ot === false ? String(rate) : (Number(r.ot_rate) > 0 ? String(Number(r.ot_rate)) : '');
+  if (Number(r.pay_rate) > 0 && !(parseFloat(emp.wage_rate) > 0)) emp.wage_rate = String(Number(r.pay_rate));
   emp.rateFrom = 'card'; emp.rcBy = m.by; emp.rcPos = r.position || ''; emp.rcRate = rate; emp.rcNoOt = r.ot === false;
 }
 function _invpApplyRateCard() {
