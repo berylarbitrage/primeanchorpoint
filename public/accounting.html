@@ -1478,7 +1478,6 @@ input,select,textarea{padding:.4rem .5rem;border:1px solid var(--g300);border-ra
         <span style="color:var(--g400)">→</span>
         <input type="date" id="bankFltTo" onchange="bankLoadTxns()">
         <input type="month" id="bankFltMonth" onchange="bankPickMonth(this.value)" title="选一个月：自动把日期设成这个月的 1 号到月底" style="width:140px">
-        <button class="btn btn-outline" onclick="bankExportExcel()" title="按当前所有筛选（日期 / 账户 / 收支 / 分类 / 类型 / 标注 / 搜索 / 表头筛选）导出 Excel：明细 + 按分类汇总">⬇ 导出 Excel</button>
         <span id="bankTxnStats" style="font-size:.8rem;color:var(--g500)"></span>
         <a id="bankCsfClear" onclick="csfClear('bank')" style="display:none;font-size:.78rem;color:#1d4ed8;cursor:pointer;text-decoration:underline">✕ 清除表头排序/筛选</a>
       </div>
@@ -12674,11 +12673,11 @@ function bankExportOpen() {
     ${opt('bexScope', 'all', `所有账户的全部交易 <span style="color:#64748b">${rng}</span>`)}
     <div style="font-weight:700;color:#0f4c6b;margin:.6rem 0 .2rem">拆分成多个工作表</div>
     ${opt('bexSplit', '', '不拆，一个表', true)}
-    ${opt('bexSplit', 'category', '按分类（每个分类一个表）')}
+    ${opt('bexSplit', 'category', '按银行分类（INCOME / GENERAL_SERVICES …，每个一个表）')}
     ${opt('bexSplit', 'account', '按账户')}
     ${opt('bexSplit', 'month', '按月')}
     ${opt('bexSplit', 'week', '按周')}
-    ${opt('bexSplit', 'ann', '按标注（未标注 / 待审核 / 已审核 / 各收款方）')}
+    ${opt('bexSplit', 'ann', '按标注类别（员工工资 / 保险 / 往来公司 / 内部转账 / 未标注 …）')}
     <div style="font-size:.74rem;color:#64748b;margin-top:.4rem">拆分时第一个表是「汇总」（每组笔数、收入、支出、净额），第二个表是「全部」。${loaded >= 5000 ? '<br><span style="color:#b45309">⚠ 单次最多 5000 笔，太多请缩小日期范围</span>' : ''}</div>
     <div style="display:flex;justify-content:flex-end;gap:.5rem;margin-top:.9rem">
       <button class="btn btn-outline" onclick="document.getElementById('bankExpOv').remove()">取消</button>
@@ -12710,8 +12709,9 @@ function _bankExpRow(x) {
   const b = (typeof ANN !== 'undefined' && ANN && ANN[x.txn_id]) || null;
   const typ = Object.keys(_BANK_TYPE_PATTERNS).find(k => _BANK_TYPE_PATTERNS[k].test(_bankTxnText(x))) || '';
   const TYP = { zelle: 'Zelle', gusto: 'Gusto 工资', wire: 'Wire 电汇', ach: 'ACH', check: 'Check 支票', deposit: '存款', fee: '银行费用', interest: '利息', atm: 'ATM/现金' };
-  const annLabel = b ? String(_bsPayeeDisplay(b.payee) || (b.direction === 'in' ? '收入（待填）' : '支出（待填）')).replace(/^[^\w一-鿿$]+\s*/, '') : '';
-  const annSt = !b ? '未标注' : b.ann_status === 'pending' ? '待审核' : b.ann_status === 'approved' ? '已审核' : '已标注';
+  const parts = _bankAnnParts(x);   // 标注类别: 员工工资 / 保险 / 内部转账 / 往来公司 / 未标注 …
+  const annLabel = b ? parts.who : '';
+  const annSt = !b ? '未标注' : (parts.status || '已标注');
   return {
     date: x.date || '',
     company: a.company_label || '',
@@ -12720,9 +12720,9 @@ function _bankExpRow(x) {
     category: x.category || '', type: TYP[typ] || '', internal: _bankInternalParty(x) || '',
     inAmt: amt > 0 ? amt : null, outAmt: amt < 0 ? -amt : null, amt,
     status: x.pending ? '待入账' : '已入账',
-    ann: annLabel, annSt,
+    annCat: parts.cat, ann: annLabel, annSt,
     inv: b ? (b.invoice_number || '') : '', period: b && (b.period_start || b.period_end) ? `${b.period_start || ''} ~ ${b.period_end || ''}` : '',
-    note: b ? (b.note || '') : (x.review_note || ''),
+    note: parts.note || x.review_note || '',
   };
 }
 async function bankExportRun() {
@@ -12734,13 +12734,13 @@ async function bankExportRun() {
   catch (e) { toast(e.message || '拉取交易失败', true); btn.disabled = false; btn.textContent = '下载'; return; }
   if (!list.length) { toast('没有可以下载的交易', true); btn.disabled = false; btn.textContent = '下载'; return; }
   const rows = list.map(_bankExpRow).sort((a, b) => String(b.date).localeCompare(String(a.date)));
-  const HEAD = ['日期', '公司', '银行 / 账户', '商户', '描述', '分类', '类型', '内部往来', '收入', '支出', '金额 (收+ / 支−)', '状态', '标注', '标注状态', '发票号', '账期', '备注'];
-  const W = [11, 22, 30, 24, 60, 22, 11, 18, 12, 12, 14, 8, 30, 9, 14, 22, 40];
+  const HEAD = ['日期', '公司', '银行 / 账户', '商户', '描述', '银行分类', '类型', '内部往来', '收入', '支出', '金额 (收+ / 支−)', '状态', '标注类别', '标注对象', '标注状态', '发票号', '账期', '备注'];
+  const W = [11, 22, 30, 24, 60, 22, 11, 18, 12, 12, 14, 8, 14, 30, 9, 14, 22, 40];
   const MONEY = [8, 9, 10];
   const toRows = rs => {
-    const body = rs.map(r => [r.date, r.company, r.account, r.merchant, r.desc, r.category, r.type, r.internal, r.inAmt, r.outAmt, r.amt, r.status, r.ann, r.annSt, r.inv, r.period, r.note]);
+    const body = rs.map(r => [r.date, r.company, r.account, r.merchant, r.desc, r.category, r.type, r.internal, r.inAmt, r.outAmt, r.amt, r.status, r.annCat, r.ann, r.annSt, r.inv, r.period, r.note]);
     const s = _bankSums(rs);
-    body.push(['合计', `${rs.length} 笔`, '', '', '', '', '', '', s.inSum, s.outSum, s.net, '', '', '', '', '', '']);
+    body.push(['合计', `${rs.length} 笔`, '', '', '', '', '', '', s.inSum, s.outSum, s.net, '', '', '', '', '', '', '']);
     return body;
   };
   const sheets = [];
@@ -12751,7 +12751,7 @@ async function bankExportRun() {
       account: r => (r.company ? r.company + ' ' : '') + (r.account.match(/··\S*$/) || [r.account])[0],
       month: r => String(r.date).slice(0, 7) || '（无日期）',
       week: r => _plaidWeek(r.date).label,
-      ann: r => r.annSt === '未标注' ? '未标注' : r.annSt === '待审核' ? '待审核' : (r.ann || '已标注'),
+      ann: r => r.annCat || '未标注',
     }[split];
     const groups = new Map();
     rows.forEach(r => { const k = keyOf(r); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
@@ -12761,14 +12761,14 @@ async function bankExportRun() {
     const sumRows = keys.map(k => { const s = _bankSums(groups.get(k)); return [k, groups.get(k).length, s.inSum, s.outSum, s.net]; });
     const all = _bankSums(rows);
     sumRows.push(['合计', rows.length, all.inSum, all.outSum, all.net]);
-    const LBL = { category: '分类', account: '账户', month: '月份', week: '周', ann: '标注' }[split];
+    const LBL = { category: '银行分类', account: '账户', month: '月份', week: '周', ann: '标注类别' }[split];
     sheets.push({ name: '汇总', head: [LBL, '笔数', '收入', '支出', '净额'], rows: sumRows, widths: [40, 8, 14, 14, 14], money: [2, 3, 4], totalRow: true });
     sheets.push({ name: '全部', head: HEAD, rows: toRows(rows), widths: W, money: MONEY, totalRow: true });
     keys.forEach(k => sheets.push({ name: k, head: HEAD, rows: toRows(groups.get(k)), widths: W, money: MONEY, totalRow: true }));
   }
   const today = new Date().toISOString().slice(0, 10);
   const scopeTxt = { shown: '筛选', acct: '本账户', all: '全部账户' }[scope];
-  const splitTxt = split ? '_按' + { category: '分类', account: '账户', month: '月', week: '周', ann: '标注' }[split] : '';
+  const splitTxt = split ? '_按' + { category: '银行分类', account: '账户', month: '月', week: '周', ann: '标注类别' }[split] : '';
   _xlsxDownload(sheets, `银行交易_${scopeTxt}${splitTxt}_${today}.xlsx`);
   document.getElementById('bankExpOv').remove();
   toast(`✅ 已下载 ${rows.length} 笔${split ? `，${sheets.length - 2} 个分组工作表` : ''}`);
