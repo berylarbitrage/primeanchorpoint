@@ -18458,6 +18458,28 @@ app.get('/api/admin/partners', requireAdmin, blockManager, (req, res) => {
   res.json(rows);
 });
 
+// 合作公司列表的「账单」列: 每家公司 (按发票的公司名, 不分大小写) 的账单张数 / 营业额 / 利润 / 最近一张。
+// 不算已作废和草稿。利润 = 账单 − 工资, 工资和发票列表同一算法; 没填工资的发票利润按 0 计 (与发票汇总一致)。
+app.get('/api/admin/partners/invoice-stats', requireAdmin, blockManager, (req, res) => {
+  const rows = db.prepare(`SELECT company_name, invoice_date, created_at, subtotal, items_json, profile_json FROM invoices
+    WHERE COALESCE(abolished,0)=0 AND COALESCE(status,'')<>'draft'`).all();
+  const out = {};
+  for (const r of rows) {
+    const k = String(r.company_name || '').trim().toLowerCase();
+    if (!k) continue;
+    const bill = Number(r.subtotal) || 0;
+    let wc = null;
+    try { wc = _invoiceWageCost(r.items_json, r.profile_json, r.subtotal); } catch (_) { wc = null; }
+    const s = out[k] || (out[k] = { n: 0, bill: 0, wage: 0, unknown: 0, last: '' });
+    s.n++; s.bill += bill; s.wage += wc == null ? bill : wc;
+    if (wc == null) s.unknown++;
+    const d = String(r.invoice_date || r.created_at || '').slice(0, 10);
+    if (d > s.last) s.last = d;
+  }
+  for (const s of Object.values(out)) { s.bill = Math.round(s.bill * 100) / 100; s.wage = Math.round(s.wage * 100) / 100; }
+  res.json(out);
+});
+
 // 标签打印完成后标记这些公司为「已打印」（记录时间，前端显示已打印徽标）
 app.post('/api/admin/partners/labels-printed', requireAdmin, blockManager, (req, res) => {
   const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.map(n => parseInt(n, 10)).filter(Number.isFinite) : [];
