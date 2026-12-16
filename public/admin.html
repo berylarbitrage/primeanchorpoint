@@ -1182,8 +1182,9 @@ tr:hover td.invp-frz{background:var(--sky-light)}
       <option value="issue">⚠ 缺资料或保险到期</option>
     </select>
   </div>
+  <div id="partnerSummaryBar" title="账单不含已作废和草稿；利润 = 账单 − 工资" style="display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:baseline;margin:0 0 .75rem;padding:.6rem .9rem;border:1px solid var(--gray-200);background:#fff;border-radius:10px;font-size:.85rem"></div>
   <div id="partnerDocReminder" style="display:none;margin:0 0 .75rem;padding:.6rem .9rem;border:1px solid #FED7AA;background:#FFF7ED;color:#9A3412;border-radius:10px;font-size:.85rem;line-height:1.6"></div>
-  <div class="card" style="padding:1rem 1.25rem"><div id="partnersScroll" style="overflow:auto;max-height:calc(100vh - 250px)"><table style="width:max-content;min-width:100%"><thead><tr><th class="pt-frz pt-c1" style="text-align:center"><input type="checkbox" id="partnerSelectAll" onclick="togglePartnerSelectAll(this)" title="全选/取消"></th><th class="pt-frz pt-c2">公司编号</th><th class="pt-frz pt-c3">公司名称</th><th>联系人</th><th>电话</th><th>行业</th><th>账期 / 时薪</th><th>状态</th><th>操作</th></tr></thead><tbody id="partnersTable"></tbody></table></div></div>
+  <div class="card" style="padding:1rem 1.25rem"><div id="partnersScroll" style="overflow:auto;max-height:calc(100vh - 250px)"><table style="width:max-content;min-width:100%"><thead><tr><th class="pt-frz pt-c1" style="text-align:center"><input type="checkbox" id="partnerSelectAll" onclick="togglePartnerSelectAll(this)" title="全选/取消"></th><th class="pt-frz pt-c2">公司编号</th><th class="pt-frz pt-c3">公司名称</th><th>联系人</th><th>电话</th><th>行业</th><th>账期 / 时薪</th><th title="不含已作废和草稿；利润 = 账单 − 工资">账单 / 营业额</th><th>状态</th><th>操作</th></tr></thead><tbody id="partnersTable"></tbody></table></div></div>
 </div>
 
 <!-- Subcontractors -->
@@ -13063,8 +13064,48 @@ let allPartners = [];
 let currentPartner = null;
 
 async function loadPartners() {
-  allPartners = await api('/admin/partners');
+  const [list, stats] = await Promise.all([
+    api('/admin/partners'),
+    api('/admin/partners/invoice-stats').catch(() => ({})),
+  ]);
+  allPartners = list;
+  window._partnerInvStats = stats || {};
   filterPartners();
+}
+
+// ── 账单统计 (每家公司 + 列表顶部合计) ──
+function _usd(n) {
+  const v = Number(n) || 0;
+  return (v < 0 ? '−$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function _partnerInvStat(p) {
+  const k = String(p.name || '').trim().toLowerCase();
+  return k ? (window._partnerInvStats || {})[k] || null : null;
+}
+function renderPartnerSummary(partners) {
+  const el = document.getElementById('partnerSummaryBar');
+  if (!el) return;
+  const live = partners.filter(p => !p.abolished);
+  const active = live.filter(p => p.active).length;
+  let n = 0, bill = 0, wage = 0, last = '', lastCo = '', withInv = 0, unknown = 0;
+  for (const p of partners) {
+    const s = _partnerInvStat(p);
+    if (!s) continue;
+    withInv++; n += s.n; bill += s.bill; wage += s.wage; unknown += s.unknown || 0;
+    if ((s.last || '') > last) { last = s.last; lastCo = p.name; }
+  }
+  const profit = bill - wage;
+  const filtered = partners.length !== allPartners.length;
+  const item = (label, val, color) => `<span style="white-space:nowrap"><span style="color:var(--gray-500)">${label}</span> <b style="color:${color || 'var(--gray-800)'};font-size:1rem">${val}</b></span>`;
+  el.innerHTML = [
+    item(filtered ? '列出客户（筛选后）' : '列出客户', `${partners.length} 家`)
+      + `<span style="color:var(--gray-400);font-size:.78rem;margin-left:.3rem">合作中 ${active}${partners.length - live.length ? ` · 已作废 ${partners.length - live.length}` : ''} · 有账单 ${withInv}</span>`,
+    item('账单', `${n} 张`),
+    item('营业额', _usd(bill), '#0e7490'),
+    item('利润', _usd(profit), profit >= 0 ? '#16a34a' : '#dc2626')
+      + (unknown ? `<span style="color:var(--gray-400);font-size:.72rem" title="${unknown} 张没填工资，利润按 0 算"> *</span>` : ''),
+    item('最近一次账单', last ? esc(last) : '—') + (lastCo ? `<span style="color:var(--gray-400);font-size:.78rem;margin-left:.3rem">${esc(lastCo)}</span>` : ''),
+  ].join('<span style="color:var(--gray-200)">|</span>');
 }
 
 // ── 保险 / 已签协议 提醒 ──
@@ -13150,6 +13191,14 @@ function renderPartners(partners) {
         const rs = _rateCardSummary(p);
         return terms + '<br>' + (rs ? `<span style="color:#047857">${esc(rs)}</span>` : '<span style="color:#b45309">⚠ 未填时薪</span>');
       })()}</td>
+      <td style="white-space:nowrap;font-size:.8rem;line-height:1.35">${(() => {
+        const s = _partnerInvStat(p);
+        if (!s) return '<span style="color:var(--gray-400)">还没有账单</span>';
+        const profit = s.bill - s.wage;
+        return `<b>${s.n}</b> 张 · <b>${_usd(s.bill)}</b>`
+          + `<br><span style="color:${profit >= 0 ? '#16a34a' : '#dc2626'}" title="${s.unknown ? s.unknown + ' 张没填工资，利润按 0 算' : '利润 = 账单 − 工资'}">利润 ${_usd(profit)}${s.unknown ? ' *' : ''}</span>`
+          + `<br><span style="color:var(--gray-500)">最近 ${esc(s.last || '—')}</span>`;
+      })()}</td>
       <td>${statusCell}</td>
       <td>
         <div class="partner-ops" style="display:flex;flex-wrap:nowrap;gap:4px;align-items:center;white-space:nowrap">
@@ -13186,7 +13235,8 @@ function renderPartners(partners) {
         </div>
       </td>
     </tr>`;
-  }).join('') : '<tr><td colspan="9" class="empty">暂无合作公司，点击 "+ 新增公司" 添加</td></tr>';
+  }).join('') : '<tr><td colspan="10" class="empty">暂无合作公司，点击 "+ 新增公司" 添加</td></tr>';
+  renderPartnerSummary(partners);
   onPartnerSelectChange();
 }
 
