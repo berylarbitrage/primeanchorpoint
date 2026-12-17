@@ -11354,7 +11354,10 @@ app.post('/api/followup/:id/log', requireAdmin, (req, res) => {
     } else if (!note) note = '不顺延，继续按原截止算逾期';
   } else if (kind === 'answer') {
     // 问客户还要不要人: yes 要人 (交给客服去招, 自动生成一件招人的跟进) / no 不要 / unreached 没联系上 (继续跟)
-    if (t.status !== 'open') return res.status(400).json({ error: '这件事不在跟进中' });
+    // 已经回答过「要人」、但生成的「给 X 招人」被删掉 / 取消了: 可以重新要人 (再选一次招聘信息和客服)
+    const redo = t.category === 'client_needs' && t.status === 'closed' && t.need === 'yes' && b.need === 'yes'
+      && !db.prepare("SELECT 1 FROM followup_tasks WHERE parent_id=? AND category='recruit' AND status IN ('open','done','closed')").get(t.id);
+    if (t.status !== 'open' && !redo) return res.status(400).json({ error: '这件事不在跟进中' });
     const need = String(b.need || '');
     if (!['yes', 'no', 'unreached'].includes(need)) return res.status(400).json({ error: '选一下客户怎么说' });
     const want = String(b.want || '').trim().slice(0, 1000);
