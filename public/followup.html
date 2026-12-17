@@ -39,7 +39,8 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .nd .nmw{flex:1 1 140px;min-width:0}
 .nd .nm{font-weight:800;font-size:.88rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nd .stag{font-size:.68rem;font-weight:700;color:var(--fg)}
-.nd select.own{width:112px;flex:none;padding:.2rem .3rem;font-size:.76rem}
+.nd .own{width:120px;flex:none}
+.nd select.own{width:120px;flex:none;padding:.2rem .3rem;font-size:.76rem}
 .nd .sub{flex-basis:100%;order:9;min-width:0;font-size:.76rem;color:var(--g600);line-height:1.4}
 .nd.adm .sub{padding-left:23px}
 .nd .rcinfo{display:inline-block;background:#ffedd5;color:#9a3412;border-radius:999px;padding:0 .45rem;font-weight:600;margin-top:2px}
@@ -488,7 +489,7 @@ async function load() {
   // 固定任务还没指定跟进人 → 提醒总监
   const noA = D.rules.filter(r => r.active && !r.assignee_id && D.tasks.some(t => t.rule_id === r.id && t.status === 'open' && !t.assignee_id));
   document.getElementById('warnBox').innerHTML = D.boss && noA.length
-    ? `<div class="warn">⚠ 有 ${noA.length} 条固定任务还没指定运营跟进人：${noA.map(r => '「' + esc(r.title.replace('{公司}', '…')) + '」').join('、')}。有的公司还没人负责，也不会有早上的提醒邮件 — 在每一行的「负责人」里选，或者在固定任务里设一个默认的。<button class="btn btn-sm btn-red" style="margin-left:.4rem" onclick="openRules()">去设置</button></div>` : '';
+    ? `<div class="warn">⚠ 有 ${noA.length} 条固定任务还没指定运营跟进人：${noA.map(r => '「' + esc(r.title.replace('{公司}', '…')) + '」').join('、')}。生成的工作没人负责，也不会有早上的提醒邮件。<button class="btn btn-sm btn-red" style="margin-left:.4rem" onclick="openRules()">去设置</button></div>` : '';
   render();
 }
 function render() { renderStats(); renderCal(); renderPanel(); }
@@ -622,7 +623,17 @@ function needState(t) {
   return { st: t.need === 'yes' ? 'hiring' : 'no', rc };
 }
 const NEED_ST = { wait: ['还没问', '#fff', '#64748b'], chase: ['没回复 · 催着', '#fffbeb', '#b45309'], no: ['不要人', '#f1f5f9', '#475569'], hiring: ['要人 · 招聘中', '#fff7ed', '#c2410c'], hired: ['招聘完成', '#ecfdf5', '#047857'] };
-function ownerOpts(sel) { return '<option value="">— 选负责人 —</option>' + D.users.filter(u => ['admin', 'staff', 'cs'].includes(u.role)).map(u => `<option value="${u.id}" ${+sel === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join(''); }
+// 招聘负责人 (客服): 只在客户要人以后出现
+function csOpts(name) {
+  const us = D.users.filter(u => ['cs', 'staff'].includes(u.role) || u.name === name);
+  return (us.some(u => u.name === name) ? '' : '<option value="">— 招聘负责人 —</option>') + us.map(u => `<option value="${u.id}" ${u.name === name ? 'selected' : ''}>👤 ${esc(u.name)}</option>`).join('');
+}
+async function setRecruiter(id, cs) {
+  if (!cs) return;
+  const j = await api(`/api/followup/${id}/recruiter`, { method: 'POST', body: { cs_id: cs } });
+  if (j.error) { toast(j.error, true); return load(); }
+  toast(`招聘负责人改成 ${j.owner}，已通知`); await load();
+}
 // 选中准备去掉的 (admin)
 const NSEL = new Set();
 function needsBox(list) {
@@ -635,7 +646,6 @@ function needsBox(list) {
   const due = x => x.t.status === 'open' && (!x.nudges.length || Date.now() - logTime(x.nudges[x.nudges.length - 1]) >= hrs * 3600000);
   const rows = S.map(x => {
     const { t, st, rc } = x, [lbl, bg, fg] = NEED_ST[st];
-    const owner = (D.owners || {})[t.partner_id] || t.assignee_id || '';
     let info = '';
     if (t.status === 'open') {
       const last = x.nudges[x.nudges.length - 1];
@@ -657,7 +667,7 @@ function needsBox(list) {
     return `<div class="nd st-${st} ${adm ? 'adm' : ''} ${NSEL.has(t.id) ? 'sel' : ''} ${due(x) ? 'due' : ''}" style="--bg:${bg};--fg:${fg}">
       ${adm ? (t.status === 'open' ? `<input type="checkbox" ${NSEL.has(t.id) ? 'checked' : ''} onchange="nSel(${t.id}, this.checked)">` : '<span style="width:13px;flex:none"></span>') : ''}
       <div class="nmw"><div class="nm" title="${esc(t.partner_name || t.title)}">${esc(t.partner_name || t.title)}</div><span class="stag">${lbl}</span></div>
-      <select class="own" title="这家公司归谁负责" onchange="setOwner(${t.partner_id || 0}, this.value)" ${t.partner_id ? '' : 'disabled'}>${ownerOpts(owner)}</select>
+      ${rc ? `<select class="own" title="招聘负责人（客服）" onchange="setRecruiter(${rc.id}, this.value)" ${['open', 'done'].includes(rc.status) ? '' : 'disabled'}>${csOpts(rc.owner)}</select>` : '<span class="own"></span>'}
       <div class="sub">${info}</div>
       <div class="ops">${ops.join('')}</div></div>`;
   }).join('');
@@ -731,13 +741,6 @@ async function hireDone(id) {
   const j = await api(`/api/followup/${id}/log`, { method: 'POST', body: { kind: D.boss ? 'close' : 'done', note: '招聘完成，按客户要求招到了' + (r.note ? '：' + r.note : ''), fill_jobs: true } });
   if (j.error) return toast(j.error, true);
   toast(D.boss ? '招聘完成 ✅' : '已报招聘完成，等总监确认'); await load();
-}
-async function setOwner(pid, aid) {
-  if (!pid) return;
-  const j = await api('/api/followup/partner-owner', { method: 'POST', body: { partner_id: pid, assignee_id: aid } });
-  if (j.error) { toast(j.error, true); return load(); }
-  const p = D.partners.find(x => x.id === pid);
-  toast(`${p ? p.name : ''} 交给 ${aid ? userName(+aid) : '（不指定）'} 负责${j.updated ? `，${j.updated} 件开着的工作一起换了人` : ''}`); await load();
 }
 async function setNudgeHours(h) {
   const j = await api('/api/followup/nudge-hours', { method: 'POST', body: { hours: h } });
