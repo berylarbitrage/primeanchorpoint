@@ -27,8 +27,8 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .stat:hover{border-color:var(--g400)}
 .stat .n{font-size:1.6rem;font-weight:800;line-height:1.1}
 .stat .l{font-size:.76rem;color:var(--g500);font-weight:600}
-.layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(320px,1fr);gap:12px;margin-top:12px;align-items:start}
-.calCard{position:sticky;top:12px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:12px;align-items:start}
+.calCard{order:-1}   /* 日历放最上面, 下面是整宽的工作清单 */
 .needs{margin-top:8px;border:1px solid var(--g200);border-radius:9px;overflow:hidden}
 .nd{display:flex;flex-wrap:wrap;align-items:center;column-gap:10px;row-gap:3px;padding:7px 10px;border-top:1px solid var(--g200);background:var(--bg,#fff);min-width:0;border-left:4px solid var(--fg,transparent)}
 .nd:first-child{border-top:0}
@@ -109,7 +109,8 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .wd input{width:auto}
 .rule{border:1px solid var(--g200);border-radius:10px;padding:8px 10px;margin-top:8px}
 .rule.off{opacity:.55}
-@media (max-width:960px){.layout{grid-template-columns:1fr}.calCard{position:static}}
+/* 宽屏: 一行放得下 — 公司名、负责人、催的情况、按钮都在同一行 */
+@media (min-width:1100px){.nd .nmw{flex:none;width:250px}.nd .sub{flex:1 1 200px;flex-basis:auto;order:0;padding-left:0!important}}
 @media (max-width:640px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.day{min-height:56px;padding:2px}.chip{font-size:0;height:5px;padding:0;margin-top:2px}.dn{font-size:.68rem}.dots{display:none}.cats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 </head>
