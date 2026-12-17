@@ -615,7 +615,7 @@ tr:hover td.invp-frz{background:var(--sky-light)}
       <a onclick="showTab('bgchecks')" data-tab="bgchecks" data-role="admin,staff">🔍 背景调查</a>
       <a onclick="showTab('compliance')" data-tab="compliance" data-role="admin,staff">📑 合规审核</a>
       <a onclick="showTab('documents')" data-tab="documents" data-role="admin,staff">📄 HR 文件</a>
-      <a href="/idphoto" target="_blank" data-role="admin,staff" title="输入员工手机号，手机对着白墙拍 2x2 证件照，自动存进员工档案">📸 证件照拍摄 ↗</a>
+      <a href="/idphoto" target="_blank" onclick="try{var u=new window.URL(this.href,location.href);u.searchParams.set('lang',localStorage.getItem('adminUiLang')||'zh');this.href=u.href}catch(e){}" data-role="admin,staff" title="输入员工手机号，手机对着白墙拍 2x2 证件照，自动存进员工档案">📸 证件照拍摄 ↗</a>
       <a onclick="showTab('worker-docs')" data-tab="worker-docs" data-role="admin,staff">📎 员工文件二维码</a>
       <a onclick="showTab('referrals')" data-tab="referrals" data-role="admin,staff">🎁 推荐奖励</a>
       <a onclick="showTab('referrers')" data-tab="referrers" data-role="admin,staff">👥 推荐人</a>
@@ -18038,7 +18038,7 @@ async function viewEmployee(id) {
   </div>`;
 
   // Documents
-  html += `<div class="form-section"><h4 style="display:flex;align-items:center;justify-content:space-between;gap:.5rem">HR 文件 (${(emp.documents||[]).length} 份)<a href="/idphoto?phone=${encodeURIComponent(emp.phone||'')}" target="_blank" class="btn btn-sm btn-outline" style="font-size:.78rem;text-decoration:none">📸 拍证件照</a></h4>
+  html += `<div class="form-section"><h4 style="display:flex;align-items:center;justify-content:space-between;gap:.5rem">HR 文件 (${(emp.documents||[]).length} 份)<a href="/idphoto?phone=${encodeURIComponent(emp.phone||'')}" target="_blank" onclick="try{var u=new window.URL(this.href,location.href);u.searchParams.set('lang',localStorage.getItem('adminUiLang')||'zh');this.href=u.href}catch(e){}" class="btn btn-sm btn-outline" style="font-size:.78rem;text-decoration:none">📸 拍证件照</a></h4>
     ${emp.documents&&emp.documents.length?`<table><thead><tr><th>类型</th><th>标签</th><th>文件</th><th>到期日</th></tr></thead><tbody>
     ${emp.documents.map(d=>`<tr>
       <td><span class="badge badge-doc">${DOC_TYPE[d.doc_type]||d.doc_type}</span></td>

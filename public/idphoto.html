@@ -725,7 +725,7 @@ const I18N = {
 };
 let LANG = (() => {
   const q = new URLSearchParams(location.search).get('lang');
-  let v = q; try { v = v || localStorage.getItem('idphotoLang'); } catch (e) {}
+  let v = q; try { v = v || localStorage.getItem('idphotoLang') || localStorage.getItem('adminUiLang'); } catch (e) {}
   return ['zh', 'en', 'es'].includes(v) ? v : 'zh';
 })();
 const T = s => { if (LANG === 'zh' || s == null) return s; const r = I18N[s]; return r ? r[LANG === 'en' ? 0 : 1] : s; };
