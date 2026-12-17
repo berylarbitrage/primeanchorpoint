@@ -238,6 +238,14 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
     </div>
     <div class="muted" style="margin-top:.3rem">到了设好的那几天，系统自动生成要盯的工作（可以每个客户各一件），交给跟进人。已经生成的不会因为改规则而消失。</div>
     <div id="ruleList"></div>
+    <div style="font-weight:800;margin-top:1rem">🔍 自动生成「和员工核对工时」</div>
+    <div class="muted" style="margin-top:.2rem">不按固定日子：拿到工时表或者开出 invoice 的时候，自动给这个客户生成一件「和员工核对工时」（明天截止）。同一个客户已经有一件在核对，就并进去，不重复生成。invoice 上的员工和工时会自动带进来。</div>
+    <label style="display:flex;gap:.35rem;align-items:center"><input type="checkbox" id="aTs" style="width:auto"> 「催工时表」报完成（拿到工时表）时生成</label>
+    <label style="display:flex;gap:.35rem;align-items:center"><input type="checkbox" id="aInv" style="width:auto"> 开出 invoice（保存、不是草稿）时生成</label>
+    <div class="row" style="flex-wrap:nowrap;align-items:flex-end">
+      <div style="flex:1"><label>默认跟进人 <span class="muted">（先用催这个客户工时表的人，没有才用这里的）</span></label><select id="aAssignee"></select></div>
+      <button class="btn btn-blue" onclick="saveAuto(this)">保存</button>
+    </div>
     <div class="row" style="justify-content:flex-end;margin-top:.8rem"><button class="btn btn-outline" onclick="closeM('ruleModal')">关闭</button></div>
   </div>
 </div>
@@ -343,7 +351,7 @@ async function load() {
   document.getElementById('main').style.display = 'block';
   document.querySelectorAll('.boss').forEach(b => b.style.display = D.boss ? '' : 'none');
   document.getElementById('intro').textContent = D.boss
-    ? `布置要盯的工作（可以选客户、员工），指定运营跟进人。固定的事（每周一催工时表、每天问客户要不要人）在「🔁 固定任务」里设，到日子自动生成。截止那天没完成会问要不要顺延到明天。每天 ${D.report_hour}:00（芝加哥时间）把跟进情况发到总监和老板邮箱；早上 ${D.remind_hour}:00 给每个跟进人发「今天要催的事」。`
+    ? `布置要盯的工作（可以选客户、员工），指定运营跟进人。固定的事（每周一催工时表、每天问客户要不要人）在「🔁 固定任务」里设，到日子自动生成；拿到工时表或者开出 invoice 时，自动生成「和员工核对工时」。截止那天没完成会问要不要顺延到明天。每天 ${D.report_hour}:00（芝加哥时间）把跟进情况发到总监和老板邮箱；早上 ${D.remind_hour}:00 给每个跟进人发「今天要催的事」。`
     : `这里是交给你盯的工作。每催一次、检查一次都点「记录跟进」写下情况；做完了点「报完成」，总监确认后才算结束。截止那天没做完，要选「顺延到明天」（写原因）还是继续算逾期。每天 ${D.report_hour}:00 系统会把跟进情况汇报给总监。`;
   // 过滤下拉
   const fc = document.getElementById('fltCat'), fp = document.getElementById('fltPartner');
@@ -690,7 +698,20 @@ function openRules() {
       · ${r.per_partner ? (r.partner_ids.length ? r.partner_ids.length + ' 个客户各一件' : '所有在用客户各一件') : '一件'}
       · 跟进：${r.assignee_id ? esc(userName(r.assignee_id)) : '<b style="color:var(--red)">未指定</b>'}</div>
   </div>`).join('') : '<div class="empty">还没有固定任务</div>';
+  const a = D.auto || {};
+  document.getElementById('aTs').checked = a.verify_on_timesheet !== false;
+  document.getElementById('aInv').checked = a.verify_on_invoice !== false;
+  document.getElementById('aAssignee').innerHTML = userOpts('— 不指定 —');
+  document.getElementById('aAssignee').value = a.verify_assignee || '';
   document.getElementById('ruleModal').classList.add('show');
+}
+async function saveAuto(btn) {
+  btn.disabled = true;
+  try {
+    const j = await api('/api/followup/auto', { method: 'POST', body: { verify_on_timesheet: aTs.checked, verify_on_invoice: aInv.checked, verify_assignee: aAssignee.value } });
+    if (j.error) return toast(j.error, true);
+    D.auto = j.auto; toast('已保存');
+  } finally { btn.disabled = false; }
 }
 function openRule(id) {
   RULE_ID = id;
