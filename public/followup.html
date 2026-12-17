@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>每日督办 · Prime Anchor</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%93%8C%3C/text%3E%3C/svg%3E">
+<style>
+:root{--g100:#f3f4f6;--g200:#e5e7eb;--g300:#d1d5db;--g400:#9ca3af;--g500:#6b7280;--g600:#4b5563;--blue:#0E7BB8;--red:#dc2626;--amber:#d97706;--green:#16a34a;--purple:#7c3aed}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;background:#eef3f8;color:#1f2937}
+.wrap{max-width:1200px;margin:0 auto;padding:18px 16px 60px}
+.card{background:#fff;border:1px solid var(--g200);border-radius:12px;padding:14px 16px}
+.btn{display:inline-flex;align-items:center;gap:.25rem;border:none;border-radius:8px;padding:.45rem .85rem;font-size:.84rem;font-weight:700;cursor:pointer;white-space:nowrap;font-family:inherit}
+.btn:disabled{opacity:.5;cursor:default}
+.btn-blue{background:var(--blue);color:#fff}.btn-green{background:var(--green);color:#fff}.btn-purple{background:var(--purple);color:#fff}
+.btn-red{background:#fff;color:var(--red);border:1px solid #fecaca}.btn-outline{background:#fff;color:var(--g600);border:1px solid var(--g300)}
+.btn-sm{padding:.24rem .6rem;font-size:.76rem}
+input,textarea,select{padding:.42rem .5rem;border:1px solid var(--g300);border-radius:6px;font-size:.86rem;font-family:inherit;width:100%;background:#fff}
+label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.55rem 0 .2rem}
+.muted{color:var(--g500);font-size:.78rem}
+.tag{display:inline-block;border-radius:999px;padding:.08rem .55rem;font-size:.72rem;font-weight:700;white-space:nowrap}
+.row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:12px}
+.stat{background:#fff;border:1px solid var(--g200);border-radius:12px;padding:10px 12px;cursor:pointer}
+.stat:hover{border-color:var(--g400)}
+.stat .n{font-size:1.6rem;font-weight:800;line-height:1.1}
+.stat .l{font-size:.76rem;color:var(--g500);font-weight:600}
+.layout{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:12px;margin-top:12px;align-items:start}
+.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid var(--g200);border-left:1px solid var(--g200);margin-top:10px}
+.dow{background:#f8fafc;font-size:.72rem;font-weight:700;color:var(--g500);text-align:center;padding:5px 0;border-right:1px solid var(--g200);border-bottom:1px solid var(--g200)}
+.day{min-height:84px;border-right:1px solid var(--g200);border-bottom:1px solid var(--g200);padding:4px;background:#fff;cursor:pointer;min-width:0;position:relative}
+.day:hover{background:#f8fbff}
+.day.other{background:#fafafa}.day.other .dn{color:var(--g300)}
+.day.sel{outline:2px solid var(--blue);outline-offset:-2px;background:#f0f8fd}
+.day.today .dn{background:#0f4c6b;color:#fff;border-radius:999px;padding:0 6px}
+.dn{font-size:.74rem;font-weight:700;color:var(--g600);display:inline-block}
+.chip{display:block;font-size:.68rem;line-height:1.25;border-radius:4px;padding:1px 4px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff}
+.chip.open{background:var(--blue)}.chip.late{background:var(--red)}.chip.done{background:var(--purple)}.chip.closed{background:#86efac;color:#166534;text-decoration:line-through}.chip.cancelled{background:var(--g200);color:var(--g500);text-decoration:line-through}
+.dots{position:absolute;right:4px;top:4px;font-size:.62rem;color:var(--g500);font-weight:700}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin:.2rem 0 .6rem}
+.tab{border:1px solid var(--g300);background:#fff;border-radius:999px;padding:.22rem .7rem;font-size:.78rem;font-weight:700;cursor:pointer;color:var(--g600)}
+.tab.on{background:#0f4c6b;border-color:#0f4c6b;color:#fff}
+.task{border:1px solid var(--g200);border-left:4px solid var(--blue);border-radius:10px;padding:10px 12px;margin-bottom:8px;background:#fff}
+.task.late{border-left-color:var(--red);background:#fffafa}.task.done{border-left-color:var(--purple)}.task.closed{border-left-color:var(--green);opacity:.8}.task.cancelled{border-left-color:var(--g300);opacity:.65}
+.task .t{font-weight:800;font-size:.95rem}
+.task .meta{font-size:.76rem;color:var(--g500);margin-top:2px}
+.task .last{font-size:.8rem;margin-top:6px;background:#f8fafc;border-radius:6px;padding:5px 8px;color:var(--g600)}
+.task .acts{margin-top:8px}
+.logs{margin-top:6px;border-top:1px dashed var(--g200);padding-top:6px;display:none}
+.logs.show{display:block}
+.log{font-size:.78rem;padding:3px 0;color:var(--g600)}
+.log b{color:#1f2937}
+.empty{color:var(--g400);text-align:center;padding:24px 0;font-size:.85rem}
+.modal{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:50}
+.modal.show{display:flex}
+.modal .card{max-width:480px;width:100%;max-height:92vh;overflow:auto}
+.kinds{display:flex;gap:.4rem;flex-wrap:wrap}
+.kinds label{margin:0;display:flex;align-items:center;gap:.3rem;border:1px solid var(--g300);border-radius:8px;padding:.3rem .6rem;font-size:.84rem;cursor:pointer;color:#1f2937}
+.kinds input{width:auto}
+@media (max-width:900px){.layout{grid-template-columns:1fr}}
+@media (max-width:640px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.day{min-height:56px;padding:2px}.chip{font-size:0;height:5px;padding:0;margin-top:2px}.dn{font-size:.68rem}.dots{display:none}}
+</style>
+</head>
+<body>
+<div id="gate" style="position:fixed;inset:0;background:#eef3f8;display:none;align-items:center;justify-content:center;padding:16px">
+  <div class="card" style="max-width:360px;width:100%;text-align:center">
+    <div style="font-weight:800;margin-bottom:.6rem">📌 每日督办</div>
+    <input id="lu" placeholder="用户名" style="margin-bottom:.5rem">
+    <input id="lp" type="password" placeholder="密码" onkeydown="if(event.key==='Enter')login()">
+    <div id="le" style="color:var(--red);font-size:.8rem;min-height:1.1em;margin-top:.4rem"></div>
+    <button class="btn btn-blue" style="width:100%;justify-content:center" onclick="login()">登录</button>
+  </div>
+</div>
+<div class="wrap" id="main" style="display:none">
+  <div class="row" style="justify-content:space-between;align-items:flex-start">
+    <div style="flex:1;min-width:260px">
+      <div style="font-size:1.25rem;font-weight:800;color:#0f4c6b">📌 每日督办</div>
+      <div class="muted" id="intro"></div>
+    </div>
+    <div class="row">
+      <button class="btn btn-outline" id="prevBtn">👁 预览今天汇报</button>
+      <button class="btn btn-outline boss" onclick="openSettings()">✉ 汇报收件人</button>
+      <button class="btn btn-purple boss" onclick="sendNow(this)">📨 立即发送汇报</button>
+      <button class="btn btn-blue boss" onclick="openEdit(null)">＋ 布置工作</button>
+    </div>
+  </div>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="layout">
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <div class="row">
+          <button class="btn btn-outline btn-sm" onclick="shift(-1)">‹</button>
+          <div id="monthLbl" style="font-weight:800;font-size:1.02rem;min-width:110px;text-align:center"></div>
+          <button class="btn btn-outline btn-sm" onclick="shift(1)">›</button>
+          <button class="btn btn-outline btn-sm" onclick="goToday()">今天</button>
+        </div>
+        <div class="row muted" style="gap:.6rem;font-size:.72rem">
+          <span><span class="tag" style="background:var(--blue);color:#fff">截止</span></span>
+          <span><span class="tag" style="background:var(--red);color:#fff">逾期</span></span>
+          <span><span class="tag" style="background:var(--purple);color:#fff">等确认</span></span>
+          <span><span class="tag" style="background:#86efac;color:#166534">完成</span></span>
+          <span>右上角数字 = 当天跟进记录</span>
+        </div>
+      </div>
+      <div class="grid" id="grid"></div>
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <div style="font-weight:800;font-size:1.02rem" id="panelTitle"></div>
+        <label style="margin:0;display:flex;gap:.3rem;align-items:center;font-weight:600"><input type="checkbox" id="mineOnly" style="width:auto" onchange="renderPanel()"> 只看我跟进的</label>
+      </div>
+      <div class="tabs" id="tabs"></div>
+      <div id="panel"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 布置 / 修改 -->
+<div class="modal" id="editModal" onclick="if(event.target===this)closeM('editModal')">
+  <div class="card">
+    <div style="font-weight:800;font-size:1.05rem" id="editTitle">布置要盯的工作</div>
+    <label>要盯的工作 *</label><input id="fTitle" maxlength="200" placeholder="例如：催 ABC 仓库把上周工时签回来">
+    <label>说明 / 完成标准</label><textarea id="fDetail" rows="3" maxlength="4000" placeholder="做到什么程度算完成、需要的资料、注意事项…"></textarea>
+    <div class="row" style="flex-wrap:nowrap">
+      <div style="flex:1"><label>负责人（被催的人）</label><input id="fOwner" maxlength="100" placeholder="例如：工头老王 / 客户 HR"></div>
+      <div style="flex:1"><label>运营跟进人</label><select id="fAssignee"></select></div>
+    </div>
+    <div class="row" style="flex-wrap:nowrap">
+      <div style="flex:1"><label>开始盯</label><input id="fStart" type="date"></div>
+      <div style="flex:1"><label>截止日期</label><input id="fDue" type="date"></div>
+      <div style="flex:1"><label>优先级</label><select id="fPri"><option value="high">🔴 紧急</option><option value="normal" selected>普通</option><option value="low">不急</option></select></div>
+    </div>
+    <div class="muted" style="margin-top:.5rem">没完成的工作每天都会自动出现在跟进人的「今天要催」里，过了截止日期标红，直到确认完成为止。布置后会给跟进人发邮件。</div>
+    <div class="row" style="justify-content:flex-end;margin-top:.8rem">
+      <button class="btn btn-outline" onclick="closeM('editModal')">取消</button>
+      <button class="btn btn-blue" onclick="saveTask(this)">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 记录跟进 / 状态操作 -->
+<div class="modal" id="logModal" onclick="if(event.target===this)closeM('logModal')">
+  <div class="card">
+    <div style="font-weight:800;font-size:1.05rem" id="logHead">记录跟进</div>
+    <div class="muted" id="logTask" style="margin-top:.2rem"></div>
+    <div id="logKinds" class="kinds" style="margin-top:.7rem">
+      <label><input type="radio" name="lk" value="nudge" checked> 📣 已催促</label>
+      <label><input type="radio" name="lk" value="check"> 🔍 已检查</label>
+      <label><input type="radio" name="lk" value="note"> 📝 备注</label>
+    </div>
+    <label id="logNoteLbl">情况 *</label>
+    <textarea id="logNote" rows="4" maxlength="2000" placeholder="催了谁、怎么催的（电话 / 短信 / 当面）、对方怎么说、现在进展到哪"></textarea>
+    <div id="nextWrap"><label>下次跟进日期（可不填）</label><input id="logNext" type="date"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:.8rem">
+      <button class="btn btn-outline" onclick="closeM('logModal')">取消</button>
+      <button class="btn btn-blue" id="logSave" onclick="saveLog(this)">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 汇报收件人 -->
+<div class="modal" id="setModal" onclick="if(event.target===this)closeM('setModal')">
+  <div class="card">
+    <div style="font-weight:800;font-size:1.05rem">✉ 每日汇报收件人</div>
+    <div class="muted" id="setInfo" style="margin-top:.3rem"></div>
+    <label>现在会收到汇报的邮箱</label>
+    <div id="setList" style="font-size:.84rem;background:#f8fafc;border-radius:8px;padding:.5rem .7rem"></div>
+    <label>额外抄送（多个用逗号隔开）</label>
+    <textarea id="setCc" rows="2" placeholder="name@example.com, other@example.com"></textarea>
+    <div class="row" style="justify-content:flex-end;margin-top:.8rem">
+      <button class="btn btn-outline" onclick="closeM('setModal')">关闭</button>
+      <button class="btn btn-blue" onclick="saveSettings(this)">保存抄送</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let TOKEN = localStorage.getItem('adminToken') || localStorage.getItem('acct_token') || '';
+let D = { tasks: [], users: [], boss: false, today: '' };
+let CUR = new Date(); CUR.setDate(1);
+let SEL = '';          // 右边显示哪天; 空 = 今天的工作清单
+let TAB = 'todo';
+let EDIT_ID = null, LOG = null;
+const KIND = { nudge: '📣 已催促', check: '🔍 已检查', note: '📝 备注', done: '✔ 报完成', close: '✅ 确认完成', reopen: '↩ 退回继续跟', edit: '✏ 修改', create: '📌 布置', cancel: '✗ 取消' };
+const PRI = { high: ['🔴 紧急', '#991b1b', '#fee2e2'], normal: null, low: ['不急', '#4b5563', '#f3f4f6'] };
+function esc(s) { if (s == null) return ''; const d = document.createElement('div'); d.textContent = String(s); return d.innerHTML.replace(/"/g, '&quot;'); }
+function toast(msg, bad) {
+  const t = document.createElement('div'); t.textContent = msg;
+  t.style.cssText = `position:fixed;left:50%;top:18px;transform:translateX(-50%);background:${bad ? '#dc2626' : '#16a34a'};color:#fff;padding:.5rem 1rem;border-radius:8px;font-size:.85rem;z-index:3000;max-width:90vw`;
+  document.body.appendChild(t); setTimeout(() => t.remove(), 3200);
+}
+async function api(path, opts = {}) {
+  const r = await fetch(path, { method: opts.method || 'GET', headers: { ...(TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {}), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) }, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  if (r.status === 401) { document.getElementById('gate').style.display = 'flex'; document.getElementById('main').style.display = 'none'; throw new Error('请先登录'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok && !j.error) j.error = 'HTTP ' + r.status;
+  return j;
+}
+async function login() {
+  const r = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: document.getElementById('lu').value.trim(), password: document.getElementById('lp').value }) }).then(x => x.json()).catch(() => ({}));
+  if (r.mfa_required) { location.href = '/mfa?token=' + encodeURIComponent(r.mfa_token) + '&next=/followup' + (r.phone_hint ? '&hint=' + encodeURIComponent(r.phone_hint) : ''); return; }
+  if (!r.success) { document.getElementById('le').textContent = r.error || '登录失败'; return; }
+  TOKEN = r.token; localStorage.setItem('adminToken', TOKEN);
+  document.getElementById('gate').style.display = 'none'; load();
+}
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const md = s => s ? `${+s.slice(5, 7)}/${+s.slice(8, 10)}` : '';
+const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
+const closedDay = t => (t.logs.filter(l => ['close', 'done', 'cancel'].includes(l.kind)).pop() || {}).day || '';
+const isLate = (t, day) => t.status === 'open' && t.due_date < (day || D.today);
+const started = t => t.start_date <= D.today;
+
+async function load() {
+  const j = await api('/api/followup');
+  if (j.error) { document.getElementById('main').style.display = 'block'; document.getElementById('panel').innerHTML = `<div class="empty" style="color:var(--red)">${esc(j.error)}</div>`; return; }
+  D = j;
+  document.getElementById('main').style.display = 'block';
+  document.querySelectorAll('.boss').forEach(b => b.style.display = D.boss ? '' : 'none');
+  document.getElementById('intro').textContent = D.boss
+    ? `布置每天要盯的工作，指定运营跟进人。运营每次催促、检查都在这里记录，没完成的每天自动顺延、过期标红，直到你确认完成。每天 ${D.report_hour}:00（芝加哥时间）自动把当天跟进情况发到总监和老板邮箱；早上 ${D.remind_hour}:00 给每个跟进人发「今天要催的事」。`
+    : `这里是总监交给你盯的工作。每催一次、检查一次都点「记录跟进」写下情况；做完了点「报完成」，总监确认后才算结束。每天 ${D.report_hour}:00 系统会把大家的跟进情况汇报给总监。`;
+  render();
+}
+function render() { renderStats(); renderCal(); renderPanel(); }
+
+function renderStats() {
+  const open = D.tasks.filter(t => t.status === 'open' && started(t));
+  const s = [
+    ['todo', open.length, '跟进中', 'var(--blue)'],
+    ['late', open.filter(t => isLate(t)).length, '逾期', 'var(--red)'],
+    ['untouched', open.filter(t => !t.touched_today).length, '今天还没跟进', 'var(--amber)'],
+    ['waiting', D.tasks.filter(t => t.status === 'done').length, '等总监确认', 'var(--purple)'],
+    ['closedToday', D.tasks.filter(t => t.status === 'closed' && closedDay(t) === D.today).length, '今天完成', 'var(--green)'],
+  ];
+  document.getElementById('stats').innerHTML = s.map(([k, n, l, c]) => `<div class="stat" onclick="pickTab('${k}')"><div class="n" style="color:${c}">${n}</div><div class="l">${l}</div></div>`).join('');
+}
+
+// ── 日历: 截止日显示工作 (按状态上色), 右上角是当天的跟进记录条数 ──
+function renderCal() {
+  const y = CUR.getFullYear(), m = CUR.getMonth();
+  document.getElementById('monthLbl').textContent = `${y} 年 ${m + 1} 月`;
+  const first = new Date(y, m, 1), start = new Date(first); start.setDate(1 - first.getDay());
+  const logsByDay = {};
+  for (const t of D.tasks) for (const l of t.logs) if (['nudge', 'check', 'note', 'done', 'close'].includes(l.kind)) logsByDay[l.day] = (logsByDay[l.day] || 0) + 1;
+  let h = '日一二三四五六'.split('').map(x => `<div class="dow">${x}</div>`).join('');
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(start); d.setDate(start.getDate() + i);
+    const ds = ymd(d);
+    let list = D.tasks.filter(t => t.due_date === ds);
+    // 今天的格子也显示所有逾期还没完成的
+    if (ds === D.today) list = [...D.tasks.filter(t => isLate(t)), ...list];
+    const chips = list.slice(0, 3).map(t => {
+      const cls = isLate(t) ? 'late' : t.status;
+      return `<span class="chip ${cls}" title="${esc(t.title)}">${isLate(t) ? '⚠' : ''}${esc(t.title)}</span>`;
+    }).join('') + (list.length > 3 ? `<span class="muted" style="font-size:.66rem">+${list.length - 3}</span>` : '');
+    const cls = ['day', d.getMonth() !== m ? 'other' : '', ds === D.today ? 'today' : '', ds === (SEL || D.today) ? 'sel' : ''].join(' ');
+    h += `<div class="${cls}" onclick="pickDay('${ds}')"><span class="dn">${d.getDate()}</span>${logsByDay[ds] ? `<span class="dots">💬${logsByDay[ds]}</span>` : ''}${chips}</div>`;
+  }
+  document.getElementById('grid').innerHTML = h;
+}
+function shift(n) { CUR.setMonth(CUR.getMonth() + n); renderCal(); }
+function goToday() { CUR = new Date(D.today + 'T12:00:00'); CUR.setDate(1); SEL = ''; render(); }
+function pickDay(ds) { SEL = ds === D.today ? '' : ds; if (!SEL) TAB = 'todo'; renderCal(); renderPanel(); }
+function pickTab(k) { SEL = ''; TAB = k; renderCal(); renderPanel(); }
+
+// ── 右边: 今天的工作清单 (分页签) 或 选中那天的情况 ──
+const TABS = [['todo', '今天要催'], ['late', '逾期'], ['untouched', '今天没跟进'], ['waiting', '等确认'], ['closedToday', '今天完成'], ['upcoming', '还没开始'], ['history', '已结束']];
+function tabList(k) {
+  const open = D.tasks.filter(t => t.status === 'open');
+  const byPri = (a, b) => (isLate(b) - isLate(a)) || ((b.priority === 'high') - (a.priority === 'high')) || a.due_date.localeCompare(b.due_date);
+  switch (k) {
+    case 'todo': return open.filter(started).sort(byPri);
+    case 'late': return open.filter(t => isLate(t)).sort(byPri);
+    case 'untouched': return open.filter(t => started(t) && !t.touched_today).sort(byPri);
+    case 'waiting': return D.tasks.filter(t => t.status === 'done');
+    case 'closedToday': return D.tasks.filter(t => t.status === 'closed' && closedDay(t) === D.today);
+    case 'upcoming': return open.filter(t => !started(t)).sort((a, b) => a.start_date.localeCompare(b.start_date));
+    case 'history': return D.tasks.filter(t => ['closed', 'cancelled'].includes(t.status)).sort((a, b) => closedDay(b).localeCompare(closedDay(a)));
+  }
+  return [];
+}
+function mine(list) { return document.getElementById('mineOnly').checked ? list.filter(t => t.assignee_id === D.me) : list; }
+function renderPanel() {
+  const tabsEl = document.getElementById('tabs'), panel = document.getElementById('panel');
+  if (SEL) {
+    tabsEl.innerHTML = `<button class="tab" onclick="pickDay('${D.today}')">‹ 回到今天的工作清单</button>`;
+    const dayLogs = [];
+    for (const t of mine(D.tasks)) for (const l of t.logs) if (l.day === SEL && l.kind !== 'edit') dayLogs.push({ t, l });
+    const due = mine(D.tasks.filter(t => t.due_date === SEL));
+    const active = mine(D.tasks.filter(t => t.start_date <= SEL && t.due_date >= SEL && t.due_date !== SEL && t.status !== 'cancelled'));
+    document.getElementById('panelTitle').textContent = `${SEL}（${'日一二三四五六'[new Date(SEL + 'T12:00:00').getDay()]}）${SEL < D.today ? ' · 回看' : SEL > D.today ? ' · 以后' : ''}`;
+    panel.innerHTML = `<div style="font-weight:700;font-size:.86rem;margin:.2rem 0 .4rem">当天截止（${due.length}）</div>${due.length ? due.map(taskCard).join('') : '<div class="empty">没有</div>'}
+      <div style="font-weight:700;font-size:.86rem;margin:.8rem 0 .4rem">当天的跟进记录（${dayLogs.length}）</div>
+      ${dayLogs.length ? dayLogs.map(({ t, l }) => `<div class="log"><b>${esc(KIND[l.kind] || l.kind)}</b>「${esc(t.title)}」 · ${esc(l.by_name)} ${esc(timeOf(l))}${l.note ? '：' + esc(l.note) : ''}${l.next_date ? ` <span class="muted">（下次跟进 ${md(l.next_date)}）</span>` : ''}</div>`).join('') : '<div class="empty">这天没有跟进记录</div>'}
+      ${active.length ? `<div style="font-weight:700;font-size:.86rem;margin:.8rem 0 .4rem">这天在盯、还没到截止（${active.length}）</div>${active.map(t => `<div class="log">· ${esc(t.title)} <span class="muted">截止 ${md(t.due_date)} · ${esc(t.assignee_name || '未指定跟进人')}</span></div>`).join('')}` : ''}`;
+    return;
+  }
+  document.getElementById('panelTitle').textContent = `今天 ${D.today}`;
+  tabsEl.innerHTML = TABS.map(([k, l]) => `<button class="tab ${TAB === k ? 'on' : ''}" onclick="pickTab('${k}')">${l} ${mine(tabList(k)).length}</button>`).join('');
+  const list = mine(tabList(TAB));
+  panel.innerHTML = list.length ? list.map(taskCard).join('') : `<div class="empty">${TAB === 'todo' ? (D.boss ? '今天没有要盯的工作，点右上角「＋ 布置工作」添加' : '今天没有要你催的工作 🎉') : '没有'}</div>`;
+}
+function timeOf(l) {
+  const d = new Date(String(l.created_at).replace(' ', 'T') + (String(l.created_at).includes('Z') ? '' : 'Z'));
+  return isNaN(d) ? '' : d.toLocaleTimeString('zh-CN', { timeZone: 'America/Chicago', hour: '2-digit', minute: '2-digit' });
+}
+function statusTag(t) {
+  if (t.status === 'done') return `<span class="tag" style="background:#ede9fe;color:#5b21b6">⏳ ${esc(t.done_by)} 报完成 · 等总监确认</span>`;
+  if (t.status === 'closed') return `<span class="tag" style="background:#dcfce7;color:#166534">✅ 已完成${t.closed_by ? ' · ' + esc(t.closed_by) + ' 确认' : ''}</span>`;
+  if (t.status === 'cancelled') return `<span class="tag" style="background:var(--g100);color:var(--g500)">✗ 已取消</span>`;
+  if (!started(t)) return `<span class="tag" style="background:var(--g100);color:var(--g600)">${md(t.start_date)} 开始</span>`;
+  if (isLate(t)) return `<span class="tag" style="background:#fee2e2;color:#991b1b">⚠ 逾期 ${daysBetween(t.due_date, D.today)} 天</span>`;
+  if (t.due_date === D.today) return `<span class="tag" style="background:#fef3c7;color:#92400e">今天截止</span>`;
+  return `<span class="tag" style="background:#e0f2fe;color:#075985">跟进中 · 还有 ${daysBetween(D.today, t.due_date)} 天</span>`;
+}
+function taskCard(t) {
+  const cls = isLate(t) ? 'late' : t.status;
+  const pri = PRI[t.priority];
+  const touched = t.status === 'open' && started(t) ? (t.touched_today ? '<span class="tag" style="background:#dcfce7;color:#166534">✓ 今天已跟进</span>' : '<span class="tag" style="background:#ffedd5;color:#9a3412">今天还没跟进</span>') : '';
+  const lf = t.last_follow;
+  const acts = [];
+  if (['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-blue btn-sm" onclick="openLog(${t.id},'follow')">📣 记录跟进</button>`);
+  if (t.status === 'open') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ ${D.boss ? '完成' : '报完成'}</button>`);
+  if (D.boss && t.status === 'done') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'close')">✅ 确认完成</button>`, `<button class="btn btn-red btn-sm" onclick="openLog(${t.id},'reopen')">↩ 退回继续跟</button>`);
+  if (D.boss && ['closed', 'cancelled'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openLog(${t.id},'reopen')">↩ 重新打开</button>`);
+  if (D.boss) {
+    acts.push(`<button class="btn btn-outline btn-sm" onclick="openEdit(${t.id})">✏ 修改</button>`);
+    if (['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openLog(${t.id},'cancel')">✗ 取消</button>`);
+    acts.push(`<button class="btn btn-red btn-sm" onclick="delTask(${t.id})">🗑</button>`);
+  }
+  const logs = t.logs.slice().reverse();
+  return `<div class="task ${cls}">
+    <div class="row" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap">
+      <div class="t">${esc(t.title)}</div>
+      <div class="row" style="justify-content:flex-end;gap:.25rem">${pri ? `<span class="tag" style="background:${pri[2]};color:${pri[1]}">${pri[0]}</span>` : ''}${statusTag(t)}</div>
+    </div>
+    <div class="meta">${t.owner ? '负责人：<b>' + esc(t.owner) + '</b> · ' : ''}跟进：<b>${esc(t.assignee_name || '未指定')}</b> · ${md(t.start_date)} → 截止 ${md(t.due_date)} · ${esc(t.created_by_name || '')} 布置</div>
+    ${t.detail ? `<div style="font-size:.82rem;margin-top:4px;white-space:pre-wrap">${esc(t.detail)}</div>` : ''}
+    <div class="last">${touched} ${lf ? `上次跟进 <b>${md(lf.day)}</b> ${esc(lf.by)}：${esc(lf.note || KIND[lf.kind])}${lf.next_date ? ` <span class="muted">（下次跟进 ${md(lf.next_date)}）</span>` : ''}` : '<span class="muted">还没有跟进记录</span>'}</div>
+    <div class="row acts">${acts.join('')}${logs.length ? `<button class="btn btn-outline btn-sm" onclick="this.closest('.task').querySelector('.logs').classList.toggle('show')">🕘 记录 ${logs.length}</button>` : ''}</div>
+    <div class="logs">${logs.map(l => `<div class="log"><b>${esc(KIND[l.kind] || l.kind)}</b> ${md(l.day)} ${esc(timeOf(l))} · ${esc(l.by_name)}${l.note ? '：' + esc(l.note) : ''}${l.next_date ? ` <span class="muted">（下次跟进 ${md(l.next_date)}）</span>` : ''}</div>`).join('')}</div>
+  </div>`;
+}
+
+// ── 布置 / 修改 ──
+function openEdit(id) {
+  EDIT_ID = id;
+  const t = id ? D.tasks.find(x => x.id === id) : null;
+  document.getElementById('editTitle').textContent = t ? '修改要盯的工作' : '布置要盯的工作';
+  const ROLE = { admin: '', staff: 'staff', cs: '客服' };
+  document.getElementById('fAssignee').innerHTML = '<option value="">— 选跟进人 —</option>' + D.users.map(u =>
+    `<option value="${u.id}">${esc(u.name)}${u.director ? '（总监）' : ROLE[u.role] ? '（' + ROLE[u.role] + '）' : ''}${u.has_email ? '' : ' · 没邮箱'}</option>`).join('');
+  document.getElementById('fTitle').value = t ? t.title : '';
+  document.getElementById('fDetail').value = t ? t.detail : '';
+  document.getElementById('fOwner').value = t ? t.owner : '';
+  document.getElementById('fAssignee').value = t && t.assignee_id ? t.assignee_id : '';
+  const day = SEL && SEL >= D.today ? SEL : D.today;
+  document.getElementById('fStart').value = t ? t.start_date : D.today;
+  document.getElementById('fDue').value = t ? t.due_date : day;
+  document.getElementById('fPri').value = t ? t.priority : 'normal';
+  document.getElementById('editModal').classList.add('show');
+  setTimeout(() => document.getElementById('fTitle').focus(), 50);
+}
+async function saveTask(btn) {
+  const body = { title: fTitle.value, detail: fDetail.value, owner: fOwner.value, assignee_id: fAssignee.value, start_date: fStart.value, due_date: fDue.value, priority: fPri.value };
+  if (!body.assignee_id && !confirm('还没选运营跟进人，确定保存吗？')) return;
+  btn.disabled = true;
+  try {
+    const j = await api(EDIT_ID ? '/api/followup/' + EDIT_ID : '/api/followup', { method: EDIT_ID ? 'PUT' : 'POST', body });
+    if (j.error) return toast(j.error, true);
+    closeM('editModal'); toast(EDIT_ID ? '已修改' : '已布置，跟进人会收到邮件'); load();
+  } finally { btn.disabled = false; }
+}
+async function delTask(id) {
+  const t = D.tasks.find(x => x.id === id);
+  if (!confirm(`删除「${t.title}」和它所有的跟进记录？\n（只是不用再盯了的话，用「取消」更好，记录会留着）`)) return;
+  const j = await api('/api/followup/' + id, { method: 'DELETE' });
+  if (j.error) return toast(j.error, true);
+  toast('已删除'); load();
+}
+
+// ── 跟进记录 / 报完成 / 确认 / 退回 / 取消 ──
+const LOG_CFG = {
+  follow: ['记录跟进', '情况 *', '催了谁、怎么催的（电话 / 短信 / 当面）、对方怎么说、现在进展到哪', '保存'],
+  done: ['✔ 报完成', '完成情况（可不填）', '怎么完成的、有没有凭证 / 截图放在哪', '报完成'],
+  close: ['✅ 确认完成', '备注（可不填）', '', '确认完成'],
+  reopen: ['↩ 退回继续跟', '原因 *', '为什么还不算完成、还差什么', '退回'],
+  cancel: ['✗ 取消这件事', '原因（可不填）', '为什么不用再盯了', '取消这件事'],
+};
+function openLog(id, mode) {
+  LOG = { id, mode };
+  const t = D.tasks.find(x => x.id === id);
+  const [h, lbl, ph, btn] = LOG_CFG[mode];
+  document.getElementById('logHead').textContent = h;
+  document.getElementById('logTask').textContent = t.title;
+  document.getElementById('logKinds').style.display = mode === 'follow' ? '' : 'none';
+  document.getElementById('nextWrap').style.display = mode === 'follow' ? '' : 'none';
+  document.getElementById('logNoteLbl').textContent = lbl;
+  document.getElementById('logNote').placeholder = ph;
+  document.getElementById('logNote').value = '';
+  document.getElementById('logNext').value = '';
+  document.getElementById('logSave').textContent = btn;
+  document.querySelector('input[name=lk][value=nudge]').checked = true;
+  document.getElementById('logModal').classList.add('show');
+  setTimeout(() => document.getElementById('logNote').focus(), 50);
+}
+async function saveLog(btn) {
+  const kind = LOG.mode === 'follow' ? document.querySelector('input[name=lk]:checked').value : LOG.mode;
+  btn.disabled = true;
+  try {
+    const j = await api(`/api/followup/${LOG.id}/log`, { method: 'POST', body: { kind, note: logNote.value, next_date: logNext.value } });
+    if (j.error) return toast(j.error, true);
+    closeM('logModal');
+    toast({ done: D.boss ? '已完成' : '已报完成，等总监确认', close: '已确认完成', reopen: '已退回，继续跟进', cancel: '已取消' }[kind] || '已记录');
+    load();
+  } finally { btn.disabled = false; }
+}
+
+// ── 汇报 ──
+function openSettings() {
+  document.getElementById('setInfo').textContent = `每天 ${D.report_hour}:00（芝加哥时间）自动发送。默认发给所有总监账号的邮箱和公司老板邮箱，可以在下面加抄送。`;
+  document.getElementById('setList').innerHTML = D.recipients.length ? D.recipients.map(esc).join('<br>') : '<span class="muted">（没有）</span>';
+  document.getElementById('setCc').value = D.cc || '';
+  document.getElementById('setModal').classList.add('show');
+}
+async function saveSettings(btn) {
+  btn.disabled = true;
+  try {
+    const j = await api('/api/followup/settings', { method: 'POST', body: { cc: setCc.value } });
+    if (j.error) return toast(j.error, true);
+    D.cc = j.cc; D.recipients = j.recipients; openSettings(); toast('已保存');
+  } finally { btn.disabled = false; }
+}
+async function sendNow(btn) {
+  if (!confirm(`现在就把今天的督办汇报发给：\n${D.recipients.join('\n')}\n\n（${D.report_hour}:00 的定时汇报照常发）`)) return;
+  btn.disabled = true;
+  try {
+    const j = await api('/api/followup/send-report', { method: 'POST', body: {} });
+    if (j.error) return toast(j.error, true);
+    toast(`已发出 ${j.sent}/${j.total} 封`, j.sent < j.total);
+  } finally { btn.disabled = false; }
+}
+// 预览要带登录 (Bearer), 所以取 HTML 后在新窗口打开
+document.getElementById('prevBtn').onclick = async () => {
+  const w = window.open('', '_blank');
+  const r = await fetch('/api/followup/report-preview', { headers: TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {} });
+  const html = await r.text();
+  if (w) { w.document.open(); w.document.write(html); w.document.close(); }
+};
+function closeM(id) { document.getElementById(id).classList.remove('show'); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('.modal.show').forEach(m => m.classList.remove('show')); });
+load().catch(() => {});
+</script>
+<script src="/account-badge.js" defer></script>
+</body>
+</html>

@@ -9538,6 +9538,7 @@ function _isChangeRequest(req) {
   const p = req.originalUrl.split('?')[0];
   if (p === '/api/admin/logout' || p.startsWith('/api/approvals')) return false;
   if (p.startsWith('/api/calendar')) return false;   // 公司日历有自己的 admin 批准流程
+  if (p.startsWith('/api/followup')) return false;   // 每日督办: 总监布置、运营记录跟进都直接生效 (接口里自己分权限)
   // 只存截图 / 识别截图, 不改任何记录 (关联账号的保存才进审批)
   if (p === '/api/acct/onboarding-shot' || p === '/api/acct/onboarding-shot-read') return false;
   if (_isCsSmsSend(req, p)) return false;
@@ -9720,8 +9721,8 @@ function requireAdmin(req, res, next) {
   // (/api/plaid/ 与 /api/device-sms/ 下各端点再按 requireRole 细分), 其余管理后台一律 403
   if (session.role === 'cs') {
     const p = req.originalUrl.split('?')[0];
-    const csAllowed = p.startsWith('/api/sms/') || p.startsWith('/api/acct/') || p.startsWith('/api/admin/recruit-') || p.startsWith('/api/plaid/') || p.startsWith('/api/device-sms/') || p.startsWith('/api/calendar') || p === '/api/admin/me' || p === '/api/admin/logout';
-    if (!csAllowed) return res.status(403).json({ error: '客服账号仅限使用 SMS Inbox (/sms-inbox)、会计对账 (/accounting)、银行对账 (/banking)、手机短信 (/phone-sms) 和每日招工 (/recruit)' });
+    const csAllowed = p.startsWith('/api/sms/') || p.startsWith('/api/acct/') || p.startsWith('/api/admin/recruit-') || p.startsWith('/api/plaid/') || p.startsWith('/api/device-sms/') || p.startsWith('/api/calendar') || p.startsWith('/api/followup') || p === '/api/admin/me' || p === '/api/admin/logout';
+    if (!csAllowed) return res.status(403).json({ error: '客服账号仅限使用 SMS Inbox (/sms-inbox)、会计对账 (/accounting)、银行对账 (/banking)、手机短信 (/phone-sms)、每日招工 (/recruit) 和每日督办 (/followup)' });
   }
   // 会计(accounting)专用账号: 只读发票与银行流水 + 圈选批注 + 银行对账页
   // (/api/plaid/ 下只读+标注, 标注需管理员审核), 其余管理后台一律 403
@@ -10805,6 +10806,294 @@ app.delete('/api/calendar/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM company_event_done WHERE event_key=?').run('ev-' + ev.id);
   res.json({ success: true });
 });
+
+// ─── 📌 每日督办 (/followup): 总监填每天要盯的工作 → 运营催促 / 检查 / 记录跟进, 一直跟到完成 ───
+// 没完成的事每天自动顺延 (算逾期), 每天定时把汇报发给总监 + 老板邮箱 (+ 页面上加的抄送)。
+// 早上还给每个负责跟进的运营发一封「今天要催的事」。时间都按芝加哥时间。
+db.exec(`CREATE TABLE IF NOT EXISTS followup_tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL, detail TEXT DEFAULT '',
+  owner TEXT DEFAULT '',                 -- 要干这件事的人 (被催的人), 自由填写
+  assignee_id INTEGER,                   -- 负责催促 / 检查的运营 (admin_users.id)
+  priority TEXT DEFAULT 'normal',        -- high / normal / low
+  start_date TEXT NOT NULL,              -- 哪天开始盯
+  due_date TEXT NOT NULL,                -- 截止日期; 过了还没完成 = 逾期, 每天继续催
+  status TEXT DEFAULT 'open',            -- open 跟进中 / done 运营报完成 (等总监确认) / closed 总监确认完成 / cancelled 取消
+  done_at TEXT DEFAULT '', done_by TEXT DEFAULT '',
+  closed_at TEXT DEFAULT '', closed_by TEXT DEFAULT '',
+  created_by INTEGER, created_by_name TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS followup_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL,
+  kind TEXT DEFAULT 'note',              -- nudge 已催促 / check 已检查 / note 备注 / done 报完成 / close 确认完成 / reopen 退回继续跟 / cancel / edit / create
+  note TEXT DEFAULT '', next_date TEXT DEFAULT '',
+  by_name TEXT DEFAULT '', by_id INTEGER,
+  day TEXT DEFAULT '',                   -- 芝加哥日期, 日历 / 日报按这个归天
+  created_at TEXT DEFAULT (datetime('now'))
+)`);
+// 总监 (admin + 所有修改需要审批) 和真正的 admin / staff 能布置、改、确认; 其他能进这页的 (客服等运营) 只能跟进记录、报完成
+const _fuBoss = req => _calDirector(req) || ['admin', 'staff'].includes(req.userRole);
+const _fuCanUse = req => ['admin', 'staff', 'cs'].includes(req.userRole);
+const _fuToday = () => _chicagoParts().date;
+const _FU_KINDS = { nudge: '已催促', check: '已检查', note: '备注', done: '报完成', close: '确认完成', reopen: '退回继续跟', edit: '修改', create: '布置', cancel: '取消' };
+const _FU_PRI = { high: '紧急', normal: '普通', low: '不急' };
+const _FU_FOLLOW = ['nudge', 'check', 'note', 'done'];
+// 日报默认收件: 所有总监 + 老板邮箱 (APPLICATION_NOTIFY_EMAIL); 页面上可以加抄送; 也可用 FOLLOWUP_REPORT_EMAILS 加
+const FOLLOWUP_REPORT_HOUR = Number(process.env.FOLLOWUP_REPORT_HOUR || 18);
+const FOLLOWUP_REMIND_HOUR = Number(process.env.FOLLOWUP_REMIND_HOUR || 9);
+const _fuEmailOk = e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e);
+function _fuUsers() {
+  return db.prepare(`SELECT id, username, display_name, email, role, COALESCE(needs_approval,0) AS needs_approval FROM admin_users
+    WHERE role IN ('admin','staff','cs') AND COALESCE(active,1)=1 AND COALESCE(approval_status,'approved')='approved' ORDER BY role, username COLLATE NOCASE`).all()
+    .map(u => ({ id: u.id, name: (u.display_name || u.username || '').trim(), email: (u.email || '').trim(), role: u.role, director: u.role === 'admin' && !!u.needs_approval }));
+}
+function _fuCc() {
+  try { const r = db.prepare("SELECT value FROM app_settings WHERE key='followup_report_cc'").get(); return r ? String(r.value || '') : ''; } catch (e) { return ''; }
+}
+function _fuReportRecipients() {
+  const list = [APPLICATION_NOTIFY_EMAIL, ...String(process.env.FOLLOWUP_REPORT_EMAILS || '').split(','), ..._fuCc().split(/[,;\s]+/),
+    ..._fuUsers().filter(u => u.director).map(u => u.email)];
+  return [...new Set(list.map(e => String(e || '').trim().toLowerCase()).filter(_fuEmailOk))];
+}
+function _fuLog(taskId, kind, note, req, nextDate) {
+  db.prepare('INSERT INTO followup_logs (task_id, kind, note, next_date, by_name, by_id, day) VALUES (?,?,?,?,?,?,?)')
+    .run(taskId, kind, String(note || '').trim().slice(0, 2000), _calDate(nextDate), req ? _calName(req) : '系统', req ? req.userId : null, _fuToday());
+}
+function _fuTaskRows(where = '', ...args) {
+  const users = {}; for (const u of _fuUsers()) users[u.id] = u;
+  const tasks = db.prepare(`SELECT * FROM followup_tasks ${where} ORDER BY due_date, id`).all(...args);
+  if (!tasks.length) return tasks;
+  const logs = db.prepare(`SELECT * FROM followup_logs WHERE task_id IN (${tasks.map(() => '?').join(',')}) ORDER BY id`).all(...tasks.map(t => t.id));
+  const by = {}; for (const l of logs) (by[l.task_id] = by[l.task_id] || []).push(l);
+  const today = _fuToday();
+  for (const t of tasks) {
+    t.logs = by[t.id] || [];
+    const u = users[t.assignee_id]; t.assignee_name = u ? u.name : ''; t.assignee_email = u ? u.email : '';
+    t.overdue = t.status === 'open' && t.due_date < today;
+    t.touched_today = t.logs.some(l => l.day === today && _FU_FOLLOW.includes(l.kind));
+    const fl = t.logs.filter(l => _FU_FOLLOW.includes(l.kind)).pop();
+    t.last_follow = fl ? { kind: fl.kind, note: fl.note, by: fl.by_name, day: fl.day, at: fl.created_at, next_date: fl.next_date } : null;
+  }
+  return tasks;
+}
+app.get('/followup', (req, res) => res.sendFile(path.join(__dirname, 'public', 'followup.html')));
+app.get('/api/followup', requireAdmin, (req, res) => {
+  if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
+  // 进行中的全部给; 已完成 / 取消的只给最近 400 天的 (日历回看用)
+  const since = new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10);
+  const tasks = _fuTaskRows("WHERE status IN ('open','done') OR due_date >= ? OR start_date >= ?", since, since);
+  for (const t of tasks) delete t.assignee_email;
+  const boss = _fuBoss(req);
+  res.json({ tasks, today: _fuToday(), boss, me: req.userId,
+    users: _fuUsers().map(u => ({ id: u.id, name: u.name, role: u.role, director: u.director, has_email: !!u.email })),
+    recipients: boss ? _fuReportRecipients() : [], cc: boss ? _fuCc() : '',
+    report_hour: FOLLOWUP_REPORT_HOUR, remind_hour: FOLLOWUP_REMIND_HOUR });
+});
+function _fuBody(req) {
+  const b = req.body || {};
+  const title = String(b.title || '').trim().slice(0, 200);
+  const start = _calDate(b.start_date) || _fuToday();
+  const due = _calDate(b.due_date) || start;
+  if (!title) return { error: '请填写要盯的工作' };
+  if (due < start) return { error: '截止日期不能早于开始日期' };
+  const aid = parseInt(b.assignee_id, 10) || null;
+  if (aid && !_fuUsers().some(u => u.id === aid)) return { error: '找不到这个跟进人' };
+  return { title, start, due, aid, detail: String(b.detail || '').trim().slice(0, 4000), owner: String(b.owner || '').trim().slice(0, 100),
+    priority: ['high', 'normal', 'low'].includes(b.priority) ? b.priority : 'normal' };
+}
+function _fuNotifyAssignee(taskId, verb, by) {
+  try {
+    const t = _fuTaskRows('WHERE id=?', taskId)[0];
+    if (!t || !t.assignee_email) return;
+    const base = (process.env.BASE_URL || '').replace(/\/$/, '');
+    sendEmail(t.assignee_email, `每日督办: ${by}${verb}「${t.title}」由你跟进`,
+      [`${by}${verb}一件要盯的工作，由你负责催促、检查，直到完成：`, '',
+        `工作：${t.title}`, t.owner ? `负责人（被催的人）：${t.owner}` : '', `优先级：${_FU_PRI[t.priority] || '普通'}`, `开始：${t.start_date}　截止：${t.due_date}`,
+        t.detail ? `\n说明：\n${t.detail}` : '', '', `每次催促 / 检查后去这里记录：${base}/followup`].filter(x => x !== '').join('\n')).catch(() => {});
+  } catch (e) { console.log('[followup] notify error:', e.message); }
+}
+app.post('/api/followup', requireAdmin, (req, res) => {
+  if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能布置要盯的工作' });
+  const v = _fuBody(req); if (v.error) return res.status(400).json(v);
+  const r = db.prepare(`INSERT INTO followup_tasks (title, detail, owner, assignee_id, priority, start_date, due_date, created_by, created_by_name)
+    VALUES (?,?,?,?,?,?,?,?,?)`).run(v.title, v.detail, v.owner, v.aid, v.priority, v.start, v.due, req.userId, _calName(req));
+  _fuLog(r.lastInsertRowid, 'create', '', req);
+  if (v.aid !== req.userId) _fuNotifyAssignee(r.lastInsertRowid, ' 布置了', _calName(req));
+  res.json({ success: true, id: r.lastInsertRowid });
+});
+app.put('/api/followup/:id', requireAdmin, (req, res) => {
+  if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能修改' });
+  const t = db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(req.params.id);
+  if (!t) return res.status(404).json({ error: '找不到这件事' });
+  const v = _fuBody(req); if (v.error) return res.status(400).json(v);
+  db.prepare('UPDATE followup_tasks SET title=?, detail=?, owner=?, assignee_id=?, priority=?, start_date=?, due_date=? WHERE id=?')
+    .run(v.title, v.detail, v.owner, v.aid, v.priority, v.start, v.due, t.id);
+  const ch = [];
+  if (t.title !== v.title) ch.push('改了标题');
+  if (t.due_date !== v.due) ch.push(`截止 ${t.due_date} → ${v.due}`);
+  if ((t.assignee_id || null) !== v.aid) ch.push('换了跟进人');
+  if (t.detail !== v.detail || t.owner !== v.owner || t.priority !== v.priority || t.start_date !== v.start) ch.push('改了内容');
+  _fuLog(t.id, 'edit', ch.join('；'), req);
+  if ((t.assignee_id || null) !== v.aid && v.aid && v.aid !== req.userId) _fuNotifyAssignee(t.id, ' 交给你', _calName(req));
+  res.json({ success: true });
+});
+app.delete('/api/followup/:id', requireAdmin, (req, res) => {
+  if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能删除' });
+  db.prepare('DELETE FROM followup_logs WHERE task_id=?').run(req.params.id);
+  db.prepare('DELETE FROM followup_tasks WHERE id=?').run(req.params.id);
+  res.json({ success: true });
+});
+// 跟进记录 / 状态变化。kind: nudge / check / note (谁都能记); done 报完成 (谁都能报); close / reopen / cancel (总监 / admin)
+app.post('/api/followup/:id/log', requireAdmin, (req, res) => {
+  if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
+  const t = db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(req.params.id);
+  if (!t) return res.status(404).json({ error: '找不到这件事' });
+  const b = req.body || {};
+  const kind = String(b.kind || 'note');
+  if (!_FU_KINDS[kind] || ['edit', 'create'].includes(kind)) return res.status(400).json({ error: '不认识的操作' });
+  const note = String(b.note || '').trim();
+  const boss = _fuBoss(req), name = _calName(req), now = new Date().toISOString();
+  if (['nudge', 'check', 'note'].includes(kind)) {
+    if (!note) return res.status(400).json({ error: '写一下催了谁、现在进展怎样' });
+    if (!['open', 'done'].includes(t.status)) return res.status(400).json({ error: '这件事已经结束了' });
+  } else if (kind === 'done') {
+    if (t.status !== 'open') return res.status(400).json({ error: '这件事不在跟进中' });
+    // 总监 / admin 自己报完成就直接算确认完成
+    if (boss) db.prepare("UPDATE followup_tasks SET status='closed', done_at=?, done_by=?, closed_at=?, closed_by=? WHERE id=?").run(now, name, now, name, t.id);
+    else db.prepare("UPDATE followup_tasks SET status='done', done_at=?, done_by=? WHERE id=?").run(now, name, t.id);
+  } else {
+    if (!boss) return res.status(403).json({ error: '只有总监 / admin 能确认、退回或取消' });
+    if (kind === 'close') {
+      if (!['open', 'done'].includes(t.status)) return res.status(400).json({ error: '这件事已经结束了' });
+      db.prepare("UPDATE followup_tasks SET status='closed', closed_at=?, closed_by=?, done_at=COALESCE(NULLIF(done_at,''),?), done_by=COALESCE(NULLIF(done_by,''),?) WHERE id=?").run(now, name, now, name, t.id);
+    }
+    if (kind === 'reopen') {
+      if (!note) return res.status(400).json({ error: '退回 / 重新打开要写原因' });
+      db.prepare("UPDATE followup_tasks SET status='open', done_at='', done_by='', closed_at='', closed_by='' WHERE id=?").run(t.id);
+    }
+    if (kind === 'cancel') db.prepare("UPDATE followup_tasks SET status='cancelled', closed_at=?, closed_by=? WHERE id=?").run(now, name, t.id);
+  }
+  _fuLog(t.id, kind, note, req, b.next_date);
+  res.json({ success: true });
+});
+app.post('/api/followup/settings', requireAdmin, (req, res) => {
+  if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能改抄送' });
+  const cc = String((req.body && req.body.cc) || '').split(/[,;\s]+/).map(s => s.trim()).filter(_fuEmailOk).slice(0, 20).join(', ');
+  db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_report_cc', ?)").run(cc);
+  res.json({ success: true, cc, recipients: _fuReportRecipients() });
+});
+
+// ── 每日汇报邮件 ──
+const _fuEsc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function _fuReportData(day) {
+  const tasks = _fuTaskRows("WHERE status IN ('open','done') OR (status IN ('closed','cancelled') AND closed_at >= ?)", new Date(Date.now() - 3 * 86400000).toISOString());
+  const open = tasks.filter(t => t.status === 'open' && t.start_date <= day);
+  const touched = t => t.logs.some(l => l.day === day && _FU_FOLLOW.includes(l.kind));
+  return {
+    day,
+    overdue: open.filter(t => t.due_date < day),
+    dueToday: open.filter(t => t.due_date === day),
+    later: open.filter(t => t.due_date > day),
+    waiting: tasks.filter(t => t.status === 'done'),
+    closedToday: tasks.filter(t => t.status === 'closed' && t.logs.some(l => l.day === day && ['close', 'done'].includes(l.kind))),
+    untouched: open.filter(t => !touched(t)),
+  };
+}
+function _fuReportEmail(d) {
+  const base = (process.env.BASE_URL || '').replace(/\/$/, '');
+  const todayLogs = t => t.logs.filter(l => l.day === d.day && ['nudge', 'check', 'note', 'done', 'close', 'reopen'].includes(l.kind));
+  const lateDays = t => Math.round((Date.parse(d.day) - Date.parse(t.due_date)) / 86400000);
+  const lineTxt = t => {
+    const tl = todayLogs(t);
+    return [`• ${t.priority === 'high' ? '[紧急] ' : ''}${t.title}${t.owner ? '（负责人：' + t.owner + '）' : ''} · 截止 ${t.due_date}${t.status === 'open' && t.due_date < d.day ? '（逾期 ' + lateDays(t) + ' 天）' : ''} · 跟进：${t.assignee_name || '未指定'}`,
+      ...(tl.length ? tl.map(l => `    - ${_FU_KINDS[l.kind]}｜${l.by_name}：${l.note || ''}${l.next_date ? '（下次跟进 ' + l.next_date + '）' : ''}`)
+        : [`    - ⚠ 今天没有跟进记录${t.last_follow ? '（上次 ' + t.last_follow.day + ' ' + t.last_follow.by + '：' + t.last_follow.note + '）' : ''}`])].join('\n');
+  };
+  const sec = (title, list) => list.length ? `【${title} ${list.length}】\n${list.map(lineTxt).join('\n')}\n` : '';
+  const nOpen = d.overdue.length + d.dueToday.length + d.later.length;
+  const subject = `每日督办汇报 ${d.day}：${nOpen} 件跟进中${d.overdue.length ? ' · ⚠ ' + d.overdue.length + ' 件逾期' : ''}${d.untouched.length ? ' · ' + d.untouched.length + ' 件今天没跟进' : ''} · 今天完成 ${d.closedToday.length}`;
+  const empty = !(nOpen + d.waiting.length + d.closedToday.length);
+  const text = [subject, '',
+    sec('⚠ 逾期未完成', d.overdue), sec('今天截止', d.dueToday), sec('跟进中（还没到截止）', d.later),
+    sec('运营已报完成 · 等总监确认', d.waiting), sec('✅ 今天完成', d.closedToday),
+    empty ? '今天没有要盯的工作。\n' : '',
+    `打开每日督办：${base}/followup`, '', '— Prime Anchor Workforce 系统自动发送'].filter(x => x !== '').join('\n');
+  const rowHtml = t => {
+    const tl = todayLogs(t);
+    const logs = tl.length ? tl.map(l => `<div style="margin:2px 0;color:#374151">· <b>${_fuEsc(_FU_KINDS[l.kind])}</b> ${_fuEsc(l.by_name)}：${_fuEsc(l.note)}${l.next_date ? ` <span style="color:#6b7280">（下次跟进 ${_fuEsc(l.next_date)}）</span>` : ''}</div>`).join('')
+      : `<div style="color:#dc2626">⚠ 今天没有跟进记录${t.last_follow ? `<span style="color:#6b7280">（上次 ${_fuEsc(t.last_follow.day)} ${_fuEsc(t.last_follow.by)}：${_fuEsc(t.last_follow.note)}）</span>` : ''}</div>`;
+    return `<tr><td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top">
+      <div style="font-weight:700">${t.priority === 'high' ? '🔴 ' : ''}${_fuEsc(t.title)}${t.status === 'open' && t.due_date < d.day ? ` <span style="color:#dc2626;font-size:12px">逾期 ${lateDays(t)} 天</span>` : ''}</div>
+      <div style="font-size:12px;color:#6b7280">${t.owner ? '负责人：' + _fuEsc(t.owner) + ' · ' : ''}截止 ${_fuEsc(t.due_date)} · 跟进：${_fuEsc(t.assignee_name || '未指定')}</div>
+      <div style="font-size:13px;margin-top:4px">${logs}</div></td></tr>`;
+  };
+  const secHtml = (title, list, c) => list.length ? `<h3 style="margin:18px 0 6px;font-size:15px;color:${c}">${title}（${list.length}）</h3>
+    <table style="width:100%;border-collapse:collapse;border:1px solid #e5e7eb;border-left:4px solid ${c};background:#fff">${list.map(rowHtml).join('')}</table>` : '';
+  const stat = (n, l, c) => `<td style="text-align:center;padding:10px;background:#fff;border:1px solid #e5e7eb"><div style="font-size:22px;font-weight:800;color:${c}">${n}</div><div style="font-size:12px;color:#6b7280">${l}</div></td>`;
+  const html = `<div style="font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;background:#f3f6fa;padding:18px;color:#1f2937">
+    <div style="max-width:720px;margin:0 auto">
+    <h2 style="margin:0 0 4px">📌 每日督办汇报 · ${_fuEsc(d.day)}</h2>
+    <div style="color:#6b7280;font-size:13px;margin-bottom:12px">Prime Anchor Workforce · 芝加哥时间</div>
+    <table style="width:100%;border-collapse:separate;border-spacing:6px 0"><tr>
+      ${stat(nOpen, '跟进中', '#0E7BB8')}${stat(d.overdue.length, '逾期', '#dc2626')}${stat(d.untouched.length, '今天没跟进', '#d97706')}${stat(d.waiting.length, '等确认', '#7c3aed')}${stat(d.closedToday.length, '今天完成', '#16a34a')}
+    </tr></table>
+    ${secHtml('⚠ 逾期未完成', d.overdue, '#dc2626')}${secHtml('今天截止', d.dueToday, '#d97706')}${secHtml('跟进中（还没到截止）', d.later, '#0E7BB8')}
+    ${secHtml('运营已报完成 · 等总监确认', d.waiting, '#7c3aed')}${secHtml('✅ 今天完成', d.closedToday, '#16a34a')}
+    ${empty ? '<p>今天没有要盯的工作。</p>' : ''}
+    <p style="margin-top:18px"><a href="${_fuEsc(base)}/followup" style="background:#0E7BB8;color:#fff;padding:8px 16px;border-radius:8px;text-decoration:none;font-weight:700">打开每日督办</a></p>
+    <p style="color:#9ca3af;font-size:12px">系统每天 ${FOLLOWUP_REPORT_HOUR}:00（芝加哥时间）自动发送给总监和老板邮箱</p></div></div>`;
+  return { subject, text, html };
+}
+async function sendFollowupReport() {
+  const d = _fuReportData(_fuToday());
+  const { subject, text, html } = _fuReportEmail(d);
+  const to = _fuReportRecipients();
+  let sent = 0;
+  for (const e of to) if (await sendEmail(e, subject, text, html).catch(() => false)) sent++;
+  console.log(`[followup] 日报 ${d.day}: 发出 ${sent}/${to.length}`);
+  return { sent, total: to.length };
+}
+// 早上提醒: 每个跟进人一封, 列出今天要催的事 (已开始、还没完成的)
+async function sendFollowupMorning() {
+  const day = _fuToday();
+  const open = _fuTaskRows("WHERE status='open' AND start_date <= ?", day);
+  const base = (process.env.BASE_URL || '').replace(/\/$/, '');
+  const byA = new Map();
+  for (const t of open) if (t.assignee_email) { if (!byA.has(t.assignee_email)) byA.set(t.assignee_email, []); byA.get(t.assignee_email).push(t); }
+  let sent = 0;
+  for (const [email, list] of byA) {
+    const nOver = list.filter(t => t.overdue).length;
+    const subject = `今天要催的工作 ${day}：${list.length} 件${nOver ? '（' + nOver + ' 件已逾期）' : ''}`;
+    const text = [subject, '', ...list.map(t => `• ${t.overdue ? '⚠逾期 ' : ''}${t.priority === 'high' ? '[紧急] ' : ''}${t.title}${t.owner ? '（负责人：' + t.owner + '）' : ''} · 截止 ${t.due_date}${t.last_follow ? '\n    上次跟进 ' + t.last_follow.day + '：' + t.last_follow.note : ''}`),
+      '', `每催一次、检查一次都去这里记录，完成了点「报完成」：${base}/followup`, `今天 ${FOLLOWUP_REPORT_HOUR}:00 会把跟进情况汇报给总监。`].join('\n');
+    if (await sendEmail(email, subject, text).catch(() => false)) sent++;
+  }
+  console.log(`[followup] 早上提醒: ${sent}/${byA.size}`);
+  return { sent, total: byA.size };
+}
+app.post('/api/followup/send-report', requireAdmin, async (req, res) => {
+  if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能立刻发汇报' });
+  try { res.json({ success: true, ...(await sendFollowupReport()) }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 预览今天的汇报 (跟邮件一模一样)
+app.get('/api/followup/report-preview', requireAdmin, (req, res) => {
+  if (!_fuCanUse(req)) return res.status(403).end();
+  res.type('html').send(_fuReportEmail(_fuReportData(_fuToday())).html);
+});
+// 每分钟看一眼芝加哥时间; 到点那一小时内发一次 (app_settings 记已发, 重启不重发)
+setInterval(() => {
+  try {
+    const { date, hour } = _chicagoParts();
+    for (const [h, key, fn] of [[FOLLOWUP_REPORT_HOUR, 'followup_report_', sendFollowupReport], [FOLLOWUP_REMIND_HOUR, 'followup_morning_', sendFollowupMorning]]) {
+      if (hour !== h) continue;
+      if (db.prepare('SELECT 1 FROM app_settings WHERE key=?').get(key + date)) continue;
+      db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, '1')").run(key + date);
+      fn().catch(e => console.error('[followup]', e.message));
+    }
+  } catch (e) { /* 下一分钟再试 */ }
+}, 60 * 1000);
 
 // ─── ✅ 待审批修改 (/approvals): admin 看「所有修改需要审批」的账号提交的修改, 同意 = 原样执行一次 ───
 app.get('/approvals', (req, res) => res.sendFile(path.join(__dirname, 'public', 'approvals.html')));
