@@ -213,8 +213,14 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
       <label><input type="radio" name="need" value="unreached" onchange="ansChanged()"> 📵 没联系上</label>
     </div>
     <div id="ansYes">
-      <label>要什么人 *</label>
-      <textarea id="ansWant" rows="3" maxlength="1000" placeholder="岗位、几个人、哪天到、几点、白班 / 夜班、要求（叉车证 / 会英语…）"></textarea>
+      <div class="row" style="justify-content:space-between;margin-top:.55rem">
+        <label style="margin:0">客户要的岗位 *（从招聘信息里选，可多选）</label>
+        <div class="row" style="gap:.3rem"><button type="button" class="btn btn-outline btn-sm" onclick="loadAnsJobs()">↻ 刷新</button><a class="btn btn-outline btn-sm" id="ansNewJob" target="_blank" style="text-decoration:none">＋ 去每日招工发布新岗位</a></div>
+      </div>
+      <div class="picker" id="ansJobs"></div>
+      <div class="muted" style="margin-top:.25rem">已招满 / 已关闭的岗位，选了会自动改回「在招」。这个客户还没有的岗位，先点「去每日招工发布新岗位」发布，回来点「↻ 刷新」再选。</div>
+      <label>补充（几个人、哪天到、几点）</label>
+      <textarea id="ansWant" rows="2" maxlength="1000" placeholder="例如：叉车工 2 个，下周一早班 6 点到"></textarea>
       <div class="row" style="flex-wrap:nowrap">
         <div style="flex:1"><label>交给哪个客服去招 *</label><select id="ansCs"></select></div>
         <div style="flex:1"><label>招到截止</label><input id="ansDue" type="date"></div>
@@ -264,7 +270,8 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
     </div>
     <label style="display:flex;gap:.35rem;align-items:center;margin-top:.7rem"><input type="checkbox" id="rPer" style="width:auto" onchange="rPerChanged()"> 每个客户各生成一件</label>
     <div id="rPartnersWrap">
-      <div class="muted">不勾 = 所有在用的客户</div>
+      <div class="row" style="justify-content:space-between"><div class="muted">一个都不勾 = 所有客户（除已作废）</div>
+        <div class="row" style="gap:.3rem"><button type="button" class="btn btn-outline btn-sm" onclick="rPick('active')">只选合作中</button><button type="button" class="btn btn-outline btn-sm" onclick="rPick('all')">全选</button><button type="button" class="btn btn-outline btn-sm" onclick="rPick('none')">清空</button></div></div>
       <div class="picker" id="rPartners"></div>
     </div>
     <label style="display:flex;gap:.35rem;align-items:center"><input type="checkbox" id="rReplace" style="width:auto"> 下一轮生成时，上一轮还没做的记为「没做到」（适合每天问一次的事）</label>
@@ -342,6 +349,10 @@ const closedDay = t => (t.logs.filter(l => ['close', 'done', 'cancel', 'answer',
 const isLate = (t, day) => t.status === 'open' && t.due_date < (day || D.today);
 const started = t => t.start_date <= D.today;
 const WD = '日一二三四五六';
+// 客户状态: 跟合作公司管理一样 (合作中 / 待签约 / 已停止); 已作废的不列
+const P_ST = { active: ['合作中', '#166534', '#dcfce7'], pending: ['待签约', '#92400e', '#fef3c7'], stopped: ['已停止', '#4b5563', '#f3f4f6'] };
+const pLabel = p => p.name + (p.status && p.status !== 'active' ? ' · ' + P_ST[p.status][0] : '');
+function rPick(mode) { document.querySelectorAll('#rPartners input').forEach(x => x.checked = mode === 'all' ? true : mode === 'active' ? x.dataset.st === 'active' : false); }
 const userName = id => (D.users.find(u => u.id === id) || {}).name || '';
 
 async function load() {
@@ -357,7 +368,7 @@ async function load() {
   const fc = document.getElementById('fltCat'), fp = document.getElementById('fltPartner');
   const cv = fc.value, pv = fp.value;
   fc.innerHTML = '<option value="">全部类型</option>' + Object.entries(D.categories).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
-  fp.innerHTML = '<option value="">全部客户</option>' + D.partners.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  fp.innerHTML = '<option value="">全部客户</option>' + D.partners.map(p => `<option value="${p.id}">${esc(pLabel(p))}</option>`).join('');
   fc.value = cv; fp.value = pv;
   // 固定任务还没指定跟进人 → 提醒总监
   const noA = D.rules.filter(r => r.active && !r.assignee_id);
@@ -524,6 +535,7 @@ function taskCard(t) {
     </div>
     <div class="meta">${meta}</div>
     ${t.employees && t.employees.length ? `<div class="emps">${t.employees.map(e => `<span class="emp">👤 ${esc(e.name)}</span>`).join('')}</div>` : ''}
+    ${t.recruit_jobs && t.recruit_jobs.length ? `<div class="emps">${t.recruit_jobs.map(j => `<a class="emp" style="background:#ffedd5;color:#9a3412;text-decoration:none" href="/recruit" target="_blank">📢 ${esc(j.position)} #${j.id}</a>`).join('')}</div>` : ''}
     ${t.detail ? `<div style="font-size:.82rem;margin-top:4px;white-space:pre-wrap">${esc(t.detail)}</div>` : ''}
     <div class="last">${touched} ${lf ? `上次跟进 <b>${md(lf.day)}</b> ${esc(lf.by)}：${esc(lf.note || KIND[lf.kind])}${lf.next_date ? ` <span class="muted">（下次跟进 ${md(lf.next_date)}）</span>` : ''}` : '<span class="muted">还没有跟进记录</span>'}</div>
     <div class="row acts">${acts.join('')}${logs.length ? `<button class="btn btn-outline btn-sm" onclick="this.closest('.task').querySelector('.logs').classList.toggle('show')">🕘 记录 ${logs.length}</button>` : ''}</div>
@@ -554,7 +566,7 @@ function openEdit(id) {
   const t = id ? D.tasks.find(x => x.id === id) : null;
   document.getElementById('editTitle').textContent = t ? '修改要盯的工作' : '布置要盯的工作';
   document.getElementById('fAssignee').innerHTML = userOpts();
-  document.getElementById('fPartner').innerHTML = '<option value="">— 不针对某个客户 —</option>' + D.partners.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  document.getElementById('fPartner').innerHTML = '<option value="">— 不针对某个客户 —</option>' + D.partners.map(p => `<option value="${p.id}">${esc(pLabel(p))}</option>`).join('');
   CAT = t ? (t.category || 'other') : 'other'; renderCats();
   document.getElementById('fTitle').value = t ? t.title : '';
   TITLE_TOUCHED = !!t;
@@ -670,16 +682,32 @@ function openAns(id) {
   document.getElementById('ansCs').innerHTML = '<option value="">— 选客服 —</option>' + D.users.filter(u => u.role === 'cs' || u.role === 'staff').map(u => `<option value="${u.id}">${esc(u.name)}${ROLE[u.role] ? '（' + ROLE[u.role] + '）' : ''}</option>`).join('');
   if (D.users.filter(u => u.role === 'cs').length === 1) document.getElementById('ansCs').value = D.users.find(u => u.role === 'cs').id;
   document.getElementById('ansDue').value = addDays(D.today, 1);
+  document.getElementById('ansNewJob').href = '/recruit?new=1&warehouse=' + encodeURIComponent(t.partner_name || '');
+  document.getElementById('ansJobs').innerHTML = '';
   ansChanged();
   document.getElementById('ansModal').classList.add('show');
 }
-function ansChanged() { const v = (document.querySelector('input[name=need]:checked') || {}).value; document.getElementById('ansYes').style.display = v === 'yes' ? '' : 'none'; }
+const JOB_ST = { open: ['在招', '#166534', '#dcfce7'], filled: ['已招满', '#4b5563', '#f3f4f6'], closed: ['已关闭', '#4b5563', '#f3f4f6'] };
+async function loadAnsJobs() {
+  const t = D.tasks.find(x => x.id === ANS), box = document.getElementById('ansJobs');
+  const keep = new Set([...box.querySelectorAll('input:checked')].map(x => +x.value));
+  if (!t || !t.partner_id) { box.innerHTML = '<div class="muted" style="padding:.4rem .5rem">这件没关联客户，没法列招聘信息</div>'; return; }
+  box.innerHTML = '<div class="muted" style="padding:.4rem .5rem">加载中…</div>';
+  const j = await api('/api/followup/recruit-jobs?partner_id=' + t.partner_id);
+  if (j.error) { box.innerHTML = `<div class="muted" style="padding:.4rem .5rem;color:var(--red)">${esc(j.error)}</div>`; return; }
+  box.innerHTML = j.jobs.length ? j.jobs.map(x => { const [l, c, b] = JOB_ST[x.status] || JOB_ST.closed; return `<label><input type="checkbox" value="${x.id}" ${keep.has(x.id) ? 'checked' : ''}>
+      <b>${esc(x.position)}</b> <span class="tag" style="background:${b};color:${c}">${l}</span> <span class="muted">${esc(x.shifts || x.worker_pay || '')}${x.work_days ? ' · 周' + esc(x.work_days) : ''}</span></label>`; }).join('')
+    : '<div class="muted" style="padding:.5rem">这个客户在每日招工里还没有招聘信息 — 点上面「去每日招工发布新岗位」先发布</div>';
+}
+function ansChanged() { const v = (document.querySelector('input[name=need]:checked') || {}).value; document.getElementById('ansYes').style.display = v === 'yes' ? '' : 'none'; if (v === 'yes' && !document.getElementById('ansJobs').innerHTML) loadAnsJobs(); }
 async function saveAns(btn) {
   const need = (document.querySelector('input[name=need]:checked') || {}).value;
   if (!need) return toast('选一下客户怎么说', true);
+  const jobIds = [...document.querySelectorAll('#ansJobs input:checked')].map(x => +x.value);
+  if (need === 'yes' && !jobIds.length) return toast('从招聘信息里选一下客户要的岗位', true);
   btn.disabled = true;
   try {
-    const j = await api(`/api/followup/${ANS}/log`, { method: 'POST', body: { kind: 'answer', need, want: ansWant.value, recruit_assignee_id: ansCs.value, recruit_due: ansDue.value, note: ansNote.value } });
+    const j = await api(`/api/followup/${ANS}/log`, { method: 'POST', body: { kind: 'answer', need, want: ansWant.value, recruit_job_ids: jobIds, recruit_assignee_id: ansCs.value, recruit_due: ansDue.value, note: ansNote.value } });
     if (j.error) return toast(j.error, true);
     closeM('ansModal'); toast(need === 'yes' ? '已记下，已生成招人跟进并通知客服' : need === 'no' ? '已记下：暂时不要人' : '已记下：没联系上，继续跟');
     load();
@@ -695,7 +723,7 @@ function openRules() {
       <button class="btn btn-outline btn-sm" onclick="openRule(${r.id})">✏ 修改</button>
     </div>
     <div class="muted" style="margin-top:2px">${esc(D.categories[r.category] || '')} · 每周${r.weekdays.length === 7 ? '每天' : r.weekdays.map(w => WD[w]).join('、')} 生成 · ${r.due_days ? r.due_days + ' 天内完成' : '当天完成'}
-      · ${r.per_partner ? (r.partner_ids.length ? r.partner_ids.length + ' 个客户各一件' : '所有在用客户各一件') : '一件'}
+      · ${r.per_partner ? (r.partner_ids.length ? r.partner_ids.length + ' 个客户各一件' : '所有客户各一件（除已作废）') : '一件'}
       · 跟进：${r.assignee_id ? esc(userName(r.assignee_id)) : '<b style="color:var(--red)">未指定</b>'}</div>
   </div>`).join('') : '<div class="empty">还没有固定任务</div>';
   const a = D.auto || {};
@@ -728,7 +756,7 @@ function openRule(id) {
   document.getElementById('rAssignee').value = r.assignee_id || '';
   document.getElementById('rPri').value = r.priority || 'normal';
   document.getElementById('rPer').checked = !!r.per_partner;
-  document.getElementById('rPartners').innerHTML = D.partners.map(p => `<label><input type="checkbox" value="${p.id}" ${r.partner_ids.includes(p.id) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('') || '<div class="muted" style="padding:.4rem">没有在用的客户</div>';
+  document.getElementById('rPartners').innerHTML = D.partners.map(p => `<label><input type="checkbox" value="${p.id}" data-st="${p.status}" ${r.partner_ids.includes(p.id) ? 'checked' : ''}> ${esc(p.name)} ${P_ST[p.status] ? `<span class="tag" style="background:${P_ST[p.status][2]};color:${P_ST[p.status][1]}">${P_ST[p.status][0]}</span>` : ''}</label>`).join('') || '<div class="muted" style="padding:.4rem">没有客户</div>';
   document.getElementById('rReplace').checked = !!r.replace_open;
   document.getElementById('rActive').checked = !!r.active;
   document.getElementById('rDel').style.display = id ? '' : 'none';
