@@ -29,12 +29,22 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .stat .l{font-size:.76rem;color:var(--g500);font-weight:600}
 .layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(320px,1fr);gap:12px;margin-top:12px;align-items:start}
 .calCard{position:sticky;top:12px}
-.needs{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:8px;margin-top:8px}
-.nd{border:1px solid var(--g200);border-radius:9px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:#fff;min-width:0}
-.nd.late{border-color:#fecaca;background:#fffafa}
-.nd.touched{background:#f0fdf4;border-color:#bbf7d0}
-.nd .nm{font-weight:800;font-size:.88rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nd .sub{font-size:.72rem;color:var(--g500);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.needs{margin-top:8px;border:1px solid var(--g200);border-radius:9px;overflow:hidden}
+.nd{display:flex;align-items:center;gap:10px;padding:7px 10px;border-top:1px solid var(--g100);background:#fff;min-width:0}
+.nd:first-child{border-top:0}
+.nd:hover{background:#f8fbff}
+.nd.late{background:#fffafa}
+.nd.touched{background:#f0fdf4}
+.nd.sel{background:#fff7ed}
+.nd input[type=checkbox]{width:auto;flex:none}
+.nd .no{width:22px;flex:none;text-align:right;font-size:.72rem;color:var(--g400)}
+.nd .nm{font-weight:800;font-size:.88rem;width:230px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nd .sub{flex:1;min-width:0;font-size:.76rem;color:var(--g500);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nd .ops{display:flex;gap:.3rem;flex:none}
+.ndHead{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:6px;font-size:.8rem}
+.ndHead label{margin:0;display:flex;gap:.3rem;align-items:center;font-weight:600}
+.ndHead input{width:auto}
+@media (max-width:640px){.nd{flex-wrap:wrap}.nd .nm{width:auto;flex:1}.nd .sub{flex-basis:100%;order:5}}
 .intro{margin-top:.2rem}
 .intro summary{cursor:pointer;color:var(--g500);font-size:.78rem;list-style:none}
 .intro summary::-webkit-details-marker{display:none}
@@ -285,12 +295,33 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
       <div class="row" style="justify-content:space-between"><div class="muted">一个都不勾 = 所有客户（除已作废）</div>
         <div class="row" style="gap:.3rem"><button type="button" class="btn btn-outline btn-sm" onclick="rPick('active')">只选合作中</button><button type="button" class="btn btn-outline btn-sm" onclick="rPick('all')">全选</button><button type="button" class="btn btn-outline btn-sm" onclick="rPick('none')">清空</button></div></div>
       <div class="picker" id="rPartners"></div>
+      <div id="rExWrap" style="display:none;margin-top:.5rem">
+        <div class="muted">已经从这条去掉的公司（不生成）— 点「恢复」重新生成：</div>
+        <div class="emps" id="rEx"></div>
+      </div>
     </div>
     <label style="display:flex;gap:.35rem;align-items:center"><input type="checkbox" id="rReplace" style="width:auto"> 下一轮生成时，上一轮还没做的记为「没做到」（适合每天问一次的事）</label>
     <label style="display:flex;gap:.35rem;align-items:center"><input type="checkbox" id="rActive" style="width:auto" checked> 启用</label>
     <div class="row" style="justify-content:space-between;margin-top:.8rem">
       <button class="btn btn-red" id="rDel" onclick="delRule()">删除</button>
       <div class="row"><button class="btn btn-outline" onclick="closeM('ruleEdit')">取消</button><button class="btn btn-blue" onclick="saveRule(this)">保存</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- 去掉公司 (admin) -->
+<div class="modal" id="rmModal" onclick="if(event.target===this)closeM('rmModal')">
+  <div class="card">
+    <div style="font-weight:800;font-size:1.05rem">➖ 去掉这些公司</div>
+    <div class="emps" id="rmWho" style="margin-top:.5rem;max-height:160px;overflow:auto"></div>
+    <div style="margin-top:.7rem;display:flex;flex-direction:column;gap:.45rem">
+      <label style="margin:0;display:flex;gap:.4rem;align-items:flex-start;font-weight:600"><input type="radio" name="rmScope" value="today" style="width:auto;margin-top:3px"><span>只去掉今天<br><span class="muted" style="font-weight:400">今天不用问 / 不用催，明天照常生成</span></span></label>
+      <label id="rmRuleOpt" style="margin:0;display:flex;gap:.4rem;align-items:flex-start;font-weight:600"><input type="radio" name="rmScope" value="rule" style="width:auto;margin-top:3px"><span>以后都不生成<br><span class="muted" style="font-weight:400"><span id="rmRuleName"></span>以后不给这些公司生成。其他固定任务照常。在「🔁 固定任务 → 修改」里可以恢复</span></span></label>
+      <label style="margin:0;display:flex;gap:.4rem;align-items:flex-start;font-weight:600"><input type="radio" name="rmScope" value="hide" style="width:auto;margin-top:3px"><span>整个每日督办都不显示<br><span class="muted" style="font-weight:400">所有固定任务、核对工时都不给它们生成，汇报里也不列。在「🙈 不显示的公司」里可以恢复</span></span></label>
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:.9rem">
+      <button class="btn btn-outline" onclick="closeM('rmModal')">取消</button>
+      <button class="btn btn-red" onclick="saveRemove(this)">去掉</button>
     </div>
   </div>
 </div>
@@ -517,16 +548,52 @@ function renderPanel() {
   } else html += list.length ? list.map(taskCard).join('') : '<div class="empty">没有</div>';
   panel.innerHTML = html;
 }
+// 选中准备去掉的 (admin)
+const NSEL = new Set();
 function needsBox(list) {
   const done = list.filter(t => t.touched_today).length;
+  const adm = D.can_hide;
+  for (const id of [...NSEL]) if (!list.some(t => t.id === id)) NSEL.delete(id);
+  const allOn = adm && list.length && list.every(t => NSEL.has(t.id));
   return `<div class="task" style="border-left-color:var(--teal)">
     <div class="row" style="justify-content:space-between"><div class="t">🙋 今天问客户还要不要人（${list.length} 家没回复${done ? ' · 今天已联系 ' + done : ''}）</div>
       <span class="muted">问到了点「客户怎么说」；要人的会自动交给客服去招</span></div>
-    <div class="needs">${list.map(t => `<div class="nd ${isLate(t) ? 'late' : t.touched_today ? 'touched' : ''}">
-      <div style="min-width:0"><div class="nm" title="${esc(t.partner_name || t.title)}">${esc(t.partner_name || t.title)}</div>
-        <div class="sub" title="${esc(t.last_follow && t.touched_today ? t.last_follow.note : '')}">${esc(t.assignee_name || '未指定跟进人')}${isLate(t) ? ' · <span style="color:var(--red)">逾期</span>' : ''}${t.last_follow && t.touched_today ? ' · ' + esc(t.last_follow.note) : ''}</div></div>
-      <div class="row" style="flex-wrap:nowrap;gap:.3rem"><button class="btn btn-teal btn-sm" style="flex:1;justify-content:center" onclick="openAns(${t.id})">🙋 客户怎么说</button><button class="btn btn-outline btn-sm" title="记录跟进" onclick="openLog(${t.id},'follow')">📣</button></div></div>`).join('')}</div>
+    ${adm ? `<div class="ndHead"><label><input type="checkbox" ${allOn ? 'checked' : ''} onchange="nSelAll(this.checked)"> 全选</label>
+      <button class="btn btn-red btn-sm" id="nRemoveBtn" ${NSEL.size ? '' : 'disabled'} onclick="openRemove([...NSEL])">➖ 去掉选中的${NSEL.size ? '（' + NSEL.size + '）' : ''}</button>
+      <span class="muted">不用问的公司勾上去掉，可以只去掉今天，也可以以后都不生成</span></div>` : ''}
+    <div class="needs">${list.map((t, i) => `<div class="nd ${NSEL.has(t.id) ? 'sel' : isLate(t) ? 'late' : t.touched_today ? 'touched' : ''}">
+      ${adm ? `<input type="checkbox" ${NSEL.has(t.id) ? 'checked' : ''} onchange="nSel(${t.id}, this.checked)">` : `<span class="no">${i + 1}</span>`}
+      <div class="nm" title="${esc(t.partner_name || t.title)}">${esc(t.partner_name || t.title)}</div>
+      <div class="sub" title="${esc(t.last_follow && t.touched_today ? t.last_follow.note : '')}">${esc(t.assignee_name || '未指定跟进人')}${isLate(t) ? ' · <span style="color:var(--red)">逾期</span>' : ''}${t.last_follow && t.touched_today ? ' · ' + esc(t.last_follow.note) : ''}</div>
+      <div class="ops"><button class="btn btn-teal btn-sm" onclick="openAns(${t.id})">🙋 客户怎么说</button><button class="btn btn-outline btn-sm" title="记录跟进" onclick="openLog(${t.id},'follow')">📣</button>${adm ? `<button class="btn btn-outline btn-sm" title="去掉这家" onclick="openRemove([${t.id}])">✕</button>` : ''}</div></div>`).join('')}</div>
   </div>`;
+}
+function nSel(id, on) { on ? NSEL.add(id) : NSEL.delete(id); renderPanel(); }
+function nSelAll(on) { const needs = filt(tabList(TAB)).filter(t => t.category === 'client_needs'); needs.forEach(t => on ? NSEL.add(t.id) : NSEL.delete(t.id)); renderPanel(); }
+// ── admin: 从批量生成的里去掉公司 ──
+let RM_IDS = [];
+function openRemove(ids) {
+  RM_IDS = ids.filter(id => D.tasks.some(t => t.id === id));
+  if (!RM_IDS.length) return toast('先勾上要去掉的公司', true);
+  const ts = RM_IDS.map(id => D.tasks.find(t => t.id === id));
+  const rules = [...new Set(ts.map(t => t.rule_id).filter(Boolean))].map(id => (D.rules.find(r => r.id === id) || {}).title).filter(Boolean);
+  document.getElementById('rmWho').innerHTML = ts.map(t => `<span class="emp">🏢 ${esc(t.partner_name || t.title)}</span>`).join('');
+  document.getElementById('rmRuleName').textContent = rules.length ? '「' + rules.join('」「') + '」' : '这条固定任务';
+  document.getElementById('rmRuleOpt').style.display = ts.some(t => t.rule_id && t.partner_id) ? '' : 'none';
+  document.querySelector('input[name=rmScope][value=today]').checked = true;
+  document.getElementById('rmModal').classList.add('show');
+}
+async function saveRemove(btn) {
+  const scope = (document.querySelector('input[name=rmScope]:checked') || {}).value || 'today';
+  btn.disabled = true;
+  try {
+    const j = await api('/api/followup/remove', { method: 'POST', body: { task_ids: RM_IDS, scope } });
+    if (j.error) return toast(j.error, true);
+    RM_IDS.forEach(id => NSEL.delete(id));
+    closeM('rmModal');
+    toast(`已去掉 ${RM_IDS.length} 家${{ today: '（只是今天）', rule: '，以后不再生成', hide: '，以后都不显示' }[scope]}`);
+    await load();
+  } finally { btn.disabled = false; }
 }
 function timeOf(l) {
   const d = new Date(String(l.created_at).replace(' ', 'T') + (String(l.created_at).includes('Z') ? '' : 'Z'));
@@ -558,6 +625,7 @@ function taskCard(t) {
   if (D.boss) {
     acts.push(`<button class="btn btn-outline btn-sm" onclick="openEdit(${t.id})">✏ 修改</button>`);
     if (['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openLog(${t.id},'cancel')">✗ 取消</button>`);
+    if (D.can_hide && t.rule_id && t.partner_id && ['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openRemove([${t.id}])">➖ 去掉这家</button>`);
     acts.push(`<button class="btn btn-red btn-sm" onclick="delTask(${t.id})">🗑</button>`);
   }
   const logs = t.logs.slice().reverse();
@@ -758,7 +826,7 @@ function openRules() {
       <button class="btn btn-outline btn-sm" onclick="openRule(${r.id})">✏ 修改</button>
     </div>
     <div class="muted" style="margin-top:2px">${esc(D.categories[r.category] || '')} · 每周${r.weekdays.length === 7 ? '每天' : r.weekdays.map(w => WD[w]).join('、')} 生成 · ${r.due_days ? r.due_days + ' 天内完成' : '当天完成'}
-      · ${r.per_partner ? (r.partner_ids.length ? r.partner_ids.length + ' 个客户各一件' : '所有客户各一件（除已作废）') : '一件'}
+      · ${r.per_partner ? (r.partner_ids.length ? r.partner_ids.length + ' 个客户各一件' : '所有客户各一件（除已作废）') + (r.exclude_ids && r.exclude_ids.length ? `，去掉了 ${r.exclude_ids.length} 家` : '') : '一件'}
       · 跟进：${r.assignee_id ? esc(userName(r.assignee_id)) : '<b style="color:var(--red)">未指定</b>'}</div>
   </div>`).join('') : '<div class="empty">还没有固定任务</div>';
   const a = D.auto || {};
@@ -792,17 +860,23 @@ function openRule(id) {
   document.getElementById('rPri').value = r.priority || 'normal';
   document.getElementById('rPer').checked = !!r.per_partner;
   document.getElementById('rPartners').innerHTML = D.partners.map(p => `<label><input type="checkbox" value="${p.id}" data-st="${p.status}" ${r.partner_ids.includes(p.id) ? 'checked' : ''}> ${esc(p.name)} ${P_ST[p.status] ? `<span class="tag" style="background:${P_ST[p.status][2]};color:${P_ST[p.status][1]}">${P_ST[p.status][0]}</span>` : ''}</label>`).join('') || '<div class="muted" style="padding:.4rem">没有客户</div>';
+  REX = new Set(r.exclude_ids || []); renderRex();
   document.getElementById('rReplace').checked = !!r.replace_open;
   document.getElementById('rActive').checked = !!r.active;
   document.getElementById('rDel').style.display = id ? '' : 'none';
   rPerChanged();
   document.getElementById('ruleEdit').classList.add('show');
 }
+let REX = new Set();
+function renderRex() {
+  document.getElementById('rExWrap').style.display = REX.size ? '' : 'none';
+  document.getElementById('rEx').innerHTML = [...REX].map(id => `<span class="emp">🏢 ${esc((D.partners.find(p => p.id === id) || {}).name || '#' + id)} <a href="javascript:void 0" onclick="REX.delete(${id});renderRex()" style="color:var(--blue);margin-left:4px">恢复</a></span>`).join('');
+}
 function rPerChanged() { document.getElementById('rPartnersWrap').style.display = document.getElementById('rPer').checked ? '' : 'none'; }
 async function saveRule(btn) {
   const body = { title: rTitle.value, category: rCat.value, detail: rDetail.value, assignee_id: rAssignee.value, priority: rPri.value, due_days: +rDue.value,
     weekdays: [...document.querySelectorAll('#rDays input:checked')].map(x => +x.value), per_partner: rPer.checked,
-    partner_ids: rPer.checked ? [...document.querySelectorAll('#rPartners input:checked')].map(x => +x.value) : [], replace_open: rReplace.checked, active: rActive.checked };
+    partner_ids: rPer.checked ? [...document.querySelectorAll('#rPartners input:checked')].map(x => +x.value) : [], replace_open: rReplace.checked, active: rActive.checked, exclude_ids: [...REX] };
   btn.disabled = true;
   try {
     const j = await api(RULE_ID ? '/api/followup/rules/' + RULE_ID : '/api/followup/rules', { method: RULE_ID ? 'PUT' : 'POST', body });

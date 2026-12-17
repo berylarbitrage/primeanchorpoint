@@ -10854,6 +10854,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS followup_rules (
   active INTEGER DEFAULT 1,
   created_by_name TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now'))
 )`);
+// admin 在批量生成的列表里「去掉」的公司: 这条固定任务以后不给它们生成
+try { db.exec(`ALTER TABLE followup_rules ADD COLUMN exclude_ids TEXT DEFAULT ''`); } catch (e) {}
 // 第一次上线时放好两条固定任务: 每周一催工时表 + 卸柜表格 (周二前交齐); 每天问每个客户还要不要人
 try {
   if (!db.prepare("SELECT 1 FROM app_settings WHERE key='followup_rules_seeded'").get()) {
@@ -11030,7 +11032,7 @@ function _fuInsert(v, by, extra = {}) {
 // ── 固定任务 (每周几自动生成) ──
 function _fuRules() {
   return db.prepare('SELECT * FROM followup_rules ORDER BY active DESC, id').all().map(r => ({ ...r,
-    partner_ids: String(r.partner_ids || '').split(',').map(Number).filter(Boolean), weekdays: String(r.weekdays || '').split(',').map(Number).filter(n => n >= 0 && n <= 6) }));
+    partner_ids: String(r.partner_ids || '').split(',').map(Number).filter(Boolean), exclude_ids: String(r.exclude_ids || '').split(',').map(Number).filter(Boolean), weekdays: String(r.weekdays || '').split(',').map(Number).filter(n => n >= 0 && n <= 6) }));
 }
 // 生成某天的固定任务; 用 gen_key 去重, 重复调用不会多生成。没完成的上一轮: 每天问的那种 (replace_open) 记为「没做到」, 其他的照常留着继续催
 function _fuGenerate(day = _fuToday()) {
@@ -11039,7 +11041,7 @@ function _fuGenerate(day = _fuToday()) {
   for (const r of _fuRules()) {
     if (!r.active || !r.weekdays.includes(dow)) continue;
     const hidden = _fuHidden();
-    const targets = r.per_partner ? _fuPartners().filter(p => !hidden.has(p.id) && (!r.partner_ids.length || r.partner_ids.includes(p.id))) : [null];
+    const targets = r.per_partner ? _fuPartners().filter(p => !hidden.has(p.id) && !r.exclude_ids.includes(p.id) && (!r.partner_ids.length || r.partner_ids.includes(p.id))) : [null];
     for (const p of targets) {
       const key = `r${r.id}-${day}-${p ? p.id : 0}`;
       if (db.prepare('SELECT 1 FROM followup_tasks WHERE gen_key=?').get(key)) continue;
@@ -11089,6 +11091,8 @@ app.put('/api/followup/rules/:id', requireAdmin, (req, res) => {
   const v = _fuRuleBody(req); if (v.error) return res.status(400).json(v);
   db.prepare(`UPDATE followup_rules SET title=?, category=?, detail=?, owner=?, assignee_id=?, priority=?, weekdays=?, due_days=?, per_partner=?, partner_ids=?, replace_open=?, active=? WHERE id=?`)
     .run(v.title, v.category, v.detail, v.owner, v.aid, v.priority, v.weekdays, v.due_days, v.per_partner, v.partner_ids, v.replace_open, v.active, req.params.id);
+  // 去掉的公司: 只有传了才改 (在固定任务里「恢复」)
+  if (Array.isArray((req.body || {}).exclude_ids)) db.prepare('UPDATE followup_rules SET exclude_ids=? WHERE id=?').run([...new Set(req.body.exclude_ids.map(Number).filter(Boolean))].join(','), req.params.id);
   // 今天已经生成、还没人动过的, 跟着换跟进人
   db.prepare(`UPDATE followup_tasks SET assignee_id=? WHERE rule_id=? AND status='open' AND start_date=? AND COALESCE(assignee_id,0)!=COALESCE(?,0)`).run(v.aid, req.params.id, _fuToday(), v.aid);
   _fuGenerate();
@@ -11352,6 +11356,51 @@ app.post('/api/followup/hidden-partners', requireAdmin, (req, res) => {
   }
   auditLog('followup_hidden_partners', req, { details: { ids, added, cancelled } });
   res.json({ success: true, hidden_partners: ids, cancelled });
+});
+
+// admin 在批量生成的那批里去掉几家公司 (可多选):
+//   today = 只把这几件取消, 明天照常生成; rule = 这条固定任务以后都不给它们生成; hide = 整个每日督办都不显示这几家
+app.post('/api/followup/remove', requireAdmin, (req, res) => {
+  if (req.userRole !== 'admin') return res.status(403).json({ error: '只有 admin 能去掉公司' });
+  const b = req.body || {};
+  const scope = ['today', 'rule', 'hide'].includes(b.scope) ? b.scope : 'today';
+  const ids = [...new Set((Array.isArray(b.task_ids) ? b.task_ids : []).map(Number).filter(Boolean))].slice(0, 500);
+  if (!ids.length) return res.status(400).json({ error: '先勾上要去掉的公司' });
+  const tasks = db.prepare(`SELECT * FROM followup_tasks WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids);
+  const now = new Date().toISOString(), name = _calName(req);
+  const why = { today: '今天去掉（明天照常生成）', rule: '从这条固定任务里去掉，以后不再给这家生成', hide: '这家公司设成了不显示' }[scope];
+  let cancelled = 0;
+  const ruleEx = {}, hidePids = new Set();
+  for (const t of tasks) {
+    if (['open', 'done'].includes(t.status)) {
+      db.prepare("UPDATE followup_tasks SET status='cancelled', closed_at=?, closed_by=? WHERE id=?").run(now, name, t.id);
+      _fuLog(t.id, 'cancel', why, req);
+      cancelled++;
+    }
+    if (scope === 'rule' && t.rule_id && t.partner_id) (ruleEx[t.rule_id] = ruleEx[t.rule_id] || new Set()).add(t.partner_id);
+    if (scope === 'hide' && t.partner_id) hidePids.add(t.partner_id);
+  }
+  for (const [rid, set] of Object.entries(ruleEx)) {
+    const r = db.prepare('SELECT exclude_ids FROM followup_rules WHERE id=?').get(rid);
+    if (!r) continue;
+    const ex = new Set(String(r.exclude_ids || '').split(',').map(Number).filter(Boolean));
+    set.forEach(id => ex.add(id));
+    db.prepare('UPDATE followup_rules SET exclude_ids=? WHERE id=?').run([...ex].join(','), rid);
+  }
+  if (hidePids.size) {
+    const hid = _fuHidden();
+    hidePids.forEach(id => hid.add(id));
+    db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_hidden_partners', ?)").run([...hid].join(','));
+    // 跟「不显示的公司」一样: 它们还开着的自动生成的工作也取消
+    const rows = db.prepare(`SELECT id FROM followup_tasks WHERE status='open' AND rule_id IS NOT NULL AND partner_id IN (${[...hidePids].map(() => '?').join(',')})`).all(...hidePids);
+    for (const r of rows) {
+      db.prepare("UPDATE followup_tasks SET status='cancelled', closed_at=?, closed_by=? WHERE id=?").run(now, name, r.id);
+      _fuLog(r.id, 'cancel', why + '，自动取消', req);
+      cancelled++;
+    }
+  }
+  auditLog('followup_remove', req, { details: { scope, task_ids: ids, cancelled } });
+  res.json({ success: true, cancelled, scope });
 });
 
 // ── 每日汇报邮件 ──
