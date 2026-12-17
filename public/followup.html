@@ -228,6 +228,21 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
   </div>
 </div>
 
+<!-- 备注 + 历史 (问客户要不要人那一行的 📝) -->
+<div class="modal" id="noteModal" onclick="if(event.target===this)closeM('noteModal')">
+  <div class="card">
+    <div style="font-weight:800;font-size:1.05rem">📝 备注 · 历史记录</div>
+    <div class="muted" id="noteTask" style="margin-top:.2rem"></div>
+    <label>备注</label><textarea id="noteText" rows="3" maxlength="2000" placeholder="例如：打了电话没人接 / 客户说下午回复 / 联系的是谁…"></textarea>
+    <div class="row" style="justify-content:flex-end;margin-top:.5rem">
+      <button class="btn btn-outline" onclick="closeM('noteModal')">关闭</button>
+      <button class="btn btn-blue" onclick="saveNote(this)">保存备注</button>
+    </div>
+    <div style="font-weight:700;font-size:.86rem;margin:.8rem 0 .3rem">历史记录</div>
+    <div id="noteHist" style="max-height:300px;overflow:auto"></div>
+  </div>
+</div>
+
 <!-- 确认弹窗 (不要人 / 招聘完成) -->
 <div class="modal" id="cfmModal" onclick="if(event.target===this)cfmDone(false)">
   <div class="card" style="max-width:440px">
@@ -244,12 +259,10 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 <!-- 客户回复: 还要不要人 -->
 <div class="modal" id="ansModal" onclick="if(event.target===this)closeM('ansModal')">
   <div class="card">
-    <div style="font-weight:800;font-size:1.05rem" id="ansHead">🙋 客户怎么说</div>
+    <div style="font-weight:800;font-size:1.05rem" id="ansHead">🙋 客户要人 — 安排招聘</div>
     <div class="muted" id="ansTask" style="margin-top:.2rem"></div>
-    <div class="kinds" id="ansKinds" style="margin-top:.7rem">
-      <label><input type="radio" name="need" value="yes" onchange="ansChanged()"> 🙋 要人</label>
-      <label><input type="radio" name="need" value="no" onchange="ansChanged()"> 暂时不要</label>
-      <label><input type="radio" name="need" value="unreached" onchange="ansChanged()"> 📵 没联系上</label>
+    <div class="kinds" id="ansKinds" style="display:none">
+      <label><input type="radio" name="need" value="yes" onchange="ansChanged()" checked> 🙋 要人</label>
     </div>
     <div id="ansYes">
       <div class="row" style="justify-content:space-between;margin-top:.55rem">
@@ -638,7 +651,7 @@ function needsBox(list) {
       `<button class="btn btn-amber btn-sm" title="客户没回复，又催了一次（自动记时间）" onclick="quickNudge(${t.id}, this)">📣 催了${x.nudges.length ? ' ' + x.nudges.length : ''}</button>`);
     if (rc && rc.status === 'open') ops.push(`<button class="btn btn-green btn-sm" onclick="hireDone(${rc.id})">✅ 招聘完成</button>`);
     if (D.boss && rc && rc.status === 'done') ops.push(`<button class="btn btn-green btn-sm" onclick="hireDone(${rc.id})">✅ 确认招聘完成</button>`);
-    ops.push(`<button class="btn btn-outline btn-sm" title="记录跟进（写备注）" onclick="openLog(${t.id},'follow')">📝</button>`);
+    ops.push(`<button class="btn btn-outline btn-sm" title="备注 / 历史记录" onclick="openNote(${t.id})">📝${t.logs.filter(l => l.kind !== 'create').length ? ' ' + t.logs.filter(l => l.kind !== 'create').length : ''}</button>`);
     if (adm && t.status === 'open') ops.push(`<button class="btn btn-outline btn-sm" title="去掉这家" onclick="openRemove([${t.id}])">✕</button>`);
     return `<div class="nd st-${st} ${adm ? 'adm' : ''} ${NSEL.has(t.id) ? 'sel' : ''} ${due(x) ? 'due' : ''}" style="--bg:${bg};--fg:${fg}">
       ${adm ? (t.status === 'open' ? `<input type="checkbox" ${NSEL.has(t.id) ? 'checked' : ''} onchange="nSel(${t.id}, this.checked)">` : '<span style="width:13px;flex:none"></span>') : ''}
@@ -657,6 +670,29 @@ function needsBox(list) {
       ${adm && needsRule() ? `<button class="btn btn-blue btn-sm" onclick="openDaily()">⚙ 每天问哪些公司（${needsRule().partner_ids.length ? needsRule().partner_ids.length + ' 家' : '全部'}）</button>` : ''}</div>
     <div class="needs">${rows}</div>
   </div>`;
+}
+let NOTE_ID = 0;
+function openNote(id) {
+  NOTE_ID = id;
+  const t = D.tasks.find(x => x.id === id);
+  document.getElementById('noteTask').textContent = t.partner_name || t.title;
+  document.getElementById('noteText').value = '';
+  // 这家公司的: 今天这件 + 由它生成的招人跟进
+  const rel = D.tasks.filter(x => x.id === id || x.parent_id === id);
+  const logs = rel.flatMap(x => x.logs.map(l => ({ ...l, sub: x.id !== id ? '招人' : '' }))).filter(l => l.kind !== 'create' || l.sub).sort((a, b) => logTime(b) - logTime(a));
+  document.getElementById('noteHist').innerHTML = logs.length ? logs.map(l => `<div class="log"><b>${esc(KIND[l.kind] || l.kind)}</b>${l.sub ? ' <span class="tag" style="background:#ffedd5;color:#9a3412">招人</span>' : ''} ${md(l.day)} ${esc(timeOf(l))} · ${esc(l.by_name)}${l.note ? '：' + esc(l.note) : ''}</div>`).join('') : '<div class="empty">还没有记录</div>';
+  document.getElementById('noteModal').classList.add('show');
+  setTimeout(() => document.getElementById('noteText').focus(), 50);
+}
+async function saveNote(btn) {
+  const note = document.getElementById('noteText').value.trim();
+  if (!note) return toast('写一下备注', true);
+  btn.disabled = true;
+  try {
+    const j = await api(`/api/followup/${NOTE_ID}/log`, { method: 'POST', body: { kind: 'note', note } });
+    if (j.error) return toast(j.error, true);
+    toast('备注已保存'); await load(); openNote(NOTE_ID);
+  } finally { btn.disabled = false; }
 }
 async function quickNudge(id, btn) {
   btn.disabled = true;
@@ -789,8 +825,8 @@ function taskCard(t) {
   const touched = t.status === 'open' && started(t) ? (t.touched_today ? '<span class="tag" style="background:#dcfce7;color:#166534">✓ 今天已跟进</span>' : '<span class="tag" style="background:#ffedd5;color:#9a3412">今天还没跟进</span>') : '';
   const lf = t.last_follow;
   const acts = [];
-  if (t.status === 'open' && t.category === 'client_needs') acts.push(`<button class="btn btn-teal btn-sm" onclick="openAns(${t.id})">🙋 客户怎么说</button>`);
-  if (['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-blue btn-sm" onclick="openLog(${t.id},'follow')">📣 记录跟进</button>`);
+  if (t.status === 'open' && t.category === 'client_needs') acts.push(`<button class="btn btn-teal btn-sm" onclick="openAns(${t.id},'yes')">🙋 要人</button>`, `<button class="btn btn-outline btn-sm" onclick="quickNo(${t.id})">🙅 不要</button>`, `<button class="btn btn-amber btn-sm" onclick="quickNudge(${t.id}, this)">📣 催了</button>`);
+  if (['open', 'done'].includes(t.status)) acts.push(t.category === 'client_needs' ? `<button class="btn btn-outline btn-sm" onclick="openNote(${t.id})">📝 备注</button>` : `<button class="btn btn-blue btn-sm" onclick="openLog(${t.id},'follow')">📣 记录跟进</button>`);
   if (t.status === 'open' && t.category !== 'client_needs') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ ${D.boss ? '完成' : '报完成'}</button>`);
   if (t.status === 'open' && (D.boss || t.assignee_id === D.me)) acts.push(`<button class="btn btn-amber btn-sm" onclick="openLog(${t.id},'rollover')">⏭ 顺延</button>`);
   if (D.boss && t.status === 'done') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'close')">✅ 确认完成</button>`, `<button class="btn btn-red btn-sm" onclick="openLog(${t.id},'reopen')">↩ 退回继续跟</button>`);
@@ -953,17 +989,14 @@ function openAns(id, preset) {
   ANS = id;
   const t = D.tasks.find(x => x.id === id);
   document.getElementById('ansTask').textContent = t.partner_name || t.title;
-  document.querySelectorAll('input[name=need]').forEach(r => r.checked = false);
   document.getElementById('ansWant').value = ''; document.getElementById('ansNote').value = '';
   document.getElementById('ansCs').innerHTML = '<option value="">— 选客服 —</option>' + D.users.filter(u => u.role === 'cs' || u.role === 'staff').map(u => `<option value="${u.id}">${esc(u.name)}${ROLE[u.role] ? '（' + ROLE[u.role] + '）' : ''}</option>`).join('');
   if (D.users.filter(u => u.role === 'cs').length === 1) document.getElementById('ansCs').value = D.users.find(u => u.role === 'cs').id;
   document.getElementById('ansDue').value = addDays(D.today, 1);
   document.getElementById('ansNewJob').href = '/recruit?new=1&warehouse=' + encodeURIComponent(t.partner_name || '');
   document.getElementById('ansJobs').innerHTML = '';
-  if (preset) document.querySelector(`input[name=need][value=${preset}]`).checked = true;
-  // 从行上点「要人」进来: 只做要人这件事 — ① 定招聘广告 ② 选招聘负责人
-  document.getElementById('ansKinds').style.display = preset === 'yes' ? 'none' : '';
-  document.getElementById('ansHead').textContent = preset === 'yes' ? '🙋 客户要人 — 安排招聘' : '🙋 客户怎么说';
+  // 只做要人这件事 — ① 定招聘广告 ② 选招聘负责人 (不要 / 催了 在行上一键点)
+  document.querySelector('input[name=need][value=yes]').checked = true;
   ansChanged();
   document.getElementById('ansModal').classList.add('show');
 }
