@@ -9555,6 +9555,11 @@ function _isChangeRequest(req) {
   if (req.userRole === 'admin' && p.startsWith('/api/acct/onboarding')) return false;
   if (_isReferralWork(req, p)) return false;
   if (_isCnPayWork(req, p)) return false;
+  // 每日招工 (/recruit): 生成工头版文案只是拼文字 (POST 是为了带工资), 什么都不改;
+  // 「✓ 还在招」每日核对只记今天核对过, 不改职位内容 —— 这两样直接放行。新发布 / 编辑 / 改状态仍要审核
+  if (req.method === 'POST' && /^\/api\/admin\/recruit-jobs\/\d+\/share-text-foreman$/.test(p)) return false;
+  if (req.method === 'PATCH' && /^\/api\/admin\/recruit-jobs\/\d+$/.test(p) && req.body
+    && req.body.action === 'check' && Object.keys(req.body).length === 1) return false;
   // 打开银行交易标注: 这个 POST 是「找到或新建」, 已经有标注时只是读出来、什么都不改 ——
   // 总监要能直接看会计 / 客服写的标注和备注, 不能被拦去等审批 (还没有标注时新建照样要审批)
   if (req.method === 'POST' && p === '/api/plaid/annotations') {
@@ -10804,6 +10809,14 @@ function _canDecide(req, c) {
 }
 app.get('/api/approvals', requireAdmin, (req, res) => {
   if (!_approverOk(req) && !_isDirector(req)) return res.status(403).json({ error: '只有 director / staff / admin 能审批' });
+  // ?count=1: 后台菜单角标用, 只数「我能审、不是我自己提交」的待审批
+  if (req.query.count) {
+    try {
+      const n = db.prepare("SELECT user_id, path FROM pending_changes WHERE status='pending'").all()
+        .filter(r => r.user_id !== req.userId && _canDecide(req, r)).length;
+      return res.json({ pending: n });
+    } catch (e) { return res.status(500).json({ error: e.message }); }
+  }
   try {
     _wobCloseNoopChanges();
     const rows = db.prepare(`SELECT p.id, p.user_id, p.username, p.display_name, p.method, p.path, p.referer, p.content_type, p.body, p.size, p.status, p.note,
@@ -32588,6 +32601,29 @@ function _recruitMissing(j) {
   if (Number(j.interview_required) === 1 && !t(j.interview_notes)) return '请填写面试要求';
   return '';
 }
+// 每日招工里等审核的修改 (客服提交的新发布 / 编辑 / 改状态): 在 /recruit 页上直接显示
+// mine = 我自己提交、还在等的; review = 我能审的 (director / admin, 见 _canDecide)。同意 / 拒绝走 POST /api/approvals/:id
+app.get('/api/admin/recruit-pending', requireAdmin, (req, res) => {
+  try {
+    const rows = db.prepare(`SELECT p.id, p.user_id, p.username, p.display_name, p.method, p.path, p.body, p.created_at
+      FROM pending_changes p WHERE p.status='pending' AND p.path LIKE '/api/admin/recruit-jobs%' ORDER BY p.id`).all();
+    const canReview = _approverOk(req) || _isDirector(req);
+    const jobQ = db.prepare('SELECT id, warehouse, position, status FROM recruit_jobs WHERE id=?');
+    const shape = r => {
+      let body = {}; try { body = JSON.parse(r.body || '{}'); } catch (_) {}
+      const m = String(r.path).match(/^\/api\/admin\/recruit-jobs\/(\d+)/);
+      const job = m ? jobQ.get(Number(m[1])) : null;
+      const kind = r.method === 'POST' && !m ? 'new' : r.method === 'DELETE' ? 'delete'
+        : body.status ? 'status' : body.action === 'check' ? 'check' : 'edit';
+      return { id: r.id, by: r.display_name || r.username, method: r.method, kind, created_at: r.created_at, body, job: job || null, job_id: m ? Number(m[1]) : null };
+    };
+    res.json({
+      can_review: canReview,
+      mine: rows.filter(r => r.user_id === req.userId).map(shape),
+      review: canReview ? rows.filter(r => r.user_id !== req.userId && _canDecide(req, r)).map(shape) : []
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.post('/api/admin/recruit-jobs', requireAdmin, (req, res) => {
   try {
     const miss = _recruitMissing(req.body || {});
