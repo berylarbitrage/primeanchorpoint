@@ -10840,7 +10840,7 @@ for (const c of [`category TEXT DEFAULT 'other'`, `partner_id INTEGER`, `partner
   `rule_id INTEGER`, `gen_key TEXT`, `parent_id INTEGER`,
   `recruit_jobs TEXT DEFAULT '[]'`,   // 客服招人: 关联的招聘信息 (recruit_jobs) [{id, position, warehouse}]
   `need TEXT DEFAULT ''`,             // 问客户要不要人: 客户的回答 yes 要人 / no 不要 (整行按这个变色)
-  `cash_stage TEXT DEFAULT ''`, `cash_amount REAL`, `cash_withdrawn REAL`,   // 取现金: 进行到哪一步、会计定的金额、实际取了多少
+  `cash_stage TEXT DEFAULT ''`, `cash_amount REAL`, `cash_withdrawn REAL`, `cash_when TEXT DEFAULT ''`, `cash_next TEXT DEFAULT ''`,   // 取现金: 进行到哪一步、会计定的金额、实际取了多少
   `ref_ids TEXT DEFAULT '[]'`]) {     // 客服招人: 手动关联的介绍记录 (referrals.id); 招聘信息上已关联的 (recruit_job_id) 自动算上
   try { db.exec(`ALTER TABLE followup_tasks ADD COLUMN ${c}`); } catch (e) {}
 }
@@ -10880,7 +10880,7 @@ const _FU_PRI = { high: '紧急', normal: '普通', low: '不急' };
 const _FU_FOLLOW = ['nudge', 'check', 'note', 'done', 'answer', 'cash'];
 const _FU_CATS = { timesheet: '📋 催工时表 / 卸柜表', verify_hours: '🔍 和员工核对工时', payroll: '💰 给员工发工资', cash: '💵 取现金', client_needs: '🙋 问客户要不要人', recruit: '📢 客服招人', other: '📌 其他' };
 // 取现金: ① 先确定能不能取 → ② 能取了会计确定金额 → ③ 去取现金 → ④ 发工资, 发完才算结束
-const _FU_CASH = { check: '① 确定能不能取', amount: '② 等会计确定金额', withdraw: '③ 去取现金', pay: '④ 发工资中' };
+const _FU_CASH = { check: '① 问能不能取现金', amount: '② 等会计确定金额', confirm: '③ 问能不能取这么多', schedule: '④ 约取现金时间', withdraw: '⑤ 去取现金', pay: '⑥ 跟发工资' };
 const _fuCashStage = t => (t.cash_stage && _FU_CASH[t.cash_stage]) ? t.cash_stage : 'check';
 const _fuMoney = n => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // 会计账号: 只看「取现金」的工作, 只能确定金额 / 写备注
@@ -10953,7 +10953,12 @@ function _fuTaskRows(where = '', ...args) {
     try { t.employees = JSON.parse(t.employees || '[]'); } catch (e) { t.employees = []; }
     try { t.recruit_jobs = JSON.parse(t.recruit_jobs || '[]'); } catch (e) { t.recruit_jobs = []; }
     if (t.category === 'recruit') { t.refs = _fuTaskRefs(t); delete t.ref_ids; }
-    if (t.category === 'cash') { t.cash_stage = _fuCashStage(t); t.cash_label = _FU_CASH[t.cash_stage] + (t.cash_amount ? ' · 金额 ' + _fuMoney(t.cash_amount) : ''); }
+    if (t.category === 'cash') {
+      t.cash_stage = _fuCashStage(t);
+      t.cash_label = _FU_CASH[t.cash_stage] + (t.cash_amount ? ' · 金额 ' + _fuMoney(t.cash_amount) : '')
+        + (t.cash_when && ['withdraw'].includes(t.cash_stage) ? ' · 约 ' + String(t.cash_when).slice(5).replace('T', ' ') : '')
+        + (t.cash_next && t.cash_next >= _fuToday() && t.cash_stage !== 'pay' ? ' · 下次 ' + String(t.cash_next).slice(5) + ' 再问' : '');
+    }
     t.rollovers = t.logs.filter(l => l.kind === 'rollover').length;
     // 今天 (或以前) 截止还没完成、今天还没回答过「要不要顺延」的 → 页面上问
     // (每天问客户的那种不问: 第二天会生成新一轮)
@@ -11276,18 +11281,32 @@ app.post('/api/followup/:id/log', requireAdmin, (req, res) => {
   const boss = _fuBoss(req), name = _calName(req), now = new Date().toISOString();
   let childId = null;
   if (kind === 'cash') {
-    // 取现金一步一步走: check 能不能取 → amount 会计定金额 → withdraw 取现 → pay 发工资 (发完点「发工资结束」= done)
+    // 取现金一步一步走: check 问对方能不能取 → amount 会计定金额 → confirm 问能不能取这么多 → schedule 约取现时间
+    //   → withdraw 去取 → pay 跟发工资 (发完点「发工资结束」= done)。
+    // 哪一步取不了 (cannot) 都要选下次的时间: 截止日挪到那天, 那天再接着问 / 去取。
     if (t.category !== 'cash') return res.status(400).json({ error: '这件不是取现金' });
     if (t.status !== 'open') return res.status(400).json({ error: '这件事不在跟进中' });
     const st = _fuCashStage(t), step = String(b.step || '');
     const amt = Math.round((parseFloat(b.amount) || 0) * 100) / 100;
-    if (step === 'can' || step === 'cannot') {
-      if (st !== 'check') return res.status(400).json({ error: '已经确定过能取了' });
-      if (step === 'cannot') {
-        if (!note) return res.status(400).json({ error: '写一下为什么现在不能取' });
-        note = '暂时不能取：' + note;
+    const today = _fuToday(), md = d => String(d || '').slice(5, 10);
+    const when = (d, tm) => d + (/^\d{2}:\d{2}$/.test(String(tm || '')) ? 'T' + tm : '');
+    if (step === 'cannot') {
+      if (!['check', 'confirm', 'schedule', 'withdraw'].includes(st)) return res.status(400).json({ error: '这一步不用选「取不了」' });
+      const nd = _calDate(b.next_date);
+      if (!nd || nd < today) return res.status(400).json({ error: '选一下下次什么时候可以取（今天或以后）' });
+      const why = note;
+      if (st === 'schedule' || st === 'withdraw') {
+        const w = when(nd, b.next_time);
+        db.prepare("UPDATE followup_tasks SET cash_stage='withdraw', cash_when=?, cash_next='', due_date=? WHERE id=?").run(w, nd, t.id);
+        note = `${st === 'withdraw' ? '这次没取成' : '约的时间不行'}，改到 ${md(nd)}${w.includes('T') ? ' ' + w.slice(11) : ''} 去取${why ? '：' + why : ''}`;
       } else {
-        db.prepare("UPDATE followup_tasks SET cash_stage='amount' WHERE id=?").run(t.id);
+        db.prepare("UPDATE followup_tasks SET cash_next=?, due_date=? WHERE id=?").run(nd, nd, t.id);
+        note = `${st === 'confirm' ? '取不了 ' + _fuMoney(t.cash_amount) : '现在取不了'}，下次 ${md(nd)} 再问${why ? '：' + why : ''}`;
+      }
+    } else if (step === 'can') {
+      if (st !== 'check') return res.status(400).json({ error: '已经确定过能取了' });
+      {
+        db.prepare("UPDATE followup_tasks SET cash_stage='amount', cash_next='' WHERE id=?").run(t.id);
         note = '确定能取' + (note ? '：' + note : '') + ' → 等会计确定金额';
         // 通知会计来定金额
         try {
@@ -11299,15 +11318,27 @@ app.post('/api/followup/:id/log', requireAdmin, (req, res) => {
       }
     } else if (step === 'amount') {
       if (!_fuAcct(req) && !boss) return res.status(403).json({ error: '金额要会计（或总监）来确定' });
-      if (!['amount', 'withdraw'].includes(st)) return res.status(400).json({ error: st === 'check' ? '要先确定能不能取' : '已经取了现金，金额不能再改' });
+      if (!['amount', 'confirm', 'schedule', 'withdraw'].includes(st)) return res.status(400).json({ error: st === 'check' ? '要先确定能不能取' : '已经取了现金，金额不能再改' });
       if (!(amt > 0)) return res.status(400).json({ error: '填一下金额' });
-      db.prepare("UPDATE followup_tasks SET cash_stage='withdraw', cash_amount=? WHERE id=?").run(amt, t.id);
-      note = `${st === 'withdraw' ? '会计改了金额 ' + _fuMoney(t.cash_amount) + ' → ' : '会计确定金额 '}${_fuMoney(amt)}${note ? '：' + note : ''}`;
-      if (t.assignee_id && t.assignee_id !== req.userId) _fuNotifyAssignee(t.id, ` 确定了取现金额 ${_fuMoney(amt)}，`, name);
+      // 定了 / 改了金额 → 都要再问一次对方能不能取这么多
+      db.prepare("UPDATE followup_tasks SET cash_stage='confirm', cash_amount=?, cash_next='' WHERE id=?").run(amt, t.id);
+      note = `${st !== 'amount' ? '会计改了金额 ' + _fuMoney(t.cash_amount) + ' → ' : '会计确定金额 '}${_fuMoney(amt)}${note ? '：' + note : ''} → 问对方能不能取这么多`;
+      if (t.assignee_id && t.assignee_id !== req.userId) _fuNotifyAssignee(t.id, ` 确定了取现金额 ${_fuMoney(amt)}，请问对方能不能取这么多，`, name);
+    } else if (step === 'amount_ok') {
+      if (st !== 'confirm') return res.status(400).json({ error: '还没到确认金额这一步' });
+      db.prepare("UPDATE followup_tasks SET cash_stage='schedule', cash_next='' WHERE id=?").run(t.id);
+      note = `对方能取 ${_fuMoney(t.cash_amount)}${note ? '：' + note : ''} → 约取现金时间`;
+    } else if (step === 'schedule') {
+      if (!['schedule', 'withdraw'].includes(st)) return res.status(400).json({ error: '还没到约时间这一步' });
+      const d = _calDate(b.date);
+      if (!d || d < today) return res.status(400).json({ error: '选一下取现金的日期（今天或以后）' });
+      const w = when(d, b.time);
+      db.prepare("UPDATE followup_tasks SET cash_stage='withdraw', cash_when=?, cash_next='', due_date=? WHERE id=?").run(w, d, t.id);
+      note = `${st === 'withdraw' ? '改了取现金时间' : '约好取现金'}：${md(d)}${w.includes('T') ? ' ' + w.slice(11) : ''}${note ? '：' + note : ''}`;
     } else if (step === 'withdrawn') {
-      if (st !== 'withdraw') return res.status(400).json({ error: st === 'amount' ? '还在等会计确定金额' : '还没到取现这一步' });
+      if (st !== 'withdraw') return res.status(400).json({ error: { check: '还没确定能不能取', amount: '还在等会计确定金额', confirm: '还没问能不能取这么多', schedule: '还没约取现金时间' }[st] || '还没到取现这一步' });
       const real = amt > 0 ? amt : t.cash_amount;
-      db.prepare("UPDATE followup_tasks SET cash_stage='pay', cash_withdrawn=? WHERE id=?").run(real, t.id);
+      db.prepare("UPDATE followup_tasks SET cash_stage='pay', cash_withdrawn=?, cash_next='' WHERE id=?").run(real, t.id);
       note = `已取现金 ${_fuMoney(real)}${t.cash_amount && real !== t.cash_amount ? '（会计定的是 ' + _fuMoney(t.cash_amount) + '）' : ''}${note ? '：' + note : ''} → 开始发工资`;
     } else return res.status(400).json({ error: '不认识的步骤' });
   } else if (kind === 'rollover' || kind === 'keep') {
