@@ -86,6 +86,7 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .ask .it:first-of-type{border-top:none}
 .warn{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:10px;padding:8px 12px;margin-top:12px;font-size:.84rem}
 .modal{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:50}
+#cfmModal{z-index:60}
 .modal.show{display:flex}
 .modal .card{max-width:520px;width:100%;max-height:92vh;overflow:auto}
 #ruleModal .card{max-width:640px}
@@ -227,15 +228,41 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
   </div>
 </div>
 
+<!-- 备注 + 历史 (问客户要不要人那一行的 📝) -->
+<div class="modal" id="noteModal" onclick="if(event.target===this)closeM('noteModal')">
+  <div class="card">
+    <div style="font-weight:800;font-size:1.05rem">📝 备注 · 历史记录</div>
+    <div class="muted" id="noteTask" style="margin-top:.2rem"></div>
+    <label>备注</label><textarea id="noteText" rows="3" maxlength="2000" placeholder="例如：打了电话没人接 / 客户说下午回复 / 联系的是谁…"></textarea>
+    <div class="row" style="justify-content:flex-end;margin-top:.5rem">
+      <button class="btn btn-outline" onclick="closeM('noteModal')">关闭</button>
+      <button class="btn btn-blue" onclick="saveNote(this)">保存备注</button>
+    </div>
+    <div style="font-weight:700;font-size:.86rem;margin:.8rem 0 .3rem">历史记录</div>
+    <div id="noteHist" style="max-height:300px;overflow:auto"></div>
+  </div>
+</div>
+
+<!-- 确认弹窗 (不要人 / 招聘完成) -->
+<div class="modal" id="cfmModal" onclick="if(event.target===this)cfmDone(false)">
+  <div class="card" style="max-width:440px">
+    <div style="font-weight:800;font-size:1.05rem" id="cfmHead"></div>
+    <div style="margin-top:.4rem;font-size:.9rem;white-space:pre-wrap" id="cfmText"></div>
+    <label>备注（可不填）</label><textarea id="cfmNote" rows="2" maxlength="1000"></textarea>
+    <div class="row" style="justify-content:flex-end;margin-top:.8rem">
+      <button class="btn btn-outline" onclick="cfmDone(false)">取消</button>
+      <button class="btn" id="cfmOk" onclick="cfmDone(true)"></button>
+    </div>
+  </div>
+</div>
+
 <!-- 客户回复: 还要不要人 -->
 <div class="modal" id="ansModal" onclick="if(event.target===this)closeM('ansModal')">
   <div class="card">
-    <div style="font-weight:800;font-size:1.05rem">🙋 客户怎么说</div>
+    <div style="font-weight:800;font-size:1.05rem" id="ansHead">🙋 客户要人 — 安排招聘</div>
     <div class="muted" id="ansTask" style="margin-top:.2rem"></div>
-    <div class="kinds" style="margin-top:.7rem">
-      <label><input type="radio" name="need" value="yes" onchange="ansChanged()"> 🙋 要人</label>
-      <label><input type="radio" name="need" value="no" onchange="ansChanged()"> 暂时不要</label>
-      <label><input type="radio" name="need" value="unreached" onchange="ansChanged()"> 📵 没联系上</label>
+    <div class="kinds" id="ansKinds" style="display:none">
+      <label><input type="radio" name="need" value="yes" onchange="ansChanged()" checked> 🙋 要人</label>
     </div>
     <div id="ansYes">
       <div class="row" style="justify-content:space-between;margin-top:.55rem">
@@ -624,7 +651,7 @@ function needsBox(list) {
       `<button class="btn btn-amber btn-sm" title="客户没回复，又催了一次（自动记时间）" onclick="quickNudge(${t.id}, this)">📣 催了${x.nudges.length ? ' ' + x.nudges.length : ''}</button>`);
     if (rc && rc.status === 'open') ops.push(`<button class="btn btn-green btn-sm" onclick="hireDone(${rc.id})">✅ 招聘完成</button>`);
     if (D.boss && rc && rc.status === 'done') ops.push(`<button class="btn btn-green btn-sm" onclick="hireDone(${rc.id})">✅ 确认招聘完成</button>`);
-    ops.push(`<button class="btn btn-outline btn-sm" title="记录跟进（写备注）" onclick="openLog(${t.id},'follow')">📝</button>`);
+    ops.push(`<button class="btn btn-outline btn-sm" title="备注 / 历史记录" onclick="openNote(${t.id})">📝${t.logs.filter(l => l.kind !== 'create').length ? ' ' + t.logs.filter(l => l.kind !== 'create').length : ''}</button>`);
     if (adm && t.status === 'open') ops.push(`<button class="btn btn-outline btn-sm" title="去掉这家" onclick="openRemove([${t.id}])">✕</button>`);
     return `<div class="nd st-${st} ${adm ? 'adm' : ''} ${NSEL.has(t.id) ? 'sel' : ''} ${due(x) ? 'due' : ''}" style="--bg:${bg};--fg:${fg}">
       ${adm ? (t.status === 'open' ? `<input type="checkbox" ${NSEL.has(t.id) ? 'checked' : ''} onchange="nSel(${t.id}, this.checked)">` : '<span style="width:13px;flex:none"></span>') : ''}
@@ -644,6 +671,29 @@ function needsBox(list) {
     <div class="needs">${rows}</div>
   </div>`;
 }
+let NOTE_ID = 0;
+function openNote(id) {
+  NOTE_ID = id;
+  const t = D.tasks.find(x => x.id === id);
+  document.getElementById('noteTask').textContent = t.partner_name || t.title;
+  document.getElementById('noteText').value = '';
+  // 这家公司的: 今天这件 + 由它生成的招人跟进
+  const rel = D.tasks.filter(x => x.id === id || x.parent_id === id);
+  const logs = rel.flatMap(x => x.logs.map(l => ({ ...l, sub: x.id !== id ? '招人' : '' }))).filter(l => l.kind !== 'create' || l.sub).sort((a, b) => logTime(b) - logTime(a));
+  document.getElementById('noteHist').innerHTML = logs.length ? logs.map(l => `<div class="log"><b>${esc(KIND[l.kind] || l.kind)}</b>${l.sub ? ' <span class="tag" style="background:#ffedd5;color:#9a3412">招人</span>' : ''} ${md(l.day)} ${esc(timeOf(l))} · ${esc(l.by_name)}${l.note ? '：' + esc(l.note) : ''}</div>`).join('') : '<div class="empty">还没有记录</div>';
+  document.getElementById('noteModal').classList.add('show');
+  setTimeout(() => document.getElementById('noteText').focus(), 50);
+}
+async function saveNote(btn) {
+  const note = document.getElementById('noteText').value.trim();
+  if (!note) return toast('写一下备注', true);
+  btn.disabled = true;
+  try {
+    const j = await api(`/api/followup/${NOTE_ID}/log`, { method: 'POST', body: { kind: 'note', note } });
+    if (j.error) return toast(j.error, true);
+    toast('备注已保存'); await load(); openNote(NOTE_ID);
+  } finally { btn.disabled = false; }
+}
 async function quickNudge(id, btn) {
   btn.disabled = true;
   try {
@@ -652,18 +702,32 @@ async function quickNudge(id, btn) {
     toast('已记下：又催了一次'); await load();
   } finally { btn.disabled = false; }
 }
+// 页面里的确认弹窗 (代替浏览器自带的 confirm)
+let CFM = null;
+function ask(head, text, okLabel, okCls, noNote) {
+  document.getElementById('cfmHead').textContent = head;
+  document.getElementById('cfmText').textContent = text;
+  document.getElementById('cfmNote').value = '';
+  document.getElementById('cfmNote').style.display = document.getElementById('cfmNote').previousElementSibling.style.display = noNote ? 'none' : '';
+  const ok = document.getElementById('cfmOk'); ok.textContent = okLabel; ok.className = 'btn ' + (okCls || 'btn-blue');
+  document.getElementById('cfmModal').classList.add('show');
+  return new Promise(res => { CFM = res; });
+}
+function cfmDone(ok) { document.getElementById('cfmModal').classList.remove('show'); const f = CFM; CFM = null; if (f) f(ok ? { note: document.getElementById('cfmNote').value } : null); }
 async function quickNo(id) {
   const t = D.tasks.find(x => x.id === id);
-  if (!confirm(`${t.partner_name || t.title}：客户说暂时不要人？`)) return;
-  const j = await api(`/api/followup/${id}/log`, { method: 'POST', body: { kind: 'answer', need: 'no' } });
+  const r = await ask('🙅 暂时不要人', `${t.partner_name || t.title}：客户说这几天不要人。\n记下后这一行变灰，今天不用再催，明天照常再问。`, '确认不要人', 'btn-outline');
+  if (!r) return;
+  const j = await api(`/api/followup/${id}/log`, { method: 'POST', body: { kind: 'answer', need: 'no', note: r.note } });
   if (j.error) return toast(j.error, true);
   toast('已记下：暂时不要人'); await load();
 }
 async function hireDone(id) {
   const t = D.tasks.find(x => x.id === id);
   const jobs = (t.recruit_jobs || []).map(j => j.position).join('、');
-  if (!confirm(`${t.partner_name || ''} 招聘完成，按客户要求招到人了？${jobs ? '\n招聘信息「' + jobs + '」会标成已招满。' : ''}`)) return;
-  const j = await api(`/api/followup/${id}/log`, { method: 'POST', body: { kind: D.boss ? 'close' : 'done', note: '招聘完成，按客户要求招到了', fill_jobs: true } });
+  const r = await ask('✅ 招聘完成', `${t.partner_name || ''} 已按客户要求招到人${t.owner ? '（客服 ' + t.owner + '）' : ''}。${jobs ? '\n招聘信息「' + jobs + '」会标成已招满。' : ''}${D.boss ? '' : '\n报完成后等总监确认。'}`, D.boss ? '确认招聘完成' : '报招聘完成', 'btn-green');
+  if (!r) return;
+  const j = await api(`/api/followup/${id}/log`, { method: 'POST', body: { kind: D.boss ? 'close' : 'done', note: '招聘完成，按客户要求招到了' + (r.note ? '：' + r.note : ''), fill_jobs: true } });
   if (j.error) return toast(j.error, true);
   toast(D.boss ? '招聘完成 ✅' : '已报招聘完成，等总监确认'); await load();
 }
@@ -761,8 +825,8 @@ function taskCard(t) {
   const touched = t.status === 'open' && started(t) ? (t.touched_today ? '<span class="tag" style="background:#dcfce7;color:#166534">✓ 今天已跟进</span>' : '<span class="tag" style="background:#ffedd5;color:#9a3412">今天还没跟进</span>') : '';
   const lf = t.last_follow;
   const acts = [];
-  if (t.status === 'open' && t.category === 'client_needs') acts.push(`<button class="btn btn-teal btn-sm" onclick="openAns(${t.id})">🙋 客户怎么说</button>`);
-  if (['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-blue btn-sm" onclick="openLog(${t.id},'follow')">📣 记录跟进</button>`);
+  if (t.status === 'open' && t.category === 'client_needs') acts.push(`<button class="btn btn-teal btn-sm" onclick="openAns(${t.id},'yes')">🙋 要人</button>`, `<button class="btn btn-outline btn-sm" onclick="quickNo(${t.id})">🙅 不要</button>`, `<button class="btn btn-amber btn-sm" onclick="quickNudge(${t.id}, this)">📣 催了</button>`);
+  if (['open', 'done'].includes(t.status)) acts.push(t.category === 'client_needs' ? `<button class="btn btn-outline btn-sm" onclick="openNote(${t.id})">📝 备注</button>` : `<button class="btn btn-blue btn-sm" onclick="openLog(${t.id},'follow')">📣 记录跟进</button>`);
   if (t.status === 'open' && t.category !== 'client_needs') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ ${D.boss ? '完成' : '报完成'}</button>`);
   if (t.status === 'open' && (D.boss || t.assignee_id === D.me)) acts.push(`<button class="btn btn-amber btn-sm" onclick="openLog(${t.id},'rollover')">⏭ 顺延</button>`);
   if (D.boss && t.status === 'done') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'close')">✅ 确认完成</button>`, `<button class="btn btn-red btn-sm" onclick="openLog(${t.id},'reopen')">↩ 退回继续跟</button>`);
@@ -852,7 +916,7 @@ function renderEmpSel() {
 async function saveTask(btn) {
   const body = { title: fTitle.value, detail: fDetail.value, owner: fOwner.value, assignee_id: fAssignee.value, start_date: fStart.value, due_date: fDue.value, priority: fPri.value,
     category: CAT, partner_id: fPartner.value, employees: EMP_SEL.map(e => e.id) };
-  if (!body.assignee_id && !confirm('还没选运营跟进人，确定保存吗？')) return;
+  if (!body.assignee_id && !(await ask('还没选运营跟进人', '没人负责的话，也不会有早上的提醒邮件。确定保存吗？', '照样保存', 'btn-blue', 1))) return;
   btn.disabled = true;
   try {
     const j = await api(EDIT_ID ? '/api/followup/' + EDIT_ID : '/api/followup', { method: EDIT_ID ? 'PUT' : 'POST', body });
@@ -862,7 +926,7 @@ async function saveTask(btn) {
 }
 async function delTask(id) {
   const t = D.tasks.find(x => x.id === id);
-  if (!confirm(`删除「${t.title}」和它所有的跟进记录？\n（只是不用再盯了的话，用「取消」更好，记录会留着）`)) return;
+  if (!(await ask('🗑 删除', `删除「${t.title}」和它所有的跟进记录？\n（只是不用再盯了的话，用「取消」更好，记录会留着）`, '删除', 'btn-red', 1))) return;
   const j = await api('/api/followup/' + id, { method: 'DELETE' });
   if (j.error) return toast(j.error, true);
   toast('已删除'); load();
@@ -915,7 +979,7 @@ async function keepIt(id) {
 }
 async function rollAll() {
   const list = filt(D.tasks.filter(t => t.ask_rollover));
-  if (!confirm(`把这 ${list.length} 件都顺延到明天？`)) return;
+  if (!(await ask('⏭ 全部顺延', `把这 ${list.length} 件都顺延到明天？`, '全部顺延', 'btn-amber', 1))) return;
   for (const t of list) await api(`/api/followup/${t.id}/log`, { method: 'POST', body: { kind: 'rollover', note: '' } });
   toast(`已顺延 ${list.length} 件`); load();
 }
@@ -925,14 +989,14 @@ function openAns(id, preset) {
   ANS = id;
   const t = D.tasks.find(x => x.id === id);
   document.getElementById('ansTask').textContent = t.partner_name || t.title;
-  document.querySelectorAll('input[name=need]').forEach(r => r.checked = false);
   document.getElementById('ansWant').value = ''; document.getElementById('ansNote').value = '';
   document.getElementById('ansCs').innerHTML = '<option value="">— 选客服 —</option>' + D.users.filter(u => u.role === 'cs' || u.role === 'staff').map(u => `<option value="${u.id}">${esc(u.name)}${ROLE[u.role] ? '（' + ROLE[u.role] + '）' : ''}</option>`).join('');
   if (D.users.filter(u => u.role === 'cs').length === 1) document.getElementById('ansCs').value = D.users.find(u => u.role === 'cs').id;
   document.getElementById('ansDue').value = addDays(D.today, 1);
   document.getElementById('ansNewJob').href = '/recruit?new=1&warehouse=' + encodeURIComponent(t.partner_name || '');
   document.getElementById('ansJobs').innerHTML = '';
-  if (preset) document.querySelector(`input[name=need][value=${preset}]`).checked = true;
+  // 只做要人这件事 — ① 定招聘广告 ② 选招聘负责人 (不要 / 催了 在行上一键点)
+  document.querySelector('input[name=need][value=yes]').checked = true;
   ansChanged();
   document.getElementById('ansModal').classList.add('show');
 }
@@ -1031,7 +1095,7 @@ async function saveRule(btn) {
   } finally { btn.disabled = false; }
 }
 async function delRule() {
-  if (!confirm('删除这条固定任务？已经生成的工作会留着。')) return;
+  if (!(await ask('删除固定任务', '删除这条固定任务？已经生成的工作会留着。', '删除', 'btn-red', 1))) return;
   const j = await api('/api/followup/rules/' + RULE_ID, { method: 'DELETE' });
   if (j.error) return toast(j.error, true);
   closeM('ruleEdit'); toast('已删除'); await load(); openRules();
@@ -1053,7 +1117,7 @@ async function saveSettings(btn) {
   } finally { btn.disabled = false; }
 }
 async function sendNow(btn) {
-  if (!confirm(`现在就把今天的督办汇报发给：\n${D.recipients.join('\n')}\n\n（${D.report_hour}:00 的定时汇报照常发）`)) return;
+  if (!(await ask('📨 立即发送汇报', `现在就把今天的督办汇报发给：\n${D.recipients.join('\n')}\n\n（${D.report_hour}:00 的定时汇报照常发）`, '发送', 'btn-purple', 1))) return;
   btn.disabled = true;
   try {
     const j = await api('/api/followup/send-report', { method: 'POST', body: {} });
@@ -1069,7 +1133,7 @@ document.getElementById('prevBtn').onclick = async () => {
   if (w) { w.document.open(); w.document.write(html); w.document.close(); }
 };
 function closeM(id) { document.getElementById(id).classList.remove('show'); }
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { const m = [...document.querySelectorAll('.modal.show')].pop(); if (m) m.classList.remove('show'); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { const m = [...document.querySelectorAll('.modal.show')].pop(); if (m && m.id === 'cfmModal') cfmDone(false); else if (m) m.classList.remove('show'); } });
 load().catch(() => {});
 // ── admin: 不显示的公司 ──
 let HIDE = new Set();
