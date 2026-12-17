@@ -10835,7 +10835,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS followup_logs (
 )`);
 // 类别 (催工时表 / 核对工时 / 发工资 / 问客户要人 / 客服招人 / 其他)、哪个客户公司、哪些员工、哪条固定任务生成的
 for (const c of [`category TEXT DEFAULT 'other'`, `partner_id INTEGER`, `partner_name TEXT DEFAULT ''`, `employees TEXT DEFAULT '[]'`,
-  `rule_id INTEGER`, `gen_key TEXT`, `parent_id INTEGER`]) {
+  `rule_id INTEGER`, `gen_key TEXT`, `parent_id INTEGER`,
+  `recruit_jobs TEXT DEFAULT '[]'`]) {   // 客服招人: 关联的招聘信息 (recruit_jobs) [{id, position, warehouse}]
   try { db.exec(`ALTER TABLE followup_tasks ADD COLUMN ${c}`); } catch (e) {}
 }
 try { db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_followup_gen_key ON followup_tasks(gen_key)`); } catch (e) {}
@@ -10872,7 +10873,18 @@ const _FU_PRI = { high: '紧急', normal: '普通', low: '不急' };
 const _FU_FOLLOW = ['nudge', 'check', 'note', 'done', 'answer'];
 const _FU_CATS = { timesheet: '📋 催工时表 / 卸柜表', verify_hours: '🔍 和员工核对工时', payroll: '💰 给员工发工资', client_needs: '🙋 问客户要不要人', recruit: '📢 客服招人', other: '📌 其他' };
 const _fuAddDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
-const _fuPartners = () => { try { return db.prepare('SELECT id, name FROM partners WHERE COALESCE(active,1)=1 ORDER BY name COLLATE NOCASE').all(); } catch (e) { return []; } };
+// 客户名单: 跟合作公司管理 / 招工页一样, 除已作废外全部 (含待签约 / 已停止), 带上状态
+const _fuPartners = () => {
+  let rows = [];
+  try {
+    rows = db.prepare(`SELECT p.id, p.name, COALESCE(p.active,0) AS active,
+        (SELECT COUNT(*) FROM partner_files f WHERE f.partner_id=p.id AND f.ds_status='completed') AS signed
+      FROM partners p WHERE COALESCE(p.abolished,0)=0 AND COALESCE(p.name,'')!='' ORDER BY p.name COLLATE NOCASE`).all();
+  } catch (e) {
+    try { rows = db.prepare(`SELECT id, name, COALESCE(active,0) AS active, 0 AS signed FROM partners WHERE COALESCE(abolished,0)=0 AND COALESCE(name,'')!='' ORDER BY name COLLATE NOCASE`).all(); } catch (e2) { return []; }
+  }
+  return rows.map(p => ({ id: p.id, name: p.name, status: p.active ? 'active' : p.signed ? 'stopped' : 'pending' }));
+};
 // 日报默认收件: 所有总监 + 老板邮箱 (APPLICATION_NOTIFY_EMAIL); 页面上可以加抄送; 也可用 FOLLOWUP_REPORT_EMAILS 加
 const FOLLOWUP_REPORT_HOUR = Number(process.env.FOLLOWUP_REPORT_HOUR || 18);
 const FOLLOWUP_REMIND_HOUR = Number(process.env.FOLLOWUP_REMIND_HOUR || 9);
@@ -10907,6 +10919,7 @@ function _fuTaskRows(where = '', ...args) {
     t.overdue = t.status === 'open' && t.due_date < today;
     t.touched_today = t.logs.some(l => l.day === today && _FU_FOLLOW.includes(l.kind));
     try { t.employees = JSON.parse(t.employees || '[]'); } catch (e) { t.employees = []; }
+    try { t.recruit_jobs = JSON.parse(t.recruit_jobs || '[]'); } catch (e) { t.recruit_jobs = []; }
     t.rollovers = t.logs.filter(l => l.kind === 'rollover').length;
     // 今天 (或以前) 截止还没完成、今天还没回答过「要不要顺延」的 → 页面上问
     // (每天问客户的那种不问: 第二天会生成新一轮)
@@ -10955,6 +10968,26 @@ app.get('/api/followup/employees', requireAdmin, (req, res) => {
       ORDER BY e.first_name COLLATE NOCASE, e.last_name COLLATE NOCASE LIMIT 300`).all(...args);
   } catch (e) { return res.status(500).json({ error: e.message }); }
   res.json({ employees: rows.map(r => ({ id: r.id, name: `${r.first_name || ''} ${r.last_name || ''}`.trim(), phone: r.phone || '', code: r.employee_id || '' })) });
+});
+// 客户的招聘信息 (每日招工 /recruit 里 warehouse = 客户名): 在招的在前, 已招满 / 已关闭的也列 (客户又要人可以重新打开)
+function _fuRecruitJobs(pid) {
+  const ps = _fuPartners(), p = ps.find(x => x.id === pid);
+  if (!p) return [];
+  const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+  let rows = [];
+  try {
+    rows = db.prepare(`SELECT id, warehouse, position, shifts, worker_pay, work_days, status, status_at, created_at FROM recruit_jobs
+      ORDER BY CASE WHEN status='open' THEN 0 ELSE 1 END, datetime(COALESCE(status_at, created_at)) DESC, id DESC`).all();
+  } catch (e) { return []; }
+  return rows.filter(j => norm(j.warehouse) === norm(p.name) || (_fuMatchPartner(j.warehouse, ps) || {}).id === pid).slice(0, 40).map(j => {
+    let sh = []; try { sh = JSON.parse(j.shifts || '[]'); } catch (e) {}
+    return { id: j.id, warehouse: j.warehouse, position: j.position, status: j.status || 'open', work_days: j.work_days || '',
+      shifts: (Array.isArray(sh) ? sh : []).map(s => s.shift + (s.worker_pay ? ' ' + s.worker_pay : '')).join('；'), worker_pay: j.worker_pay || '', created_at: j.created_at };
+  });
+}
+app.get('/api/followup/recruit-jobs', requireAdmin, (req, res) => {
+  if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
+  res.json({ jobs: _fuRecruitJobs(parseInt(req.query.partner_id, 10) || 0) });
 });
 function _fuEmployees(list) {
   const ids = [...new Set((Array.isArray(list) ? list : []).map(x => parseInt(x && typeof x === 'object' ? x.id : x, 10)).filter(Boolean))].slice(0, 200);
@@ -11129,22 +11162,39 @@ app.post('/api/followup/:id/log', requireAdmin, (req, res) => {
     const need = String(b.need || '');
     if (!['yes', 'no', 'unreached'].includes(need)) return res.status(400).json({ error: '选一下客户怎么说' });
     const want = String(b.want || '').trim().slice(0, 1000);
+    let jobs = [];
     if (need === 'yes') {
-      if (!want) return res.status(400).json({ error: '写一下客户要什么人（岗位、几个、哪天到）' });
+      // 要人: 必须从这个客户的招聘信息 (每日招工 /recruit) 里选岗位; 还没有的先去 /recruit 发布
+      const ids = [...new Set((Array.isArray(b.recruit_job_ids) ? b.recruit_job_ids : []).map(Number).filter(Boolean))];
+      if (!ids.length) return res.status(400).json({ error: '从招聘信息里选一下客户要的岗位（还没有的，先去每日招工发布）' });
+      try { jobs = db.prepare(`SELECT id, warehouse, position, status FROM recruit_jobs WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids); } catch (e) { jobs = []; }
+      if (jobs.length !== ids.length) return res.status(400).json({ error: '有的招聘信息找不到了，刷新一下再选' });
       const cs = parseInt(b.recruit_assignee_id, 10) || null;
       if (!cs || !_fuUsers().some(u => u.id === cs)) return res.status(400).json({ error: '选一下交给哪个客服去招' });
       const today = _fuToday();
       const due = _calDate(b.recruit_due) || _fuAddDays(today, 1);
-      childId = _fuInsert({ title: `给 ${t.partner_name || '客户'} 招人：${want.split('\n')[0].slice(0, 80)}`, detail: `${t.partner_name || '客户'} ${today} 说要人：\n${want}`,
-        owner: (_fuUsers().find(u => u.id === cs) || {}).name || '', aid: t.assignee_id || req.userId, priority: 'high', start: today, due: due < today ? today : due,
+      // 客户又要人了: 已招满 / 已关闭的岗位改回「在招」
+      const reopened = jobs.filter(j => j.status !== 'open');
+      for (const j of reopened) {
+        db.prepare(`UPDATE recruit_jobs SET status='open', status_by=?, status_at=datetime('now'), last_check_date=?, last_check_by=?, updated_at=datetime('now') WHERE id=?`)
+          .run(req.userName || name, today, req.userName || name, j.id);
+      }
+      const posList = jobs.map(j => j.position).join('、');
+      const jobLines = jobs.map(j => `· ${j.position}（招聘信息 #${j.id}${j.status !== 'open' ? '，原来是' + ({ filled: '已招满', closed: '已关闭' }[j.status] || j.status) + '，已改回在招' : ''}）`).join('\n');
+      const csName = (_fuUsers().find(u => u.id === cs) || {}).name || '';
+      childId = _fuInsert({ title: `给 ${t.partner_name || '客户'} 招人：${posList}`.slice(0, 200),
+        detail: `${t.partner_name || '客户'} ${today} 说要人：\n${jobLines}${want ? '\n\n' + want : ''}`,
+        owner: csName, aid: t.assignee_id || req.userId, priority: 'high', start: today, due: due < today ? today : due,
         category: 'recruit', pid: t.partner_id, pname: t.partner_name, employees: '[]' }, { id: req.userId, name }, { parent_id: t.id });
-      _fuLog(childId, 'create', `从「${t.title}」客户回复生成，交给客服 ${(_fuUsers().find(u => u.id === cs) || {}).name || ''} 去招`, req);
+      db.prepare('UPDATE followup_tasks SET recruit_jobs=? WHERE id=?').run(JSON.stringify(jobs.map(j => ({ id: j.id, position: j.position, warehouse: j.warehouse }))), childId);
+      _fuLog(childId, 'create', `从「${t.title}」客户回复生成，交给客服 ${csName} 去招${reopened.length ? '；' + reopened.map(j => j.position).join('、') + ' 已改回在招' : ''}`, req);
       if ((t.assignee_id || req.userId) !== req.userId) _fuNotifyAssignee(childId, ' 记下客户要人，', name);
       // 客服也发一封, 让他知道要招什么人
       const csu = _fuUsers().find(u => u.id === cs);
-      if (csu && csu.email) sendEmail(csu.email, `招人: ${t.partner_name || '客户'} 要人`, `${name} 问了 ${t.partner_name || '客户'}，客户要人：\n\n${want}\n\n请尽快去招（/recruit 发布招工），运营会跟进到招到为止。\n截止：${due}`).catch(() => {});
+      const base = (process.env.BASE_URL || '').replace(/\/$/, '');
+      if (csu && csu.email) sendEmail(csu.email, `招人: ${t.partner_name || '客户'} 要 ${posList}`, `${name} 问了 ${t.partner_name || '客户'}，客户要人：\n\n${jobLines}${want ? '\n\n' + want : ''}\n\n请尽快去招：${base}/recruit\n运营会跟进到招到为止。截止：${due}`).catch(() => {});
     }
-    note = `${{ yes: '要人', no: '暂时不要人', unreached: '没联系上' }[need]}${want ? '：' + want : ''}${note ? '（' + note + '）' : ''}`;
+    note = `${{ yes: '要人', no: '暂时不要人', unreached: '没联系上' }[need]}${jobs.length ? '：' + jobs.map(j => j.position).join('、') : ''}${want ? (jobs.length ? '（' + want + '）' : '：' + want) : ''}${note ? '（' + note + '）' : ''}`;
     if (need !== 'unreached') db.prepare("UPDATE followup_tasks SET status='closed', done_at=?, done_by=?, closed_at=?, closed_by=? WHERE id=?").run(now, name, now, name, t.id);
   } else if (['nudge', 'check', 'note'].includes(kind)) {
     if (!note) return res.status(400).json({ error: '写一下催了谁、现在进展怎样' });
@@ -11187,11 +11237,11 @@ app.post('/api/followup/auto', requireAdmin, (req, res) => {
   res.json({ success: true, auto: v });
 });
 // invoice 上的公司名 → 客户: 名字一样 (不分大小写 / 空格) 优先, 其次互相包含
-function _fuMatchPartner(name) {
+function _fuMatchPartner(name, ps) {
   const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
   const n = norm(name);
   if (!n) return null;
-  const ps = _fuPartners();
+  ps = ps || _fuPartners();
   return ps.find(p => norm(p.name) === n) || ps.find(p => norm(p.name).length >= 4 && (n.includes(norm(p.name)) || norm(p.name).includes(n))) || null;
 }
 // 员工名字 → 员工库 (名 + 姓, 不分大小写); 对不上的只写进说明

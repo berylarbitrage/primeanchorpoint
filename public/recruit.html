@@ -465,6 +465,15 @@ async function load() {
     await reload();
   } catch (e) { document.getElementById('loading').textContent = e.message || '加载失败'; return; }
   document.getElementById('loading').style.display = 'none';
+  // 从每日督办「客户要人 → 去每日招工发布新岗位」过来: /recruit?new=1&warehouse=客户名 → 展开表单并选好仓库
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('new') === '1') {
+    openFormIfHidden();
+    const wh = qs.get('warehouse') || '';
+    if (wh) { renderWhOptions(wh); onWhChange(); }
+    setTimeout(() => { const el = document.getElementById('fPosition'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 50);
+    return;
+  }
   // 手机上默认收起表单, 先看列表
   if (window.innerWidth <= 960) toggleForm(true);
 }
