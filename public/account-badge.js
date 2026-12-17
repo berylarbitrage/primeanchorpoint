@@ -29,7 +29,11 @@
     st.textContent = `
 #paAcct{position:relative;z-index:99990;display:flex;justify-content:flex-end;padding:6px 10px 2px;font-family:-apple-system,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;font-size:13px;line-height:1.3;text-align:left}
 #paAcct.pa-float{position:fixed;top:8px;right:10px;padding:0}
-#paAcct .pa-wrap{position:relative}
+#paAcct .pa-wrap{position:relative;display:flex;align-items:center;gap:6px}
+#paAcct .pa-appr{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:5px 11px;font-weight:800;font-size:12.5px;text-decoration:none;white-space:nowrap;box-shadow:0 2px 8px rgba(15,23,42,.12)}
+#paAcct .pa-appr.rv{background:#dc2626;color:#fff;border:1px solid #b91c1c}
+#paAcct .pa-appr.rv:hover{background:#b91c1c}
+#paAcct .pa-appr.mine{background:#fef3c7;color:#92400e;border:1px solid #fcd34d;cursor:default}
 #paAcct .pa-chip{display:flex;align-items:center;gap:6px;background:rgba(255,255,255,.96);border:1px solid #d1d5db;border-radius:999px;padding:4px 10px 4px 5px;cursor:pointer;box-shadow:0 2px 8px rgba(15,23,42,.12);color:#1f2937;max-width:260px}
 #paAcct .pa-av{width:24px;height:24px;border-radius:50%;background:#0f4c6b;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex:0 0 auto}
 #paAcct .pa-nm{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -61,7 +65,11 @@
       } else document.body.insertBefore(el, document.body.firstChild);
     }
     const name = me.display_name || me.username;
-    el.innerHTML = `<div class="pa-wrap"><div class="pa-chip" title="当前登录的账号（点开看详情 / 退出）"><span class="pa-av">${esc(String(name).trim().slice(0, 1).toUpperCase())}</span><span class="pa-nm">${esc(name)}</span><span class="pa-rl">${esc(me.role_label || me.role)}</span></div>
+    const ap = me.approvals || {};
+    // 能审的: 红色「✅ N 条待审批」点了去 /approvals; 提交的: 黄色「⏳ 我有 N 条在等审核」
+    const apprHtml = (ap.review_pending > 0 && !/^\/approvals/.test(location.pathname) ? `<a class="pa-appr rv" href="/approvals" target="_blank" title="客服 / 会计等账号提交的修改在等你同意或拒绝">✅ ${ap.review_pending} 条待审批</a>` : '')
+      + (ap.my_pending > 0 ? `<span class="pa-appr mine" title="你提交的修改要审核通过后才会生效">⏳ 我有 ${ap.my_pending} 条在等审核</span>` : '');
+    el.innerHTML = `<div class="pa-wrap">${apprHtml}<div class="pa-chip" title="当前登录的账号（点开看详情 / 退出）"><span class="pa-av">${esc(String(name).trim().slice(0, 1).toUpperCase())}</span><span class="pa-nm">${esc(name)}</span><span class="pa-rl">${esc(me.role_label || me.role)}</span></div>
       <div class="pa-card">
         <div style="font-weight:800;font-size:15px;margin-bottom:6px">👤 ${esc(name)}</div>
         <div class="pa-row"><span class="pa-k">用户名</span><span class="pa-v">${esc(me.username)}</span></div>
@@ -71,6 +79,7 @@
         <button class="pa-out" type="button">⎋ 退出登录</button>
       </div></div>`;
     el.querySelector('.pa-chip').onclick = e => { e.stopPropagation(); el.classList.toggle('open'); };
+    el.querySelectorAll('.pa-appr').forEach(a => a.onclick = e => e.stopPropagation());
     el.querySelector('.pa-chip').style.display = 'inline-flex';
     el.querySelector('.pa-card').onclick = e => e.stopPropagation();
     el.querySelector('.pa-out').onclick = logout;
@@ -113,4 +122,6 @@
   window.addEventListener('storage', e => { if (KEYS.includes(e.key)) refresh(); });
   document.addEventListener('click', () => { const el = document.getElementById('paAcct'); if (el) el.classList.remove('open'); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', refresh); else refresh();
+  // 待审批数量每 2 分钟更新一次 (页面在后台时不查)
+  setInterval(() => { const el = document.getElementById('paAcct'); if (me && !document.hidden && !(el && el.classList.contains('open'))) refresh(); }, 120000);
 })();
