@@ -9555,11 +9555,11 @@ function _isChangeRequest(req) {
   if (req.userRole === 'admin' && p.startsWith('/api/acct/onboarding')) return false;
   if (_isReferralWork(req, p)) return false;
   if (_isCnPayWork(req, p)) return false;
-  // 每日招工 (/recruit): 生成工头版文案只是拼文字 (POST 是为了带工资), 什么都不改;
-  // 「✓ 还在招」每日核对只记今天核对过, 不改职位内容 —— 这两样直接放行。新发布 / 编辑 / 改状态仍要审核
-  if (req.method === 'POST' && /^\/api\/admin\/recruit-jobs\/\d+\/share-text-foreman$/.test(p)) return false;
-  if (req.method === 'PATCH' && /^\/api\/admin\/recruit-jobs\/\d+$/.test(p) && req.body
-    && req.body.action === 'check' && Object.keys(req.body).length === 1) return false;
+  // 每日招工 (/recruit): 客服发布 / 编辑 / 改状态 / 每日核对 / 生成工头版文案都直接生效, 不用 director 审核
+  // (删除职位接口本来就只让 admin 用)
+  if (['POST', 'PATCH'].includes(req.method) && /^\/api\/admin\/recruit-jobs(\/\d+(\/share-text-foreman)?)?$/.test(p)) return false;
+  // 介绍费的工头名单: 客服新增 / 编辑工头直接生效, 不用 director 审核
+  if ((req.method === 'POST' && p === '/api/acct/referral-foremen') || (req.method === 'PUT' && /^\/api\/acct\/referral-foremen\/\d+$/.test(p))) return false;
   // 打开银行交易标注: 这个 POST 是「找到或新建」, 已经有标注时只是读出来、什么都不改 ——
   // 总监要能直接看会计 / 客服写的标注和备注, 不能被拦去等审批 (还没有标注时新建照样要审批)
   if (req.method === 'POST' && p === '/api/plaid/annotations') {
