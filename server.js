@@ -11426,6 +11426,25 @@ app.post('/api/followup/partner-owner', requireAdmin, (req, res) => {
   }
   res.json({ success: true, owners: _fuOwners(), updated: rows.length });
 });
+// 客户要人之后换招聘负责人 (客服): 只改这件招人跟进的负责人, 新的客服收到邮件
+app.post('/api/followup/:id/recruiter', requireAdmin, (req, res) => {
+  if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
+  const t = db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(req.params.id);
+  if (!t || t.category !== 'recruit') return res.status(404).json({ error: '找不到这件招人跟进' });
+  if (!['open', 'done'].includes(t.status)) return res.status(400).json({ error: '这件招人已经结束了' });
+  const cs = parseInt((req.body || {}).cs_id, 10) || 0;
+  const u = _fuUsers().find(x => x.id === cs);
+  if (!u) return res.status(400).json({ error: '选一下招聘负责人（客服）' });
+  if (u.name === t.owner) return res.json({ success: true, owner: t.owner });
+  db.prepare('UPDATE followup_tasks SET owner=? WHERE id=?').run(u.name, t.id);
+  _fuLog(t.id, 'edit', `招聘负责人 ${t.owner || '（无）'} → ${u.name}`, req);
+  if (u.email) {
+    let jobs = []; try { jobs = JSON.parse(t.recruit_jobs || '[]'); } catch (e) {}
+    const base = (process.env.BASE_URL || '').replace(/\/$/, '');
+    sendEmail(u.email, `招人: ${t.partner_name || '客户'} 要 ${jobs.map(j => j.position).join('、') || '人'}`, `${_calName(req)} 把「${t.title}」交给你招。\n\n${t.detail || ''}\n\n请尽快去招：${base}/recruit\n截止：${t.due_date}`).catch(() => {});
+  }
+  res.json({ success: true, owner: u.name });
+});
 // 总监 / admin 设: 客户没回复时每隔几个小时催一次
 app.post('/api/followup/nudge-hours', requireAdmin, (req, res) => {
   if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能改' });
