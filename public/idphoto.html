@@ -16,6 +16,10 @@
   header { padding: .9rem 1rem; background: var(--blue); color: #fff; display: flex; align-items: center; gap: .6rem; }
   header h1 { margin: 0; font-size: 1.05rem; font-weight: 700; flex: 1; min-width: 0; }
   header .sub { font-size: .78rem; opacity: .8; font-weight: 500; }
+  .langBar { display: flex; gap: .3rem; flex-shrink: 0; }
+  .langBar button { padding: .28rem .55rem; border: 1.5px solid rgba(255,255,255,.45); border-radius: 20px; background: transparent;
+    color: rgba(255,255,255,.75); font: 600 .74rem inherit; font-family: inherit; cursor: pointer; }
+  .langBar button.on { background: #fff; color: var(--blue); border-color: #fff; }
   .wrap { width: 100%; max-width: 480px; margin: 0 auto; padding: 1.1rem 1rem 2rem; }
   .card { background: #fff; border-radius: 12px; padding: 1.1rem; box-shadow: 0 1px 3px rgba(0,0,0,.06); margin-bottom: .9rem; }
   label.lbl { display: block; font-size: .82rem; font-weight: 600; color: var(--gray-600); margin-bottom: .4rem; }
@@ -93,33 +97,34 @@
 
 <!-- ① 找员工 -->
 <section class="stage active" id="stLookup">
-  <header><h1>📸 证件照拍摄<div class="sub">输入员工手机号 → 拍照 → 自动存进员工档案</div></h1></header>
+  <header><h1><span data-i18n>📸 证件照拍摄</span><div class="sub" data-i18n>输入员工手机号 → 拍照 → 自动存进员工档案</div></h1>
+    <div class="langBar"><button data-lang="zh">中文</button><button data-lang="en">EN</button><button data-lang="es">ES</button></div></header>
   <div class="wrap">
     <div class="card">
-      <label class="lbl" for="phone">员工手机号</label>
+      <label class="lbl" for="phone" data-i18n>员工手机号</label>
       <input class="inp" id="phone" type="tel" inputmode="numeric" autocomplete="off" placeholder="例如 6265551234（也可输尾号）">
-      <button class="btn block" style="margin-top:.7rem" id="btnFind">查找员工</button>
+      <button class="btn block" style="margin-top:.7rem" id="btnFind" data-i18n>查找员工</button>
       <div id="results"></div>
       <div class="muted" id="authLine" style="margin-top:.6rem;display:none"></div>
     </div>
     <div class="card" id="pcCard" style="display:none">
-      <div style="font-weight:700;margin-bottom:.35rem">🔑 拍照口令（仅管理员可设）</div>
-      <p class="muted" style="margin:0 0 .5rem">没有后台账号的同事，在上面手机号框输入这个口令、点「查找员工」就能用本页（只能找员工、拍证件照，碰不到后台别的东西），12 小时有效。改口令或清空会让已解锁的手机全部失效。</p>
+      <div style="font-weight:700;margin-bottom:.35rem" data-i18n>🔑 拍照口令（仅管理员可设）</div>
+      <p class="muted" style="margin:0 0 .5rem" data-i18n>没有后台账号的同事，在上面手机号框输入这个口令、点「查找员工」就能用本页（只能找员工、拍证件照，碰不到后台别的东西），12 小时有效。改口令或清空会让已解锁的手机全部失效。</p>
       <div class="muted" id="pcState" style="margin-bottom:.5rem"></div>
-      <input class="inp" id="pcInput" type="tel" inputmode="numeric" autocomplete="off" placeholder="6–16 位数字">
+      <input class="inp" id="pcInput" type="tel" inputmode="numeric" autocomplete="off" placeholder="6–16 位数字" data-i18n-placeholder>
       <div style="display:flex;gap:.5rem;margin-top:.6rem">
-        <button class="btn" style="flex:1" id="pcSave">保存口令</button>
-        <button class="btn outline" id="pcClear">清空</button>
+        <button class="btn" style="flex:1" id="pcSave" data-i18n>保存口令</button>
+        <button class="btn outline" id="pcClear" data-i18n>清空</button>
       </div>
     </div>
     <div class="card">
-      <div style="font-weight:700;margin-bottom:.35rem">拍摄小贴士</div>
+      <div style="font-weight:700;margin-bottom:.35rem" data-i18n>拍摄小贴士</div>
       <ul class="muted tips" style="margin:0;padding-left:1.1rem">
-        <li>让员工站在<b>白墙前</b>，离墙半米左右（减少影子）</li>
-        <li>你站在离员工 <b>1 米左右</b>，手机和对方眼睛同高、<b>竖着拿</b></li>
-        <li>光线从正面来最好，别背对窗户</li>
-        <li>摘掉帽子和眼镜，头发别挡住脸，自然表情、闭嘴、睁眼</li>
-        <li>所有条件都对了会<b>自动拍</b>，你只要按屏幕提示调整手机</li>
+        <li data-i18n>让员工站在<b>白墙前</b>，离墙半米左右（减少影子）</li>
+        <li data-i18n>你站在离员工 <b>1 米左右</b>，手机和对方眼睛同高、<b>竖着拿</b></li>
+        <li data-i18n>光线从正面来最好，别背对窗户</li>
+        <li data-i18n>摘掉帽子和眼镜，头发别挡住脸，自然表情、闭嘴、睁眼</li>
+        <li data-i18n>所有条件都对了会<b>自动拍</b>，你只要按屏幕提示调整手机</li>
       </ul>
     </div>
   </div>
@@ -132,41 +137,41 @@
   <div id="flash"></div>
   <div id="countdown"></div>
   <div class="camTop">
-    <button class="iconBtn" id="btnCamBack" title="返回">←</button>
+    <button class="iconBtn" id="btnCamBack" title="返回" data-i18n-title>←</button>
     <div class="who" id="camWho"></div>
-    <button class="iconBtn" id="btnFlip" title="切换前后摄像头">🔄</button>
+    <button class="iconBtn" id="btnFlip" title="切换前后摄像头" data-i18n-title>🔄</button>
   </div>
   <div class="camBottom">
-    <div id="instr">正在启动相机…</div>
+    <div id="instr" data-i18n>正在启动相机…</div>
     <div class="chips" id="chips"></div>
     <div class="shutterRow">
-      <label class="auto"><input type="checkbox" id="autoShoot" checked> 自动拍</label>
-      <button id="shutter" title="拍照"></button>
+      <label class="auto"><input type="checkbox" id="autoShoot" checked> <span data-i18n>自动拍</span></label>
+      <button id="shutter" title="拍照" data-i18n-title></button>
       <div style="width:84px"></div>
     </div>
   </div>
-  <div id="loading"><div class="spin"></div><div id="loadingTxt">正在加载人脸识别…<br><span class="muted" style="color:#cbd5e1">第一次打开需要几秒钟</span></div></div>
+  <div id="loading"><div class="spin"></div><div id="loadingTxt" data-i18n>正在加载人脸识别…<br><span class="muted" style="color:#cbd5e1">第一次打开需要几秒钟</span></div></div>
 </section>
 
 <!-- ③ 结果 -->
 <section class="stage" id="stReview">
-  <header><h1>✅ 证件照 <span class="sub" id="revWho"></span><div class="sub">美国 2×2 英寸规格（护照 / 证件通用）</div></h1></header>
+  <header><h1><span data-i18n>✅ 证件照</span> <span class="sub" id="revWho"></span><div class="sub" data-i18n>美国 2×2 英寸规格（护照 / 证件通用）</div></h1></header>
   <div class="wrap">
     <div class="card">
       <div class="photoBox"><canvas id="outCanvas" width="1200" height="1200"></canvas><canvas id="guideCanvas" width="1200" height="1200"></canvas></div>
-      <label class="tog"><input type="checkbox" id="optWhite" checked> 背景处理成纯白</label>
-      <label class="tog"><input type="checkbox" id="optGuide"> 显示规格线（头部 50–69%、眼睛位置）</label>
+      <label class="tog"><input type="checkbox" id="optWhite" checked> <span data-i18n>背景处理成纯白</span></label>
+      <label class="tog"><input type="checkbox" id="optGuide"> <span data-i18n>显示规格线（头部 50–69%、眼睛位置）</span></label>
       <ul class="checks" id="checks"></ul>
     </div>
     <div class="row" style="margin-bottom:.6rem">
-      <button class="btn outline" id="btnRetake">↺ 重拍</button>
-      <button class="btn green" id="btnSave">💾 存到员工档案</button>
+      <button class="btn outline" id="btnRetake" data-i18n>↺ 重拍</button>
+      <button class="btn green" id="btnSave" data-i18n>💾 存到员工档案</button>
     </div>
     <div class="row">
-      <button class="btn outline" id="btnDl">⬇ 下载照片</button>
-      <button class="btn outline" id="btnDlSheet">🖨 4×6 打印版</button>
+      <button class="btn outline" id="btnDl" data-i18n>⬇ 下载照片</button>
+      <button class="btn outline" id="btnDlSheet" data-i18n>🖨 4×6 打印版</button>
     </div>
-    <p class="muted" style="text-align:center;margin-top:.8rem">「4×6 打印版」一张 4×6 英寸相纸排 6 张，可以拿去 Walgreens / CVS 冲印后剪开。</p>
+    <p class="muted" style="text-align:center;margin-top:.8rem" data-i18n>「4×6 打印版」一张 4×6 英寸相纸排 6 张，可以拿去 Walgreens / CVS 冲印后剪开。</p>
   </div>
 </section>
 
@@ -191,6 +196,553 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const token = (() => { try { return localStorage.getItem('adminToken') || ''; } catch (e) { return ''; } })();
 const authHeaders = () => token ? { Authorization: 'Bearer ' + token } : {};
 
+// ─── 多语言：中文 / English / Español。key 是中文原文，查不到就原样显示 ───
+const I18N = {
+"请输入至少 4 位手机号": [
+"Enter at least 4 digits of the phone number",
+"Ingrese al menos 4 dígitos del teléfono"
+],
+"登录已失效。请重新输入拍照口令，或先登录管理后台。": [
+"Your login has expired. Enter the photo passcode again, or log in to the admin site first.",
+"Su sesión expiró. Ingrese de nuevo el código de fotos o inicie sesión en el panel de administración."
+],
+"需要登录": [
+"Login required",
+"Se requiere iniciar sesión"
+],
+"查找失败": [
+"Search failed",
+"La búsqueda falló"
+],
+"查找失败：": [
+"Search failed: ",
+"La búsqueda falló: "
+],
+"<p class=\"muted\" style=\"margin:.8rem 0 0\">没找到这个手机号的员工。请确认号码，或先在后台建好员工档案。</p>": [
+"<p class=\"muted\" style=\"margin:.8rem 0 0\">No employee found with this phone number. Check the number, or create the employee record in the admin site first.</p>",
+"<p class=\"muted\" style=\"margin:.8rem 0 0\">No se encontró ningún empleado con este teléfono. Verifique el número o cree primero el expediente del empleado en el panel.</p>"
+],
+"<p class=\"muted\" style=\"margin:.8rem 0 0\">找到多个员工，点选要拍的那位：</p>": [
+"<p class=\"muted\" style=\"margin:.8rem 0 0\">Several employees found. Tap the one to photograph:</p>",
+"<p class=\"muted\" style=\"margin:.8rem 0 0\">Se encontraron varios empleados. Toque al que va a fotografiar:</p>"
+],
+"已有证件照（": [
+"Has an ID photo (",
+"Ya tiene foto de identificación ("
+],
+"），再拍会新增一张": [
+"); a new photo will be added",
+"); se agregará una foto nueva"
+],
+"还没有证件照": [
+"No ID photo yet",
+"Todavía no tiene foto de identificación"
+],
+"没有相机权限：请在浏览器设置里允许这个网站使用相机。": [
+"No camera permission: allow this site to use the camera in your browser settings.",
+"Sin permiso de cámara: permita que este sitio use la cámara en la configuración del navegador."
+],
+"启动失败：": [
+"Could not start: ",
+"No se pudo iniciar: "
+],
+"这个浏览器打不开相机：请用手机自带的 Safari / Chrome，并确认网址是 https 开头": [
+"This browser can't open the camera. Use the phone's Safari / Chrome and make sure the address starts with https",
+"Este navegador no puede abrir la cámara. Use Safari / Chrome del teléfono y verifique que la dirección empiece con https"
+],
+"<br><span class=\"muted\" style=\"color:#cbd5e1\">第一次打开需要几秒钟</span>": [
+"<br><span class=\"muted\" style=\"color:#cbd5e1\">The first time takes a few seconds</span>",
+"<br><span class=\"muted\" style=\"color:#cbd5e1\">La primera vez tarda unos segundos</span>"
+],
+"下载失败（": [
+" download failed (",
+": falló la descarga ("
+],
+"正在下载": [
+"Downloading ",
+"Descargando "
+],
+"下载太慢，超时了": [
+" download is too slow and timed out",
+": la descarga es muy lenta y se agotó el tiempo"
+],
+"正在加载人脸识别程序…": [
+"Loading face detection…",
+"Cargando detección de rostro…"
+],
+"人脸识别程序下载超时": [
+"Face detection download timed out",
+"Se agotó el tiempo al descargar la detección de rostro"
+],
+"人脸模型": [
+"face model",
+"modelo de rostro"
+],
+"抠图模型": [
+"background model",
+"modelo de fondo"
+],
+"正在启动人脸识别…": [
+"Starting face detection…",
+"Iniciando detección de rostro…"
+],
+"GPU 启动超时": [
+"GPU start timed out",
+"Se agotó el tiempo al iniciar la GPU"
+],
+"正在启动人脸识别（兼容模式）…": [
+"Starting face detection (compatibility mode)…",
+"Iniciando detección de rostro (modo compatible)…"
+],
+"人脸识别启动超时": [
+"Face detection start timed out",
+"Se agotó el tiempo al iniciar la detección de rostro"
+],
+"人脸识别加载失败": [
+"Face detection failed to load",
+"No se pudo cargar la detección de rostro"
+],
+"。请检查网络后重试": [
+". Check the network and try again",
+". Revise la conexión e intente de nuevo"
+],
+"；或者点右上角「…」选「在浏览器打开」": [
+"; or tap “…” at the top right and choose “Open in browser”",
+"; o toque “…” arriba a la derecha y elija “Abrir en el navegador”"
+],
+"切换摄像头失败：": [
+"Could not switch camera: ",
+"No se pudo cambiar de cámara: "
+],
+"手机竖直": [
+"Upright",
+"Vertical"
+],
+"请把手机竖过来拿": [
+"Hold the phone upright (portrait)",
+"Sostenga el teléfono en vertical"
+],
+"人脸": [
+"Face",
+"Rostro"
+],
+"没看到人脸：让员工站到框里、正对镜头（太远也认不出，靠近一点）": [
+"No face seen: have the employee stand in the frame facing the camera (move closer if too far)",
+"No se ve el rostro: que el empleado se ponga dentro del marco, mirando a la cámara (acérquese si está lejos)"
+],
+"画面里只能有一个人": [
+"Only one person can be in the picture",
+"Solo puede haber una persona en la imagen"
+],
+"离远一点（手机往后退）": [
+"Move farther away (step back)",
+"Aléjese un poco (retroceda)"
+],
+"靠近一点": [
+"Move closer",
+"Acérquese un poco"
+],
+"距离": [
+"Distance",
+"Distancia"
+],
+"往画面中间挪一点": [
+"Move toward the center of the picture",
+"Muévase hacia el centro de la imagen"
+],
+"手机往左移一点": [
+"Move the phone a little left",
+"Mueva el teléfono un poco a la izquierda"
+],
+"手机往右移一点": [
+"Move the phone a little right",
+"Mueva el teléfono un poco a la derecha"
+],
+"手机往上抬一点（头顶要留空）": [
+"Raise the phone a little (leave space above the head)",
+"Suba un poco el teléfono (deje espacio sobre la cabeza)"
+],
+"手机往下放一点": [
+"Lower the phone a little",
+"Baje un poco el teléfono"
+],
+"位置": [
+"Position",
+"Posición"
+],
+"请员工头摆正（别歪头）": [
+"Ask the employee to keep the head straight (no tilting)",
+"Pida al empleado que ponga la cabeza recta (sin inclinarla)"
+],
+"请员工正对镜头（脸转向一边了）": [
+"Ask the employee to face the camera (face is turned)",
+"Pida al empleado que mire de frente a la cámara (tiene la cara girada)"
+],
+"请员工平视镜头（别抬头 / 低头）": [
+"Ask the employee to look straight ahead (chin not up or down)",
+"Pida al empleado que mire al frente (sin subir ni bajar la barbilla)"
+],
+"正脸": [
+"Facing",
+"De frente"
+],
+"请员工睁开眼睛": [
+"Ask the employee to open their eyes",
+"Pida al empleado que abra los ojos"
+],
+"请员工闭上嘴，自然表情": [
+"Ask the employee to close their mouth, neutral expression",
+"Pida al empleado que cierre la boca, expresión neutral"
+],
+"表情": [
+"Expression",
+"Expresión"
+],
+"背景不是白色：请换到白墙前": [
+"Background isn't white: move in front of a white wall",
+"El fondo no es blanco: póngase frente a una pared blanca"
+],
+"背景有杂物或阴影：换一块干净的白墙": [
+"Background has objects or shadows: use a clean white wall",
+"El fondo tiene objetos o sombras: use una pared blanca limpia"
+],
+"背景太暗：开灯，或让员工离墙近一点": [
+"Background too dark: turn on lights, or have the employee stand closer to the wall",
+"Fondo muy oscuro: encienda luces o que el empleado se acerque a la pared"
+],
+"白底": [
+"White bg",
+"Fondo blanco"
+],
+"脸太暗：多开灯，或让员工面向窗户": [
+"Face too dark: add light, or have the employee face a window",
+"Rostro muy oscuro: encienda más luces o que el empleado mire hacia una ventana"
+],
+"脸太亮（过曝）：避开直射的强光": [
+"Face too bright (overexposed): avoid direct strong light",
+"Rostro muy claro (sobreexpuesto): evite la luz fuerte directa"
+],
+"脸一边亮一边暗：让员工转向光源，或在暗的一侧补光": [
+"One side of the face is darker: turn toward the light, or add light on the dark side",
+"Un lado del rostro está más oscuro: gire hacia la luz o ilumine el lado oscuro"
+],
+"光线": [
+"Lighting",
+"Luz"
+],
+"拿稳": [
+"Steady",
+"Estable"
+],
+"拿稳手机，别晃": [
+"Hold the phone steady",
+"Sostenga el teléfono sin moverlo"
+],
+"完美！保持不动…": [
+"Perfect! Hold still…",
+"¡Perfecto! No se mueva…"
+],
+"还有没调好的地方：「": [
+"Not everything is right yet: “",
+"Todavía falta ajustar algo: “"
+],
+"没检测到人脸": [
+"No face detected",
+"No se detectó un rostro"
+],
+"」\n还是要现在拍吗？": [
+"”\nTake the photo anyway?",
+"”\n¿Tomar la foto de todos modos?"
+],
+"照样拍": [
+"Take anyway",
+"Tomar igual"
+],
+"这张没认出人脸（或者不止一个人），请重拍": [
+"No face found in this shot (or more than one person). Please retake.",
+"No se encontró un rostro en esta foto (o hay más de una persona). Tómela de nuevo."
+],
+"正在生成证件照…": [
+"Creating ID photo…",
+"Creando la foto de identificación…"
+],
+"生成失败：": [
+"Could not create photo: ",
+"No se pudo crear la foto: "
+],
+"正在加载人脸识别…": [
+"Loading face detection…",
+"Cargando detección de rostro…"
+],
+"眼睛 69%": [
+"Eyes 69%",
+"Ojos 69%"
+],
+"眼睛 56%": [
+"Eyes 56%",
+"Ojos 56%"
+],
+"头顶": [
+"Top of head",
+"Coronilla"
+],
+"下巴": [
+"Chin",
+"Barbilla"
+],
+"头部高度（要求 50–69%）": [
+"Head height (50–69% required)",
+"Altura de la cabeza (requerido 50–69%)"
+],
+"眼睛离底边（要求 56–69%）": [
+"Eyes from bottom (56–69% required)",
+"Ojos desde abajo (requerido 56–69%)"
+],
+"原始清晰度（至少 600px）": [
+"Source resolution (at least 600px)",
+"Resolución original (mínimo 600px)"
+],
+"输出尺寸": [
+"Output size",
+"Tamaño final"
+],
+"px（2×2 英寸 @600dpi）": [
+"px (2×2 in @600dpi)",
+"px (2×2 pulg. @600dpi)"
+],
+"保存中…": [
+"Saving…",
+"Guardando…"
+],
+"已存到「{n}」的员工档案（文件类型：证件照）。": [
+"Saved to {n}'s employee file (document type: ID photo).",
+"Guardada en el expediente de {n} (tipo de documento: foto de identificación)."
+],
+"保存成功": [
+"Saved",
+"Guardado"
+],
+"保存失败：": [
+"Save failed: ",
+"No se pudo guardar: "
+],
+"💾 存到员工档案": [
+"💾 Save to employee file",
+"💾 Guardar en expediente"
+],
+"🔓 已用拍照口令解锁 · <a href=\"#\" id=\"lockLink\">退出</a>": [
+"🔓 Unlocked with photo passcode · <a href=\"#\" id=\"lockLink\">Sign out</a>",
+"🔓 Desbloqueado con código de fotos · <a href=\"#\" id=\"lockLink\">Salir</a>"
+],
+"未登录：在上面输入<b>拍照口令</b>后点「查找员工」解锁，或 <a href=\"/admin\">登录管理后台</a>": [
+"Not signed in: enter the <b>photo passcode</b> above and tap “Find employee” to unlock, or <a href=\"/admin\">log in to the admin site</a>",
+"Sin sesión: ingrese arriba el <b>código de fotos</b> y toque “Buscar empleado” para desbloquear, o <a href=\"/admin\">inicie sesión en el panel</a>"
+],
+"例如 6265551234（也可输尾号）": [
+"e.g. 6265551234 (last digits also work)",
+"p. ej. 6265551234 (también sirven los últimos dígitos)"
+],
+"输入拍照口令": [
+"Enter photo passcode",
+"Ingrese el código de fotos"
+],
+"当前：已设置口令（出于安全不显示）": [
+"Current: a passcode is set (hidden for security)",
+"Actual: hay un código configurado (oculto por seguridad)"
+],
+"当前：未设置，没有账号的人无法使用本页": [
+"Current: not set; people without an account can't use this page",
+"Actual: no configurado; quien no tenga cuenta no puede usar esta página"
+],
+"无法解锁": [
+"Can't unlock",
+"No se pudo desbloquear"
+],
+"已解锁，现在输入员工手机号查找。": [
+"Unlocked. Now enter the employee's phone number.",
+"Desbloqueado. Ahora ingrese el teléfono del empleado."
+],
+"解锁成功": [
+"Unlocked",
+"Desbloqueado"
+],
+"拍照口令已保存。": [
+"Photo passcode saved.",
+"Código de fotos guardado."
+],
+"拍照口令已清空。": [
+"Photo passcode cleared.",
+"Código de fotos borrado."
+],
+"请输入口令": [
+"Enter a passcode",
+"Ingrese un código"
+],
+"清空后，用口令解锁的手机会立即失效。确定清空？": [
+"Phones unlocked with the passcode will be signed out right away. Clear it?",
+"Los teléfonos desbloqueados con el código se cerrarán de inmediato. ¿Borrarlo?"
+],
+"📸 证件照拍摄": [
+"📸 ID Photo",
+"📸 Foto de identificación"
+],
+"输入员工手机号 → 拍照 → 自动存进员工档案": [
+"Enter employee phone → take photo → saved to employee file",
+"Teléfono del empleado → tomar foto → se guarda en su expediente"
+],
+"员工手机号": [
+"Employee phone number",
+"Teléfono del empleado"
+],
+"查找员工": [
+"Find employee",
+"Buscar empleado"
+],
+"🔑 拍照口令（仅管理员可设）": [
+"🔑 Photo passcode (admins only)",
+"🔑 Código de fotos (solo administradores)"
+],
+"没有后台账号的同事，在上面手机号框输入这个口令、点「查找员工」就能用本页（只能找员工、拍证件照，碰不到后台别的东西），12 小时有效。改口令或清空会让已解锁的手机全部失效。": [
+"Coworkers without an admin account can type this passcode into the phone box above and tap “Find employee” to use this page (only to find employees and take ID photos; nothing else in the admin site). Valid for 12 hours. Changing or clearing it signs out every unlocked phone.",
+"Los compañeros sin cuenta pueden escribir este código en la casilla de teléfono y tocar “Buscar empleado” para usar esta página (solo buscar empleados y tomar fotos; nada más del panel). Vale 12 horas. Cambiarlo o borrarlo cierra todos los teléfonos desbloqueados."
+],
+"保存口令": [
+"Save passcode",
+"Guardar código"
+],
+"清空": [
+"Clear",
+"Borrar"
+],
+"拍摄小贴士": [
+"Tips",
+"Consejos"
+],
+"让员工站在<b>白墙前</b>，离墙半米左右（减少影子）": [
+"Have the employee stand <b>in front of a white wall</b>, about half a meter (1.5 ft) away (fewer shadows)",
+"Que el empleado se ponga <b>frente a una pared blanca</b>, a medio metro de ella (menos sombras)"
+],
+"你站在离员工 <b>1 米左右</b>，手机和对方眼睛同高、<b>竖着拿</b>": [
+"Stand <b>about 1 meter (3 ft)</b> from the employee, phone at eye level and <b>held upright</b>",
+"Párese a <b>1 metro aprox.</b> del empleado, con el teléfono a la altura de sus ojos y <b>en vertical</b>"
+],
+"光线从正面来最好，别背对窗户": [
+"Light from the front is best; don't stand with a window behind the employee",
+"Lo mejor es luz de frente; que el empleado no quede de espaldas a una ventana"
+],
+"摘掉帽子和眼镜，头发别挡住脸，自然表情、闭嘴、睁眼": [
+"Remove hat and glasses, keep hair off the face, neutral expression, mouth closed, eyes open",
+"Sin gorra ni lentes, el cabello sin tapar la cara, expresión neutral, boca cerrada, ojos abiertos"
+],
+"所有条件都对了会<b>自动拍</b>，你只要按屏幕提示调整手机": [
+"When everything is right it <b>shoots automatically</b>; just follow the on-screen hints",
+"Cuando todo esté bien <b>toma la foto sola</b>; solo siga las indicaciones en pantalla"
+],
+"正在启动相机…": [
+"Starting camera…",
+"Iniciando cámara…"
+],
+"自动拍": [
+"Auto",
+"Auto"
+],
+"正在加载人脸识别…<br><span class=\"muted\" style=\"color:#cbd5e1\">第一次打开需要几秒钟</span>": [
+"Loading face detection…<br><span class=\"muted\" style=\"color:#cbd5e1\">The first time takes a few seconds</span>",
+"Cargando detección de rostro…<br><span class=\"muted\" style=\"color:#cbd5e1\">La primera vez tarda unos segundos</span>"
+],
+"✅ 证件照": [
+"✅ ID Photo",
+"✅ Foto de identificación"
+],
+"美国 2×2 英寸规格（护照 / 证件通用）": [
+"US 2×2 inch format (passport / ID)",
+"Formato EE. UU. 2×2 pulg. (pasaporte / identificación)"
+],
+"背景处理成纯白": [
+"Make background pure white",
+"Fondo blanco puro"
+],
+"显示规格线（头部 50–69%、眼睛位置）": [
+"Show guide lines (head 50–69%, eye position)",
+"Mostrar guías (cabeza 50–69%, posición de ojos)"
+],
+"↺ 重拍": [
+"↺ Retake",
+"↺ Repetir"
+],
+"⬇ 下载照片": [
+"⬇ Download photo",
+"⬇ Descargar foto"
+],
+"🖨 4×6 打印版": [
+"🖨 4×6 print sheet",
+"🖨 Hoja 4×6 para imprimir"
+],
+"「4×6 打印版」一张 4×6 英寸相纸排 6 张，可以拿去 Walgreens / CVS 冲印后剪开。": [
+"The “4×6 print sheet” fits 6 photos on one 4×6 inch print; print it at Walgreens / CVS and cut them apart.",
+"La “hoja 4×6” pone 6 fotos en una impresión de 4×6 pulg.; imprímala en Walgreens / CVS y recórtelas."
+],
+"6–16 位数字": [
+"6–16 digits",
+"6–16 dígitos"
+],
+"返回": [
+"Back",
+"Volver"
+],
+"切换前后摄像头": [
+"Switch camera",
+"Cambiar cámara"
+],
+"拍照": [
+"Take photo",
+"Tomar foto"
+],
+"尝试次数太多，请过一会儿再试": [
+"Too many attempts. Please try again later.",
+"Demasiados intentos. Intente más tarde."
+],
+"还没设置拍照口令": [
+"No photo passcode has been set",
+"No se ha configurado un código de fotos"
+],
+"口令不对": [
+"Wrong passcode",
+"Código incorrecto"
+],
+"口令要 6–16 位纯数字": [
+"Passcode must be 6–16 digits",
+"El código debe tener de 6 a 16 dígitos"
+],
+"口令别用 10 位，容易和手机号搞混": [
+"Don't use 10 digits — it's easy to confuse with a phone number",
+"No use 10 dígitos: se confunde con un número de teléfono"
+],
+"没收到照片": [
+"No photo received",
+"No se recibió la foto"
+]
+};
+let LANG = (() => {
+  const q = new URLSearchParams(location.search).get('lang');
+  let v = q; try { v = v || localStorage.getItem('idphotoLang'); } catch (e) {}
+  return ['zh', 'en', 'es'].includes(v) ? v : 'zh';
+})();
+const T = s => { if (LANG === 'zh' || s == null) return s; const r = I18N[s]; return r ? r[LANG === 'en' ? 0 : 1] : s; };
+function applyLang() {
+  document.documentElement.lang = LANG; window.PA_DLG_LANG = LANG;
+  document.querySelectorAll('[data-i18n]').forEach(el => { if (el.dataset.zh == null) el.dataset.zh = el.innerHTML; el.innerHTML = T(el.dataset.zh); });
+  ['title', 'placeholder'].forEach(a => document.querySelectorAll(`[data-i18n-${a}]`).forEach(el => {
+    const k = 'zh' + a; if (el.dataset[k] == null) el.dataset[k] = el.getAttribute(a); el.setAttribute(a, T(el.dataset[k]));
+  }));
+  document.querySelectorAll('.langBar button').forEach(b => b.classList.toggle('on', b.dataset.lang === LANG));
+}
+document.querySelectorAll('.langBar button').forEach(b => b.onclick = () => {
+  LANG = b.dataset.lang; try { localStorage.setItem('idphotoLang', LANG); } catch (e) {}
+  applyLang(); renderAuth(lastStatus); if (lastList) renderResults(lastList);
+});
+applyLang();
+
 let emp = null;           // 选中的员工
 let facing = 'environment';
 let stream = null;
@@ -210,31 +762,33 @@ async function findEmp() {
   const phone = raw.replace(/\D/g, '');
   // 没登录时，框里输的东西先当「拍照口令」试一下
   if (!authMode && raw) { $('btnFind').disabled = true; try { await tryUnlock(raw); } finally { $('btnFind').disabled = false; } return; }
-  if (phone.length < 4) { showAlert('请输入至少 4 位手机号'); return; }
+  if (phone.length < 4) { showAlert(T('请输入至少 4 位手机号')); return; }
   $('btnFind').disabled = true;
   try {
     const r = await fetch('/api/admin/idphoto/lookup?phone=' + encodeURIComponent(phone), { headers: authHeaders(), credentials: 'same-origin' });
     if (r.status === 401 || r.status === 403) {
       authMode = null; renderAuth();
-      await showAlert('登录已失效。请重新输入拍照口令，或先登录管理后台。', { title: '需要登录' });
+      await showAlert(T('登录已失效。请重新输入拍照口令，或先登录管理后台。'), { title: T('需要登录') });
       return;
     }
     const list = await r.json();
-    if (!r.ok) throw new Error(list.error || '查找失败');
+    if (!r.ok) throw new Error(T(list.error || '查找失败'));
     renderResults(list);
-  } catch (e) { showAlert('查找失败：' + e.message); }
+  } catch (e) { showAlert(T('查找失败：') + e.message); }
   finally { $('btnFind').disabled = false; }
 }
+let lastList = null, lastStatus = null;
 function renderResults(list) {
+  lastList = list;
   const box = $('results');
-  if (!list.length) { box.innerHTML = '<p class="muted" style="margin:.8rem 0 0">没找到这个手机号的员工。请确认号码，或先在后台建好员工档案。</p>'; return; }
-  box.innerHTML = (list.length > 1 ? '<p class="muted" style="margin:.8rem 0 0">找到多个员工，点选要拍的那位：</p>' : '') +
+  if (!list.length) { box.innerHTML = T('<p class="muted" style="margin:.8rem 0 0">没找到这个手机号的员工。请确认号码，或先在后台建好员工档案。</p>'); return; }
+  box.innerHTML = (list.length > 1 ? T('<p class="muted" style="margin:.8rem 0 0">找到多个员工，点选要拍的那位：</p>') : '') +
     list.map((e, i) => `<div class="emp" data-i="${i}">
       ${e.last_photo_id ? `<img class="av" src="/api/idphoto/photo/${e.last_photo_id}" alt="">` : '<div class="av">👤</div>'}
       <div style="min-width:0;flex:1">
         <div class="nm">${esc(e.name)}</div>
         <div class="meta">${esc(e.employee_id || '#' + e.id)} · ${esc(e.phone)}${e.position ? ' · ' + esc(e.position) : ''}${e.status && e.status !== 'active' ? ' · <span style="color:var(--red)">' + esc(e.status) + '</span>' : ''}</div>
-        <div class="meta">${e.last_photo_at ? '已有证件照（' + esc(String(e.last_photo_at).slice(0, 10)) + '），再拍会新增一张' : '还没有证件照'}</div>
+        <div class="meta">${e.last_photo_at ? T('已有证件照（') + esc(String(e.last_photo_at).slice(0, 10)) + T('），再拍会新增一张') : T('还没有证件照')}</div>
       </div>
       <div style="font-size:1.3rem;color:var(--sky)">📸</div>
     </div>`).join('');
@@ -259,7 +813,7 @@ async function startCamera(e) {
     await Promise.all([openStream(), loadModels()]);
   } catch (err) {
     $('loading').style.display = 'none';
-    await showAlert((err && err.name === 'NotAllowedError') ? '没有相机权限：请在浏览器设置里允许这个网站使用相机。' : '启动失败：' + (err && err.message || err));
+    await showAlert((err && err.name === 'NotAllowedError') ? T('没有相机权限：请在浏览器设置里允许这个网站使用相机。') : T('启动失败：') + (err && err.message || err));
     stopCamera(); show('stLookup'); return;
   }
   $('loading').style.display = 'none';
@@ -269,7 +823,7 @@ async function startCamera(e) {
 function onOrient(e) { if (e.beta != null && e.gamma != null) tilt = { beta: e.beta, gamma: e.gamma }; }
 
 async function openStream() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('这个浏览器打不开相机：请用手机自带的 Safari / Chrome，并确认网址是 https 开头');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error(T('这个浏览器打不开相机：请用手机自带的 Safari / Chrome，并确认网址是 https 开头'));
   if (stream) stream.getTracks().forEach(t => t.stop());
   stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
@@ -283,7 +837,7 @@ async function openStream() {
 }
 // 加载进度显示在转圈下面, 卡在哪一步一眼能看出来
 function setLoading(msg) {
-  $('loadingTxt').innerHTML = esc(msg) + '<br><span class="muted" style="color:#cbd5e1">第一次打开需要几秒钟</span>';
+  $('loadingTxt').innerHTML = esc(msg) + T('<br><span class="muted" style="color:#cbd5e1">第一次打开需要几秒钟</span>');
 }
 function withTimeout(p, ms, msg) {
   let t;
@@ -295,7 +849,7 @@ async function fetchModel(url, label) {
   let idle = setTimeout(() => ctl.abort(), 20000);
   try {
     const r = await fetch(url, { signal: ctl.signal });
-    if (!r.ok) throw new Error(label + '下载失败（' + r.status + '）');
+    if (!r.ok) throw new Error(label + T('下载失败（') + r.status + ')');
     const total = +r.headers.get('content-length') || 0;
     if (!r.body || !r.body.getReader) return new Uint8Array(await r.arrayBuffer());
     const reader = r.body.getReader(), parts = [];
@@ -305,22 +859,22 @@ async function fetchModel(url, label) {
       if (done) break;
       parts.push(value); got += value.length;
       clearTimeout(idle); idle = setTimeout(() => ctl.abort(), 20000);
-      setLoading(`正在下载${label}… ${total ? Math.round(got * 100 / total) + '%' : (got / 1048576).toFixed(1) + ' MB'}`);
+      setLoading(T('正在下载') + label + `… ${total ? Math.round(got * 100 / total) + '%' : (got / 1048576).toFixed(1) + ' MB'}`);
     }
     const out = new Uint8Array(got);
     let o = 0; parts.forEach(b => { out.set(b, o); o += b.length; });
     return out;
   } catch (e) {
-    throw new Error(e && e.name === 'AbortError' ? label + '下载太慢，超时了' : (e && e.message || String(e)));
+    throw new Error(e && e.name === 'AbortError' ? label + T('下载太慢，超时了') : (e && e.message || String(e)));
   } finally { clearTimeout(idle); }
 }
 async function loadModelsFrom(src) {
-  setLoading('正在加载人脸识别程序…');
-  const mp = await withTimeout(import(`${src.base}/vision_bundle.mjs`), 30000, '人脸识别程序下载超时');
+  setLoading(T('正在加载人脸识别程序…'));
+  const mp = await withTimeout(import(`${src.base}/vision_bundle.mjs`), 30000, T('人脸识别程序下载超时'));
   const files = await mp.FilesetResolver.forVisionTasks(`${src.base}/wasm`);
-  const face = await fetchModel(src.face, '人脸模型');
-  const seg = await fetchModel(src.seg, '抠图模型');
-  setLoading('正在启动人脸识别…');
+  const face = await fetchModel(src.face, T('人脸模型'));
+  const seg = await fetchModel(src.seg, T('抠图模型'));
+  setLoading(T('正在启动人脸识别…'));
   const mk = async delegate => {
     const lm = await mp.FaceLandmarker.createFromOptions(files, {
       baseOptions: { modelAssetBuffer: face, delegate }, runningMode: 'VIDEO', numFaces: 2,
@@ -333,8 +887,8 @@ async function loadModelsFrom(src) {
   };
   // 有些手机 / 微信里 GPU 模式会一直卡着不报错: 等 15 秒不行就换 CPU
   let pair;
-  try { pair = await withTimeout(mk('GPU'), 15000, 'GPU 启动超时'); }
-  catch (e) { setLoading('正在启动人脸识别（兼容模式）…'); pair = await withTimeout(mk('CPU'), 45000, '人脸识别启动超时'); }
+  try { pair = await withTimeout(mk('GPU'), 15000, T('GPU 启动超时')); }
+  catch (e) { setLoading(T('正在启动人脸识别（兼容模式）…')); pair = await withTimeout(mk('CPU'), 45000, T('人脸识别启动超时')); }
   vision = files; [landmarker, segmenter] = pair;
 }
 async function loadModels() {
@@ -343,7 +897,7 @@ async function loadModels() {
   for (const src of MP_SOURCES) {
     try { await loadModelsFrom(src); return; } catch (e) { lastErr = e; console.warn('[idphoto] load from', src.base, 'failed:', e); }
   }
-  throw new Error((lastErr && lastErr.message || '人脸识别加载失败') + '。请检查网络后重试' + (IN_WECHAT ? '；或者点右上角「…」选「在浏览器打开」' : ''));
+  throw new Error((lastErr && lastErr.message || T('人脸识别加载失败')) + T('。请检查网络后重试') + (IN_WECHAT ? T('；或者点右上角「…」选「在浏览器打开」') : ''));
 }
 function stopCamera() {
   running = false;
@@ -354,7 +908,7 @@ function stopCamera() {
 $('btnCamBack').onclick = () => { stopCamera(); show('stLookup'); };
 $('btnFlip').onclick = async () => {
   facing = facing === 'environment' ? 'user' : 'environment';
-  try { await openStream(); history = []; } catch (e) { showAlert('切换摄像头失败：' + e.message); }
+  try { await openStream(); history = []; } catch (e) { showAlert(T('切换摄像头失败：') + e.message); }
 };
 $('shutter').onclick = () => capture(false);
 
@@ -434,18 +988,18 @@ function evaluate(v, res) {
   // 手机姿态：只要求竖着拿。陀螺仪角度不再拦拍照 —— 实拍时点快门那一下就会晃出范围,
   // 几乎拍不了；脸正不正交给「正脸」检查。右上角水平仪仍显示，仅作参考。
   const portrait = H >= W;
-  set('tilt', '手机竖直', portrait, portrait ? '' : '请把手机竖过来拿');
+  set('tilt', T('手机竖直'), portrait, portrait ? '' : T('请把手机竖过来拿'));
 
   const faces = res && res.faceLandmarks ? res.faceLandmarks : [];
   if (!faces.length) {
-    set('face', '人脸', false, '没看到人脸：让员工站到框里、正对镜头（太远也认不出，靠近一点）');
+    set('face', T('人脸'), false, T('没看到人脸：让员工站到框里、正对镜头（太远也认不出，靠近一点）'));
     return finish(checks, null);
   }
   if (faces.length > 1) {
-    set('face', '人脸', false, '画面里只能有一个人');
+    set('face', T('人脸'), false, T('画面里只能有一个人'));
     return finish(checks, null);
   }
-  set('face', '人脸', true, '');
+  set('face', T('人脸'), true, '');
   const lm = faces[0];
   const g = faceGeom(lm, W, H);
   const crop = cropFor(g, g.crownY);
@@ -454,38 +1008,38 @@ function evaluate(v, res) {
   // 距离：头部占画面高度
   const headFrac = (g.chin.y - g.crownY) / H;
   let dMsg = '';
-  if (headFrac > 0.46) dMsg = '离远一点（手机往后退）';
-  else if (headFrac < 0.2) dMsg = '靠近一点';
+  if (headFrac > 0.46) dMsg = T('离远一点（手机往后退）');
+  else if (headFrac < 0.2) dMsg = T('靠近一点');
   else if (nx.x < -0.01 || nx.x + nx.w > 1.01 || nx.y < -0.01 || nx.y + nx.h > 1.01) {
     // 框出了画面：先看是不是位置偏了
-    if (nx.w > 0.98 || nx.h > 0.98) dMsg = '离远一点（手机往后退）';
+    if (nx.w > 0.98 || nx.h > 0.98) dMsg = T('离远一点（手机往后退）');
   }
-  set('dist', '距离', !dMsg, dMsg);
+  set('dist', T('距离'), !dMsg, dMsg);
 
   // 位置：脸在中间
   const fx = g.cx / W, fy = g.eyeY / H;
   let pMsg = '';
   const mirror = facing === 'user';
-  if (fx < 0.4) pMsg = mirror ? '往画面中间挪一点' : '手机往左移一点';
-  else if (fx > 0.6) pMsg = mirror ? '往画面中间挪一点' : '手机往右移一点';
-  else if (nx.y < -0.01 || fy < 0.25) pMsg = '手机往上抬一点（头顶要留空）';
-  else if (nx.y + nx.h > 1.01 || fy > 0.6) pMsg = '手机往下放一点';
-  set('pos', '位置', !pMsg, pMsg);
+  if (fx < 0.4) pMsg = mirror ? T('往画面中间挪一点') : T('手机往左移一点');
+  else if (fx > 0.6) pMsg = mirror ? T('往画面中间挪一点') : T('手机往右移一点');
+  else if (nx.y < -0.01 || fy < 0.25) pMsg = T('手机往上抬一点（头顶要留空）');
+  else if (nx.y + nx.h > 1.01 || fy > 0.6) pMsg = T('手机往下放一点');
+  set('pos', T('位置'), !pMsg, pMsg);
 
   // 头部姿态
   let hMsg = '';
   const m = res.facialTransformationMatrixes && res.facialTransformationMatrixes[0];
   const e = m ? eulerFromMatrix(m) : { yaw: 0, pitch: 0 };
-  if (Math.abs(g.roll) > 8) hMsg = '请员工头摆正（别歪头）';
-  else if (Math.abs(e.yaw) > 8) hMsg = '请员工正对镜头（脸转向一边了）';
-  else if (Math.abs(e.pitch) > 12) hMsg = '请员工平视镜头（别抬头 / 低头）';
-  set('pose', '正脸', !hMsg, hMsg);
+  if (Math.abs(g.roll) > 8) hMsg = T('请员工头摆正（别歪头）');
+  else if (Math.abs(e.yaw) > 8) hMsg = T('请员工正对镜头（脸转向一边了）');
+  else if (Math.abs(e.pitch) > 12) hMsg = T('请员工平视镜头（别抬头 / 低头）');
+  set('pose', T('正脸'), !hMsg, hMsg);
 
   // 表情：睁眼、闭嘴
   let xMsg = '';
-  if (bs(res, 'eyeBlinkLeft') > 0.5 || bs(res, 'eyeBlinkRight') > 0.5) xMsg = '请员工睁开眼睛';
-  else if (bs(res, 'jawOpen') > 0.2) xMsg = '请员工闭上嘴，自然表情';
-  set('expr', '表情', !xMsg, xMsg);
+  if (bs(res, 'eyeBlinkLeft') > 0.5 || bs(res, 'eyeBlinkRight') > 0.5) xMsg = T('请员工睁开眼睛');
+  else if (bs(res, 'jawOpen') > 0.2) xMsg = T('请员工闭上嘴，自然表情');
+  set('expr', T('表情'), !xMsg, xMsg);
 
   // 像素分析
   const aw = W >= H ? 320 : Math.round(320 * W / H), ah = W >= H ? Math.round(320 * H / W) : 320;
@@ -505,11 +1059,11 @@ function evaluate(v, res) {
     const mean = parts.reduce((s, p) => s + p.mean * p.n, 0) / n;
     const sat = parts.reduce((s, p) => s + p.sat * p.n, 0) / n;
     const std = Math.max(...parts.map(p => p.std));
-    if (sat > 38) bMsg = '背景不是白色：请换到白墙前';
-    else if (std > 32) bMsg = '背景有杂物或阴影：换一块干净的白墙';
-    else if (mean < 130) bMsg = '背景太暗：开灯，或让员工离墙近一点';
+    if (sat > 38) bMsg = T('背景不是白色：请换到白墙前');
+    else if (std > 32) bMsg = T('背景有杂物或阴影：换一块干净的白墙');
+    else if (mean < 130) bMsg = T('背景太暗：开灯，或让员工离墙近一点');
   }
-  set('bg', '白底', !bMsg, bMsg, bNa);
+  set('bg', T('白底'), !bMsg, bMsg, bNa);
 
   // 脸部光线：两侧脸颊亮度对比
   const P = i => ({ x: lm[i].x, y: lm[i].y });
@@ -520,11 +1074,11 @@ function evaluate(v, res) {
   if (cA && cB && fh) {
     const avg = (cA.mean + cB.mean + fh.mean) / 3;
     const ratio = Math.min(cA.mean, cB.mean) / Math.max(cA.mean, cB.mean);
-    if (avg < 70) lMsg = '脸太暗：多开灯，或让员工面向窗户';
-    else if (avg > 225) lMsg = '脸太亮（过曝）：避开直射的强光';
-    else if (ratio < 0.72) lMsg = '脸一边亮一边暗：让员工转向光源，或在暗的一侧补光';
+    if (avg < 70) lMsg = T('脸太暗：多开灯，或让员工面向窗户');
+    else if (avg > 225) lMsg = T('脸太亮（过曝）：避开直射的强光');
+    else if (ratio < 0.72) lMsg = T('脸一边亮一边暗：让员工转向光源，或在暗的一侧补光');
   }
-  set('light', '光线', !lMsg, lMsg, !(cA && cB && fh));
+  set('light', T('光线'), !lMsg, lMsg, !(cA && cB && fh));
 
   // 拿稳
   const now = performance.now();
@@ -536,7 +1090,7 @@ function evaluate(v, res) {
   const span = recent.length >= 3 ? Math.max(
     Math.max(...recent.map(h => h.x)) - Math.min(...recent.map(h => h.x)),
     Math.max(...recent.map(h => h.y)) - Math.min(...recent.map(h => h.y))) : 1;
-  set('still', '拿稳', span < 0.012, '拿稳手机，别晃');
+  set('still', T('拿稳'), span < 0.012, T('拿稳手机，别晃'));
 
   return finish(checks, { nx, g, W, H });
 }
@@ -545,7 +1099,7 @@ function finish(checks, geo) {
   const list = ORDER.filter(k => checks[k]).map(k => ({ key: k, ...checks[k] }));
   const bad = list.find(c => !c.ok && !c.na);
   const allOk = !!geo && !bad && list.length === ORDER.length;
-  return { list, msg: bad ? bad.msg : (allOk ? '完美！保持不动…' : ''), allOk, geo };
+  return { list, msg: bad ? bad.msg : (allOk ? T('完美！保持不动…') : ''), allOk, geo };
 }
 
 const LABELS = { tilt: '手机竖直', face: '人脸', dist: '距离', pos: '位置', pose: '正脸', expr: '表情', bg: '白底', light: '光线', still: '拿稳' };
@@ -557,7 +1111,7 @@ function renderState(st) {
   $('chips').innerHTML = ORDER.map(k => {
     const c = byKey[k];
     const cls = !c ? 'na' : c.na ? 'na' : c.ok ? 'ok' : 'bad';
-    return `<span class="chip ${cls}">${c && c.ok && !c.na ? '✓ ' : ''}${LABELS[k]}</span>`;
+    return `<span class="chip ${cls}">${c && c.ok && !c.na ? '✓ ' : ''}${T(LABELS[k])}</span>`;
   }).join('');
   $('shutter').classList.toggle('ready', st.allOk);
   drawOverlay(st);
@@ -627,7 +1181,7 @@ async function capture(auto) {
   const v = $('video');
   if (!v.videoWidth || !running) return;
   if (!auto && lastState && !lastState.allOk) {
-    if (!await showConfirm('还有没调好的地方：「' + (lastState.msg || '没检测到人脸') + '」\n还是要现在拍吗？', { confirmLabel: '照样拍' })) return;
+    if (!await showConfirm(T('还有没调好的地方：「') + (lastState.msg || T('没检测到人脸')) + T('」\n还是要现在拍吗？'), { confirmLabel: T('照样拍') })) return;
   }
   const W = v.videoWidth, H = v.videoHeight;
   const full = document.createElement('canvas');
@@ -637,10 +1191,10 @@ async function capture(auto) {
   if (navigator.vibrate) navigator.vibrate(60);
   const t = Math.max(performance.now(), lastTs + 1); lastTs = t;
   const res = landmarker.detectForVideo(full, t);
-  if (!res.faceLandmarks || res.faceLandmarks.length !== 1) { showAlert('这张没认出人脸（或者不止一个人），请重拍'); return; }
+  if (!res.faceLandmarks || res.faceLandmarks.length !== 1) { showAlert(T('这张没认出人脸（或者不止一个人），请重拍')); return; }
   running = false;
   clearCountdown();
-  $('loading').style.display = 'flex'; $('loadingTxt').textContent = '正在生成证件照…';
+  $('loading').style.display = 'flex'; $('loadingTxt').textContent = T('正在生成证件照…');
   try {
     let mask = null;
     try {
@@ -655,9 +1209,9 @@ async function capture(auto) {
     $('revWho').textContent = '· ' + emp.name;
     show('stReview');
   } catch (e) {
-    showAlert('生成失败：' + e.message);
+    showAlert(T('生成失败：') + e.message);
     running = true; requestAnimationFrame(loop);
-  } finally { $('loading').style.display = 'none'; setLoading('正在加载人脸识别…'); }
+  } finally { $('loading').style.display = 'none'; setLoading(T('正在加载人脸识别…')); }
 }
 
 // ─── ③ 生成 2x2 证件照 ───
@@ -728,11 +1282,11 @@ function drawGuides() {
   const y = f => OUT * f;
   ctx.lineWidth = 3;
   ctx.strokeStyle = 'rgba(37,99,235,.8)'; ctx.setLineDash([14, 10]);
-  [[1 - 0.69, '眼睛 69%'], [1 - 0.56, '眼睛 56%']].forEach(([f, t]) => { ctx.beginPath(); ctx.moveTo(0, y(f)); ctx.lineTo(OUT, y(f)); ctx.stroke(); ctx.fillStyle = 'rgba(37,99,235,.9)'; ctx.font = 'bold 34px sans-serif'; ctx.fillText(t, 14, y(f) - 10); });
+  [[1 - 0.69, T('眼睛 69%')], [1 - 0.56, T('眼睛 56%')]].forEach(([f, t]) => { ctx.beginPath(); ctx.moveTo(0, y(f)); ctx.lineTo(OUT, y(f)); ctx.stroke(); ctx.fillStyle = 'rgba(37,99,235,.9)'; ctx.font = 'bold 34px sans-serif'; ctx.fillText(t, 14, y(f) - 10); });
   ctx.strokeStyle = 'rgba(16,185,129,.85)';
   const { g, crownY, crop } = shot.geo, k = OUT / crop.S;
   const ct = (crownY - crop.y) * k, cb = (g.chin.y - crop.y) * k;
-  [[ct, '头顶'], [cb, '下巴']].forEach(([yy, t]) => { ctx.beginPath(); ctx.moveTo(OUT * 0.25, yy); ctx.lineTo(OUT * 0.75, yy); ctx.stroke(); ctx.fillStyle = 'rgba(16,185,129,.95)'; ctx.fillText(t, OUT * 0.76, yy + 12); });
+  [[ct, T('头顶')], [cb, T('下巴')]].forEach(([yy, t]) => { ctx.beginPath(); ctx.moveTo(OUT * 0.25, yy); ctx.lineTo(OUT * 0.75, yy); ctx.stroke(); ctx.fillStyle = 'rgba(16,185,129,.95)'; ctx.fillText(t, OUT * 0.76, yy + 12); });
   ctx.setLineDash([]);
 }
 function renderChecks() {
@@ -741,10 +1295,10 @@ function renderChecks() {
   const eyePct = (1 - (g.eyeY - crop.y) / crop.S) * 100;
   const srcPx = Math.round(crop.S);
   const rows = [
-    ['头部高度（要求 50–69%）', headPct.toFixed(0) + '%', headPct >= 50 && headPct <= 69],
-    ['眼睛离底边（要求 56–69%）', eyePct.toFixed(0) + '%', eyePct >= 56 && eyePct <= 69],
-    ['原始清晰度（至少 600px）', srcPx + 'px', srcPx >= 600],
-    ['输出尺寸', OUT + '×' + OUT + 'px（2×2 英寸 @600dpi）', true]
+    [T('头部高度（要求 50–69%）'), headPct.toFixed(0) + '%', headPct >= 50 && headPct <= 69],
+    [T('眼睛离底边（要求 56–69%）'), eyePct.toFixed(0) + '%', eyePct >= 56 && eyePct <= 69],
+    [T('原始清晰度（至少 600px）'), srcPx + 'px', srcPx >= 600],
+    [T('输出尺寸'), OUT + '×' + OUT + T('px（2×2 英寸 @600dpi）'), true]
   ];
   $('checks').innerHTML = rows.map(([k, v, ok]) => `<li><span>${k}</span><span class="v ${ok ? 'ok' : 'bad'}">${ok ? '✓ ' : '✗ '}${v}</span></li>`).join('');
 }
@@ -770,36 +1324,37 @@ $('btnDlSheet').onclick = async () => {
   download(await toBlob(s, 0.95), fileBase() + '-4x6.jpg');
 };
 $('btnSave').onclick = async () => {
-  const btn = $('btnSave'); btn.disabled = true; btn.textContent = '保存中…';
+  const btn = $('btnSave'); btn.disabled = true; btn.textContent = T('保存中…');
   try {
     const fd = new FormData();
     fd.append('file', await toBlob($('outCanvas'), 0.95), fileBase() + '.jpg');
     const r = await fetch(`/api/idphoto/employees/${emp.id}/photo`,{ method: 'POST', body: fd, headers: authHeaders(), credentials: 'same-origin' });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok || !j.success) throw new Error(j.error || ('HTTP ' + r.status));
-    await showAlert(`已存到「${emp.name}」的员工档案（文件类型：证件照）。`, { title: '保存成功', color: 'green' });
-    $('phone').value = ''; $('results').innerHTML = ''; shot = null;
+    if (!r.ok || !j.success) throw new Error(j.error ? T(j.error) : ('HTTP ' + r.status));
+    await showAlert(T('已存到「{n}」的员工档案（文件类型：证件照）。').replace('{n}', emp.name), { title: T('保存成功'), color: 'green' });
+    $('phone').value = ''; $('results').innerHTML = ''; lastList = null; shot = null;
     show('stLookup'); $('phone').focus();
-  } catch (e) { showAlert('保存失败：' + e.message); }
-  finally { btn.disabled = false; btn.textContent = '💾 存到员工档案'; }
+  } catch (e) { showAlert(T('保存失败：') + e.message); }
+  finally { btn.disabled = false; btn.textContent = T('💾 存到员工档案'); }
 };
 
 // ─── 登录状态 / 拍照口令 ───
 let authMode = null;   // 'admin' | 'passcode' | null
 function renderAuth(st) {
+  if (st) lastStatus = st; else st = lastStatus;
   const line = $('authLine');
   if (authMode === 'passcode') {
     line.style.display = '';
-    line.innerHTML = '🔓 已用拍照口令解锁 · <a href="#" id="lockLink">退出</a>';
+    line.innerHTML = T('🔓 已用拍照口令解锁 · <a href="#" id="lockLink">退出</a>');
     $('lockLink').onclick = async ev => { ev.preventDefault(); await fetch('/api/idphoto/lock', { method: 'POST', credentials: 'same-origin' }); authMode = null; renderAuth(); };
   } else if (!authMode) {
     line.style.display = '';
-    line.innerHTML = '未登录：在上面输入<b>拍照口令</b>后点「查找员工」解锁，或 <a href="/admin">登录管理后台</a>';
+    line.innerHTML = T('未登录：在上面输入<b>拍照口令</b>后点「查找员工」解锁，或 <a href="/admin">登录管理后台</a>');
   } else line.style.display = 'none';
-  $('phone').placeholder = authMode ? '例如 6265551234（也可输尾号）' : '输入拍照口令';
+  $('phone').placeholder = authMode ? T('例如 6265551234（也可输尾号）') : T('输入拍照口令');
   if (st) {
     $('pcCard').style.display = authMode === 'admin' && st.role === 'admin' ? '' : 'none';
-    $('pcState').textContent = st.passcode_set ? '当前：已设置口令（出于安全不显示）' : '当前：未设置，没有账号的人无法使用本页';
+    $('pcState').textContent = st.passcode_set ? T('当前：已设置口令（出于安全不显示）') : T('当前：未设置，没有账号的人无法使用本页');
   }
 }
 async function loadAuth() {
@@ -811,22 +1366,22 @@ async function loadAuth() {
 async function tryUnlock(code) {
   const r = await fetch('/api/idphoto/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ code }) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { showAlert(j.error || '口令不对', { title: '无法解锁' }); return; }
+  if (!r.ok) { showAlert(T(j.error || '口令不对'), { title: T('无法解锁') }); return; }
   $('phone').value = '';
   await loadAuth();
-  showAlert('已解锁，现在输入员工手机号查找。', { title: '解锁成功', color: 'green' });
+  showAlert(T('已解锁，现在输入员工手机号查找。'), { title: T('解锁成功'), color: 'green' });
   $('phone').focus();
 }
 async function savePasscode(code) {
   const r = await fetch('/api/idphoto/passcode', { method: 'PUT', headers: { 'Content-Type': 'application/json', ...authHeaders() }, credentials: 'same-origin', body: JSON.stringify({ code }) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { showAlert(j.error || ('HTTP ' + r.status)); return; }
+  if (!r.ok) { showAlert(j.error ? T(j.error) : ('HTTP ' + r.status)); return; }
   $('pcInput').value = '';
   await loadAuth();
-  showAlert(code ? '拍照口令已保存。' : '拍照口令已清空。', { color: 'green' });
+  showAlert(code ? T('拍照口令已保存。') : T('拍照口令已清空。'), { color: 'green' });
 }
-$('pcSave').onclick = () => { const c = $('pcInput').value.trim(); if (!c) { showAlert('请输入口令'); return; } savePasscode(c); };
-$('pcClear').onclick = async () => { if (await showConfirm('清空后，用口令解锁的手机会立即失效。确定清空？')) savePasscode(''); };
+$('pcSave').onclick = () => { const c = $('pcInput').value.trim(); if (!c) { showAlert(T('请输入口令')); return; } savePasscode(c); };
+$('pcClear').onclick = async () => { if (await showConfirm(T('清空后，用口令解锁的手机会立即失效。确定清空？'))) savePasscode(''); };
 
 // 后台带过来的 ?phone=
 const qp = new URLSearchParams(location.search).get('phone');
