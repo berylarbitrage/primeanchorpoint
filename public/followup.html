@@ -30,21 +30,28 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .layout{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:12px;align-items:start}
 .calCard{order:-1}   /* 日历放最上面, 下面是整宽的工作清单 */
 .needs{margin-top:8px;border:1px solid var(--g200);border-radius:9px;overflow:hidden}
-.nd{display:flex;flex-wrap:wrap;align-items:center;column-gap:10px;row-gap:3px;padding:7px 10px;border-top:1px solid var(--g200);background:var(--bg,#fff);min-width:0;border-left:4px solid var(--fg,transparent)}
+/* 问客户要不要人: 每家一行, 固定几列对齐 — [勾选] 公司 · 招聘负责人 · 情况 · 按钮 */
+.nd{display:grid;grid-template-columns:minmax(160px,240px) 130px minmax(0,1fr) auto;align-items:center;column-gap:14px;padding:8px 12px;border-top:1px solid var(--g200);background:var(--bg,#fff);min-width:0;border-left:4px solid var(--fg,transparent)}
+.nd.adm{grid-template-columns:16px minmax(160px,240px) 130px minmax(0,1fr) auto}
 .nd:first-child{border-top:0}
 .nd.st-wait{border-left-color:var(--g200)}
-.nd.due.st-wait,.nd.due.st-chase{box-shadow:inset 0 0 0 1px #fecaca}
 .nd.sel{background:#fef2f2}
-.nd input[type=checkbox]{width:auto;flex:none}
-.nd .nmw{flex:1 1 140px;min-width:0}
+.nd input[type=checkbox]{width:auto;margin:0}
+.nd .nmw{min-width:0}
 .nd .nm{font-weight:800;font-size:.88rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nd .stag{font-size:.68rem;font-weight:700;color:var(--fg)}
-.nd .own{width:120px;flex:none}
-.nd select.own{width:120px;flex:none;padding:.2rem .3rem;font-size:.76rem}
-.nd .sub{flex-basis:100%;order:9;min-width:0;font-size:.76rem;color:var(--g600);line-height:1.4}
-.nd.adm .sub{padding-left:23px}
+.nd .own{width:130px}
+.nd select.own{padding:.2rem .3rem;font-size:.76rem}
+.nd .sub{min-width:0;font-size:.76rem;color:var(--g600);line-height:1.4}
 .nd .rcinfo{display:inline-block;background:#ffedd5;color:#9a3412;border-radius:999px;padding:0 .45rem;font-weight:600;margin-top:2px}
-.nd .ops{display:flex;gap:.3rem;flex:none;flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
+.nd .ops{display:flex;gap:.3rem;justify-content:flex-end;align-items:center}
+.nd .ops .btn{justify-content:center}
+.nd .ops .b-yes,.nd .ops .b-no{width:66px}
+.nd .ops .b-nudge{width:72px}
+.nd .ops .b-hire{width:calc(204px + .6rem)}
+.nd .ops .b-note{width:46px}
+.nd .ops .b-x{width:32px;padding-left:0;padding-right:0}
+.nd .ops .ph{visibility:hidden}
 .steps{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px}
 .step{font-size:.74rem;font-weight:700;padding:.12rem .5rem;border-radius:999px;background:var(--g100);color:var(--g500)}
 .step.ok{background:#dcfce7;color:#166534}
@@ -53,7 +60,7 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .ndHead{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:6px;font-size:.8rem}
 .ndHead label{margin:0;display:flex;gap:.3rem;align-items:center;font-weight:600}
 .ndHead input{width:auto}
-@media (max-width:900px){.nd .nmw{width:auto;flex:1}.nd .ops{order:10;flex-basis:100%;justify-content:flex-start}}
+@media (max-width:900px){.nd,.nd.adm{display:flex;flex-wrap:wrap;row-gap:4px}.nd .nmw{flex:1}.nd .sub{flex-basis:100%;order:9}.nd .ops{order:10;flex-basis:100%;justify-content:flex-start}.nd .ops .ph{display:none}}
 .intro{margin-top:.2rem}
 .intro summary{cursor:pointer;color:var(--g500);font-size:.78rem;list-style:none}
 .intro summary::-webkit-details-marker{display:none}
@@ -116,7 +123,6 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .rule{border:1px solid var(--g200);border-radius:10px;padding:8px 10px;margin-top:8px}
 .rule.off{opacity:.55}
 /* 宽屏: 一行放得下 — 公司名、负责人、催的情况、按钮都在同一行 */
-@media (min-width:1100px){.nd .nmw{flex:none;width:250px}.nd .sub{flex:1 1 200px;flex-basis:auto;order:0;padding-left:0!important}}
 @media (max-width:640px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.day{min-height:56px;padding:2px}.chip{font-size:0;height:5px;padding:0;margin-top:2px}.dn{font-size:.68rem}.dots{display:none}.cats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 </head>
@@ -672,7 +678,7 @@ function needsBox(list) {
     let info = '';
     if (t.status === 'open') {
       const last = x.nudges[x.nudges.length - 1];
-      info = last ? `已催 <b>${x.nudges.length}</b> 次 · 最后 ${esc(timeOf(last))}（${ago(logTime(last))}）${last.note && !/^没回复/.test(last.note) ? ' · ' + esc(last.note) : ''}` : '今天还没问';
+      info = last ? `已催 <b>${x.nudges.length}</b> 次 · 最后 ${esc(timeOf(last))}（${ago(logTime(last))}）${last.note && !/^没回复/.test(last.note) ? ' · ' + esc(last.note) : ''}` : '';
       if (due(x)) info += ` <span class="tag" style="background:#fee2e2;color:#b91c1c">${last ? '该催了' : '去问'}</span>`;
     } else {
       const a = t.logs.filter(l => l.kind === 'answer').pop();
@@ -680,13 +686,15 @@ function needsBox(list) {
     }
     if (rc) info += ` <span class="rcinfo">📢 ${esc((rc.recruit_jobs || []).map(j => j.position).join('、') || '招人')}${rc.owner ? ' · 客服 ' + esc(rc.owner) : ''}${rc.status === 'done' ? ' · 报完成等总监确认' : rc.status === 'closed' ? ' · 已完成' : rc.start_date < D.today ? ' · ' + md(rc.start_date) + ' 起' : ''}</span>`;
     const ops = [];
-    if (t.status === 'open') ops.push(`<button class="btn btn-teal btn-sm" onclick="openAns(${t.id},'yes')">🙋 要人</button>`,
-      `<button class="btn btn-outline btn-sm" onclick="quickNo(${t.id})">🙅 不要</button>`,
-      `<button class="btn btn-amber btn-sm" title="客户没回复，又催了一次（自动记时间）" onclick="quickNudge(${t.id}, this)">📣 催了${x.nudges.length ? ' ' + x.nudges.length : ''}</button>`);
-    if (rc && rc.status === 'open') ops.push(`<button class="btn btn-green btn-sm" onclick="hireDone(${rc.id})">✅ 招聘完成</button>`);
-    if (D.boss && rc && rc.status === 'done') ops.push(`<button class="btn btn-green btn-sm" onclick="hireDone(${rc.id})">✅ 确认招聘完成</button>`);
-    ops.push(`<button class="btn btn-outline btn-sm" title="备注 / 历史记录" onclick="openNote(${t.id})">📝${t.logs.filter(l => l.kind !== 'create').length ? ' ' + t.logs.filter(l => l.kind !== 'create').length : ''}</button>`);
-    if (adm && t.status === 'open') ops.push(`<button class="btn btn-outline btn-sm" title="去掉这家" onclick="openRemove([${t.id}])">✕</button>`);
+    if (t.status === 'open') ops.push(`<button class="btn btn-teal btn-sm b-yes" onclick="openAns(${t.id},'yes')">🙋 要人</button>`,
+      `<button class="btn btn-outline btn-sm b-no" onclick="quickNo(${t.id})">🙅 不要</button>`,
+      `<button class="btn btn-amber btn-sm b-nudge" title="客户没回复，又催了一次（自动记时间）" onclick="quickNudge(${t.id}, this)">📣 催了${x.nudges.length ? ' ' + x.nudges.length : ''}</button>`);
+    else if (rc && rc.status === 'open') ops.push(`<button class="btn btn-green btn-sm b-hire" onclick="hireDone(${rc.id})">✅ 招聘完成</button>`);
+    else if (D.boss && rc && rc.status === 'done') ops.push(`<button class="btn btn-green btn-sm b-hire" onclick="hireDone(${rc.id})">✅ 确认招聘完成</button>`);
+    else ops.push('<span class="btn btn-sm b-hire ph"></span>');
+    if (t.status === 'open' && rc && rc.status === 'open') ops.unshift(`<button class="btn btn-green btn-sm" onclick="hireDone(${rc.id})">✅ 招聘完成</button>`);   // 前几天要的人还没招完
+    ops.push(`<button class="btn btn-outline btn-sm b-note" title="备注 / 历史记录" onclick="openNote(${t.id})">📝${t.logs.filter(l => l.kind !== 'create').length ? ' ' + t.logs.filter(l => l.kind !== 'create').length : ''}</button>`);
+    if (adm) ops.push(t.status === 'open' ? `<button class="btn btn-outline btn-sm b-x" title="去掉这家" onclick="openRemove([${t.id}])">✕</button>` : '<span class="btn btn-sm b-x ph"></span>');
     return `<div class="nd st-${st} ${adm ? 'adm' : ''} ${NSEL.has(t.id) ? 'sel' : ''} ${due(x) ? 'due' : ''}" style="--bg:${bg};--fg:${fg}">
       ${adm ? (t.status === 'open' ? `<input type="checkbox" ${NSEL.has(t.id) ? 'checked' : ''} onchange="nSel(${t.id}, this.checked)">` : '<span style="width:13px;flex:none"></span>') : ''}
       <div class="nmw"><div class="nm" title="${esc(t.partner_name || t.title)}">${esc(t.partner_name || t.title)}</div><span class="stag">${lbl}</span></div>
@@ -917,7 +925,7 @@ function taskCard(t) {
     acts.push(`<button class="btn btn-outline btn-sm" onclick="openEdit(${t.id})">✏ 修改</button>`);
     if (['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openLog(${t.id},'cancel')">✗ 取消</button>`);
     if (D.can_hide && t.rule_id && t.partner_id && ['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openRemove([${t.id}])">➖ 去掉这家</button>`);
-    acts.push(`<button class="btn btn-red btn-sm" onclick="delTask(${t.id})">🗑</button>`);
+    acts.push(`<button class="btn btn-red btn-sm" onclick="delTask(${t.id})">🗑 删除</button>`);
   }
   }
   const logs = t.logs.slice().reverse();
@@ -1011,9 +1019,11 @@ async function saveTask(btn) {
 async function delTask(id) {
   const t = D.tasks.find(x => x.id === id);
   if (!(await ask('🗑 删除', `删除「${t.title}」和它所有的跟进记录？\n（只是不用再盯了的话，用「取消」更好，记录会留着）`, '删除', 'btn-red', 1))) return;
-  const j = await api('/api/followup/' + id, { method: 'DELETE' });
-  if (j.error) return toast(j.error, true);
-  toast('已删除'); load();
+  let j;
+  try { j = await api('/api/followup/' + id, { method: 'DELETE' }); } catch (e) { return toast('删除失败：' + e.message, true); }
+  if (j.error) return toast('删除失败：' + j.error, true);
+  if (j.pending) return toast('已提交审批，admin 同意后才会删除', true);
+  toast('已删除'); await load();
 }
 
 // ── 跟进记录 / 报完成 / 确认 / 退回 / 取消 / 顺延 ──
