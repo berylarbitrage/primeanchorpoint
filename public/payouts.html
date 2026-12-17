@@ -186,6 +186,11 @@ pre.txt.dim{color:var(--g400)}
 <script>
 let TOKEN = localStorage.getItem('acct_token') || localStorage.getItem('adminToken') || '';
 let D = null, VIEW = 'week', WEEK = '', FILTER = 'all';
+// 付款方式筛选: 'all' / gusto / zelle / … / 'none' (付款方式待定)。分两种方式付的, 两种都算
+let PMF = 'all';   // 不记住: 每次打开都是全部, 免得「复制全部待付款」不知不觉只复制了一种
+const rowPMs = r => { const m = (r.method || (r.payout && r.payout.pay_method) || '').split('+').filter(Boolean); return m.length ? m : ['none']; };
+const pmOk = r => PMF === 'all' || rowPMs(r).includes(PMF);
+function setPMF(v) { PMF = v; renderBar(); renderList(); }
 const SEL = new Set();          // 勾选的发票
 const COPIED = new Set();       // 这次复制过的付款 id
 const ST_LABEL = { ready: '可以生成', generated: '已生成 · 待付款', paid: '✓ 已付款', blocked: '还不能付', skip: '不用付' };
@@ -397,29 +402,38 @@ function renderBar() {
   const allReady = D.invoices.reduce((t, v) => t + v.counts.ready + v.counts.stale, 0);
   const pend = pendingRows();
   const chip = (f, label, num) => `<button class="chip ${FILTER === f ? 'on' : ''}" onclick="FILTER='${f}';renderBar();renderList()">${label}${num != null ? ' ' + num : ''}</button>`;
-  const rows = allRows();
+  const all = allRows();
+  // 状态按钮上的数字跟着付款方式筛选走; 付款方式下拉里的数字跟着状态筛选走
+  const rows = all.filter(pmOk);
+  const stRows = all.filter(r => FILTER === 'all' || r.status === FILTER);
+  const pmCount = m => stRows.filter(r => m === 'all' || rowPMs(r).includes(m)).length;
+  const pmList = [...new Set([...Object.keys(D.method_label || {}), ...all.flatMap(rowPMs)])].filter(m => m !== 'skip' && m !== 'none' && (pmCount(m) || m === PMF));
+  const pmLabel = m => m === 'none' ? '付款方式待定' : (D.method_label || {})[m] || m;
+  const pmSel = `<select onchange="setPMF(this.value)" title="按付款方式筛选（分两种方式付的，两种都算）" style="font-size:.76rem;padding:.2rem .4rem;border-radius:999px;border:1px solid ${PMF === 'all' ? 'var(--g300)' : '#0f4c6b'};${PMF === 'all' ? '' : 'background:#0f4c6b;color:#fff;font-weight:700'}">
+      <option value="all">💳 付款方式：全部 ${pmCount('all')}</option>${pmList.map(m => `<option value="${esc(m)}" ${PMF === m ? 'selected' : ''}>${esc(pmLabel(m))} ${pmCount(m)}</option>`).join('')}
+      ${pmCount('none') || PMF === 'none' ? `<option value="none" ${PMF === 'none' ? 'selected' : ''}>付款方式待定 ${pmCount('none')}</option>` : ''}</select>`;
   document.getElementById('bar').innerHTML = n ? `
     <label class="muted" style="display:inline-flex;gap:.3rem;align-items:center;font-weight:700"><input type="checkbox" ${SEL.size && SEL.size === n ? 'checked' : ''} onchange="selAll(this.checked)"> 全选发票（${SEL.size}/${n}）</label>
     <button class="btn btn-blue btn-sm" ${SEL.size ? '' : 'disabled'} onclick="generate(selInvs().map(v=>v.id))" title="勾选的发票上，付款方式定了的人都生成付款信息">⚡ 生成选中的发票${SEL.size ? `（${selReady} 人）` : ''}</button>
     <button class="btn btn-outline btn-sm" ${allReady ? '' : 'disabled'} onclick="generate(D.invoices.map(v=>v.id))">⚡ ${VIEW === 'todo' ? '全部' : '这周全部'}生成（${allReady} 人）</button>
-    <button class="btn btn-green btn-sm" ${pend.length ? '' : 'disabled'} onclick="copyAll()" title="${SEL.size ? '勾选的发票上' : '下面所有'}已生成、还没付的，一次复制">📋 复制全部待付款（${pend.length}）</button>
-    <span style="margin-left:auto;display:flex;gap:.3rem;flex-wrap:wrap">
-      ${chip('all', '全部', rows.length)}${chip('generated', '待付款', rows.filter(r => r.status === 'generated').length)}${chip('ready', '可以生成', rows.filter(r => r.status === 'ready').length)}${chip('paid', '已付款', rows.filter(r => r.status === 'paid').length)}${chip('blocked', '还不能付', rows.filter(r => r.status === 'blocked').length)}
+    <button class="btn btn-green btn-sm" ${pend.length ? '' : 'disabled'} onclick="copyAll()" title="${SEL.size ? '勾选的发票上' : '下面所有'}已生成、还没付的${PMF !== 'all' ? '（只算 ' + esc(pmLabel(PMF)) + '）' : ''}，一次复制">📋 复制全部待付款${PMF !== 'all' ? ' · ' + esc(pmLabel(PMF)) : ''}（${pend.length}）</button>
+    <span style="margin-left:auto;display:flex;gap:.3rem;flex-wrap:wrap;align-items:center">
+      ${pmSel}${chip('all', '全部', rows.length)}${chip('generated', '待付款', rows.filter(r => r.status === 'generated').length)}${chip('ready', '可以生成', rows.filter(r => r.status === 'ready').length)}${chip('paid', '已付款', rows.filter(r => r.status === 'paid').length)}${chip('blocked', '还不能付', rows.filter(r => r.status === 'blocked').length)}
     </span>` : '';
 }
 function selAll(on) { SEL.clear(); if (on) D.invoices.forEach(v => SEL.add(v.id)); renderBar(); renderList(); }
 function selOne(id, on) { if (on) SEL.add(id); else SEL.delete(id); renderBar(); }
 function pendingRows() {
   const invs = SEL.size ? selInvs() : D.invoices;
-  return invs.flatMap(v => v.rows.filter(r => r.status === 'generated' && r.payout));
+  return invs.flatMap(v => v.rows.filter(r => r.status === 'generated' && r.payout && pmOk(r)));
 }
 
 function renderList() {
   const el = document.getElementById('list');
   if (!D.invoices.length) { el.innerHTML = `<div class="card empty">${VIEW === 'todo' ? '🎉 最近 16 周的发票都付完了' : wkLabel(WEEK) + ' 这周没有发票'}</div>`; return; }
   el.innerHTML = D.invoices.map(v => {
-    const rows = v.rows.filter(r => FILTER === 'all' || r.status === FILTER);
-    if (FILTER !== 'all' && !rows.length) return '';
+    const rows = v.rows.filter(r => (FILTER === 'all' || r.status === FILTER) && pmOk(r));
+    if ((FILTER !== 'all' || PMF !== 'all') && !rows.length) return '';
     const c = v.counts;
     return `<div class="card inv">
       <div class="inv-h">

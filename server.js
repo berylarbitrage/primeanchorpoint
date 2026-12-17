@@ -10906,9 +10906,15 @@ function _fuLog(taskId, kind, note, req, nextDate) {
   db.prepare('INSERT INTO followup_logs (task_id, kind, note, next_date, by_name, by_id, day) VALUES (?,?,?,?,?,?,?)')
     .run(taskId, kind, String(note || '').trim().slice(0, 2000), _calDate(nextDate), req ? _calName(req) : '系统', req ? req.userId : null, _fuToday());
 }
+// admin 设的「不显示的公司」: 不再给这些公司生成固定任务, 页面 / 晚上的汇报 / 早上的提醒都不列它们的工作
+function _fuHidden() {
+  try { const r = db.prepare("SELECT value FROM app_settings WHERE key='followup_hidden_partners'").get(); return new Set(String(r ? r.value : '').split(',').map(Number).filter(Boolean)); }
+  catch (e) { return new Set(); }
+}
 function _fuTaskRows(where = '', ...args) {
   const users = {}; for (const u of _fuUsers()) users[u.id] = u;
-  const tasks = db.prepare(`SELECT * FROM followup_tasks ${where} ORDER BY due_date, id`).all(...args);
+  const hidden = _fuHidden();
+  const tasks = db.prepare(`SELECT * FROM followup_tasks ${where} ORDER BY due_date, id`).all(...args).filter(t => !t.partner_id || !hidden.has(t.partner_id));
   if (!tasks.length) return tasks;
   const logs = db.prepare(`SELECT * FROM followup_logs WHERE task_id IN (${tasks.map(() => '?').join(',')}) ORDER BY id`).all(...tasks.map(t => t.id));
   const by = {}; for (const l of logs) (by[l.task_id] = by[l.task_id] || []).push(l);
@@ -10941,6 +10947,7 @@ app.get('/api/followup', requireAdmin, (req, res) => {
   res.json({ tasks, today: _fuToday(), boss, me: req.userId,
     users: _fuUsers().map(u => ({ id: u.id, name: u.name, role: u.role, director: u.director, has_email: !!u.email })),
     partners: _fuPartners(), categories: _FU_CATS, rules: _fuRules(), auto: _fuAuto(),
+    hidden_partners: [..._fuHidden()], can_hide: req.userRole === 'admin',
     recipients: boss ? _fuReportRecipients() : [], cc: boss ? _fuCc() : '',
     report_hour: FOLLOWUP_REPORT_HOUR, remind_hour: FOLLOWUP_REMIND_HOUR });
 });
@@ -11031,7 +11038,8 @@ function _fuGenerate(day = _fuToday()) {
   let made = 0;
   for (const r of _fuRules()) {
     if (!r.active || !r.weekdays.includes(dow)) continue;
-    const targets = r.per_partner ? _fuPartners().filter(p => !r.partner_ids.length || r.partner_ids.includes(p.id)) : [null];
+    const hidden = _fuHidden();
+    const targets = r.per_partner ? _fuPartners().filter(p => !hidden.has(p.id) && (!r.partner_ids.length || r.partner_ids.includes(p.id))) : [null];
     for (const p of targets) {
       const key = `r${r.id}-${day}-${p ? p.id : 0}`;
       if (db.prepare('SELECT 1 FROM followup_tasks WHERE gen_key=?').get(key)) continue;
@@ -11260,6 +11268,7 @@ function _fuMatchEmployees(names) {
 function _fuVerifyHours(partner, src) {
   const today = _fuToday();
   const pid = partner && partner.id ? partner.id : null, pname = partner ? partner.name : '';
+  if (pid && _fuHidden().has(pid)) return null;   // admin 设成不显示的公司: 不生成
   const open = db.prepare(`SELECT * FROM followup_tasks WHERE category='verify_hours' AND status='open' AND COALESCE(partner_id,0)=? AND (? != 0 OR partner_name=?) ORDER BY id DESC`).get(pid || 0, pid || 0, pname);
   if (open) {
     // 已经有一件在核对: 把这次的来源和员工并进去, 不重复生成
@@ -11322,6 +11331,27 @@ app.post('/api/followup/settings', requireAdmin, (req, res) => {
   const cc = String((req.body && req.body.cc) || '').split(/[,;\s]+/).map(s => s.trim()).filter(_fuEmailOk).slice(0, 20).join(', ');
   db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_report_cc', ?)").run(cc);
   res.json({ success: true, cc, recipients: _fuReportRecipients() });
+});
+
+// admin 设置哪些公司在每日督办里不显示。新隐藏的公司: 还开着的固定任务 (自动生成的) 顺手取消, 手动布置的只是不显示
+app.post('/api/followup/hidden-partners', requireAdmin, (req, res) => {
+  if (req.userRole !== 'admin') return res.status(403).json({ error: '只有 admin 能设置不显示的公司' });
+  const valid = new Set(_fuPartners().map(p => p.id));
+  const ids = [...new Set((Array.isArray(req.body && req.body.ids) ? req.body.ids : []).map(Number).filter(id => valid.has(id)))];
+  const before = _fuHidden();
+  db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_hidden_partners', ?)").run(ids.join(','));
+  const added = ids.filter(id => !before.has(id));
+  let cancelled = 0;
+  if (added.length) {
+    const rows = db.prepare(`SELECT id FROM followup_tasks WHERE status='open' AND rule_id IS NOT NULL AND partner_id IN (${added.map(() => '?').join(',')})`).all(...added);
+    for (const r of rows) {
+      db.prepare("UPDATE followup_tasks SET status='cancelled', closed_at=?, closed_by=? WHERE id=?").run(new Date().toISOString(), _calName(req), r.id);
+      _fuLog(r.id, 'cancel', '这家公司设成了不显示，自动取消', req);
+      cancelled++;
+    }
+  }
+  auditLog('followup_hidden_partners', req, { details: { ids, added, cancelled } });
+  res.json({ success: true, hidden_partners: ids, cancelled });
 });
 
 // ── 每日汇报邮件 ──

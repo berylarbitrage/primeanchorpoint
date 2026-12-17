@@ -27,10 +27,21 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .stat:hover{border-color:var(--g400)}
 .stat .n{font-size:1.6rem;font-weight:800;line-height:1.1}
 .stat .l{font-size:.76rem;color:var(--g500);font-weight:600}
-.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:12px;margin-top:12px;align-items:start}
+.layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(320px,1fr);gap:12px;margin-top:12px;align-items:start}
+.calCard{position:sticky;top:12px}
+.needs{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:8px;margin-top:8px}
+.nd{border:1px solid var(--g200);border-radius:9px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:#fff;min-width:0}
+.nd.late{border-color:#fecaca;background:#fffafa}
+.nd.touched{background:#f0fdf4;border-color:#bbf7d0}
+.nd .nm{font-weight:800;font-size:.88rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nd .sub{font-size:.72rem;color:var(--g500);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.intro{margin-top:.2rem}
+.intro summary{cursor:pointer;color:var(--g500);font-size:.78rem;list-style:none}
+.intro summary::-webkit-details-marker{display:none}
+.intro[open] summary{margin-bottom:.25rem}
 .grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid var(--g200);border-left:1px solid var(--g200);margin-top:10px}
 .dow{background:#f8fafc;font-size:.72rem;font-weight:700;color:var(--g500);text-align:center;padding:5px 0;border-right:1px solid var(--g200);border-bottom:1px solid var(--g200)}
-.day{min-height:84px;border-right:1px solid var(--g200);border-bottom:1px solid var(--g200);padding:4px;background:#fff;cursor:pointer;min-width:0;position:relative}
+.day{min-height:62px;border-right:1px solid var(--g200);border-bottom:1px solid var(--g200);padding:4px;background:#fff;cursor:pointer;min-width:0;position:relative}
 .day:hover{background:#f8fbff}
 .day.other{background:#fafafa}.day.other .dn{color:var(--g300)}
 .day.sel{outline:2px solid var(--blue);outline-offset:-2px;background:#f0f8fd}
@@ -84,7 +95,7 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .wd input{width:auto}
 .rule{border:1px solid var(--g200);border-radius:10px;padding:8px 10px;margin-top:8px}
 .rule.off{opacity:.55}
-@media (max-width:960px){.layout{grid-template-columns:1fr}}
+@media (max-width:960px){.layout{grid-template-columns:1fr}.calCard{position:static}}
 @media (max-width:640px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.day{min-height:56px;padding:2px}.chip{font-size:0;height:5px;padding:0;margin-top:2px}.dn{font-size:.68rem}.dots{display:none}.cats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 </head>
@@ -102,12 +113,13 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
   <div class="row" style="justify-content:space-between;align-items:flex-start">
     <div style="flex:1;min-width:260px">
       <div style="font-size:1.25rem;font-weight:800;color:#0f4c6b">📌 每日督办</div>
-      <div class="muted" id="intro"></div>
+      <details class="intro"><summary>ⓘ 这页怎么用</summary><div class="muted" id="intro"></div></details>
     </div>
     <div class="row">
       <button class="btn btn-outline" id="prevBtn">👁 预览今天汇报</button>
       <button class="btn btn-outline boss" onclick="openRules()">🔁 固定任务</button>
       <button class="btn btn-outline boss" onclick="openSettings()">✉ 汇报收件人</button>
+      <button class="btn btn-outline" id="hideBtn" style="display:none" onclick="openHide()">🙈 不显示的公司</button>
       <button class="btn btn-purple boss" onclick="sendNow(this)">📨 立即发送汇报</button>
       <button class="btn btn-blue boss" onclick="openEdit(null)">＋ 布置工作</button>
     </div>
@@ -117,6 +129,18 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 
   <div class="layout">
     <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <div style="font-weight:800;font-size:1.02rem" id="panelTitle"></div>
+        <label style="margin:0;display:flex;gap:.3rem;align-items:center;font-weight:600"><input type="checkbox" id="mineOnly" style="width:auto" onchange="renderPanel()"> 只看我跟进的</label>
+      </div>
+      <div class="tabs" id="tabs"></div>
+      <div class="filters" id="filters">
+        <select id="fltCat" onchange="renderPanel()"></select>
+        <select id="fltPartner" onchange="renderPanel()"></select>
+      </div>
+      <div id="panel"></div>
+    </div>
+    <div class="card calCard">
       <div class="row" style="justify-content:space-between">
         <div class="row">
           <button class="btn btn-outline btn-sm" onclick="shift(-1)">‹</button>
@@ -133,18 +157,6 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
         </div>
       </div>
       <div class="grid" id="grid"></div>
-    </div>
-    <div class="card">
-      <div class="row" style="justify-content:space-between">
-        <div style="font-weight:800;font-size:1.02rem" id="panelTitle"></div>
-        <label style="margin:0;display:flex;gap:.3rem;align-items:center;font-weight:600"><input type="checkbox" id="mineOnly" style="width:auto" onchange="renderPanel()"> 只看我跟进的</label>
-      </div>
-      <div class="tabs" id="tabs"></div>
-      <div class="filters" id="filters">
-        <select id="fltCat" onchange="renderPanel()"></select>
-        <select id="fltPartner" onchange="renderPanel()"></select>
-      </div>
-      <div id="panel"></div>
     </div>
   </div>
 </div>
@@ -283,6 +295,25 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
   </div>
 </div>
 
+<!-- 不显示的公司 (admin) -->
+<div class="modal" id="hideModal" onclick="if(event.target===this)closeM('hideModal')">
+  <div class="card">
+    <div style="font-weight:800;font-size:1.05rem">🙈 不显示的公司</div>
+    <div class="muted" style="margin-top:.3rem">勾上的公司：不再自动生成固定任务（问要不要人、催工时表等）和「核对工时」，这页、晚上的汇报、早上的提醒都不列它们。刚勾上的公司，还开着的自动生成的工作会自动取消；手动布置的只是不显示。取消勾选后从下一次生成开始恢复。</div>
+    <div class="row" style="margin-top:.6rem;flex-wrap:nowrap">
+      <input id="hideQ" placeholder="搜公司名" oninput="renderHide()" style="flex:1">
+      <button type="button" class="btn btn-outline btn-sm" onclick="hidePick('notActive')" title="待签约 / 已停止的全部勾上">勾上不是合作中的</button>
+      <button type="button" class="btn btn-outline btn-sm" onclick="hidePick('none')">全部取消</button>
+    </div>
+    <div class="picker" id="hideList" style="max-height:340px"></div>
+    <div class="muted" id="hideCount" style="margin-top:.3rem"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:.8rem">
+      <button class="btn btn-outline" onclick="closeM('hideModal')">取消</button>
+      <button class="btn btn-blue" onclick="saveHide(this)">保存</button>
+    </div>
+  </div>
+</div>
+
 <!-- 汇报收件人 -->
 <div class="modal" id="setModal" onclick="if(event.target===this)closeM('setModal')">
   <div class="card">
@@ -368,7 +399,9 @@ async function load() {
   const fc = document.getElementById('fltCat'), fp = document.getElementById('fltPartner');
   const cv = fc.value, pv = fp.value;
   fc.innerHTML = '<option value="">全部类型</option>' + Object.entries(D.categories).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
-  fp.innerHTML = '<option value="">全部客户</option>' + D.partners.map(p => `<option value="${p.id}">${esc(pLabel(p))}</option>`).join('');
+  const hid = new Set(D.hidden_partners || []);
+  fp.innerHTML = '<option value="">全部客户</option>' + D.partners.filter(p => !hid.has(p.id)).map(p => `<option value="${p.id}">${esc(pLabel(p))}</option>`).join('');
+  const hb = document.getElementById('hideBtn'); hb.style.display = D.can_hide ? '' : 'none'; hb.textContent = '🙈 不显示的公司' + (hid.size ? '（' + hid.size + '）' : '');
   fc.value = cv; fp.value = pv;
   // 固定任务还没指定跟进人 → 提醒总监
   const noA = D.rules.filter(r => r.active && !r.assignee_id);
@@ -485,12 +518,14 @@ function renderPanel() {
   panel.innerHTML = html;
 }
 function needsBox(list) {
+  const done = list.filter(t => t.touched_today).length;
   return `<div class="task" style="border-left-color:var(--teal)">
-    <div class="row" style="justify-content:space-between"><div class="t">🙋 今天问客户还要不要人（${list.length} 家没回复）</div>
+    <div class="row" style="justify-content:space-between"><div class="t">🙋 今天问客户还要不要人（${list.length} 家没回复${done ? ' · 今天已联系 ' + done : ''}）</div>
       <span class="muted">问到了点「客户怎么说」；要人的会自动交给客服去招</span></div>
-    ${list.map(t => `<div class="it row" style="justify-content:space-between;padding:6px 0;border-top:1px dashed var(--g200);margin-top:4px;flex-wrap:nowrap">
-      <div style="min-width:0"><b>${esc(t.partner_name || t.title)}</b> <span class="muted">${esc(t.assignee_name || '未指定跟进人')}${t.last_follow && t.touched_today ? ' · ' + esc(t.last_follow.note) : ''}${isLate(t) ? ' · <span style="color:var(--red)">逾期</span>' : ''}</span></div>
-      <div class="row" style="flex-wrap:nowrap"><button class="btn btn-teal btn-sm" onclick="openAns(${t.id})">🙋 客户怎么说</button><button class="btn btn-outline btn-sm" onclick="openLog(${t.id},'follow')">📣</button></div></div>`).join('')}
+    <div class="needs">${list.map(t => `<div class="nd ${isLate(t) ? 'late' : t.touched_today ? 'touched' : ''}">
+      <div style="min-width:0"><div class="nm" title="${esc(t.partner_name || t.title)}">${esc(t.partner_name || t.title)}</div>
+        <div class="sub" title="${esc(t.last_follow && t.touched_today ? t.last_follow.note : '')}">${esc(t.assignee_name || '未指定跟进人')}${isLate(t) ? ' · <span style="color:var(--red)">逾期</span>' : ''}${t.last_follow && t.touched_today ? ' · ' + esc(t.last_follow.note) : ''}</div></div>
+      <div class="row" style="flex-wrap:nowrap;gap:.3rem"><button class="btn btn-teal btn-sm" style="flex:1;justify-content:center" onclick="openAns(${t.id})">🙋 客户怎么说</button><button class="btn btn-outline btn-sm" title="记录跟进" onclick="openLog(${t.id},'follow')">📣</button></div></div>`).join('')}</div>
   </div>`;
 }
 function timeOf(l) {
@@ -816,6 +851,27 @@ document.getElementById('prevBtn').onclick = async () => {
 function closeM(id) { document.getElementById(id).classList.remove('show'); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { const m = [...document.querySelectorAll('.modal.show')].pop(); if (m) m.classList.remove('show'); } });
 load().catch(() => {});
+// ── admin: 不显示的公司 ──
+let HIDE = new Set();
+function openHide() { HIDE = new Set(D.hidden_partners || []); document.getElementById('hideQ').value = ''; renderHide(); document.getElementById('hideModal').classList.add('show'); }
+function renderHide() {
+  const q = document.getElementById('hideQ').value.trim().toLowerCase();
+  const list = D.partners.filter(p => !q || p.name.toLowerCase().includes(q));
+  document.getElementById('hideList').innerHTML = list.map(p => `<label><input type="checkbox" ${HIDE.has(p.id) ? 'checked' : ''} onchange="this.checked?HIDE.add(${p.id}):HIDE.delete(${p.id});hideCount()"> ${esc(p.name)}${p.status !== 'active' ? ` <span class="tag" style="background:${P_ST[p.status][2]};color:${P_ST[p.status][1]}">${P_ST[p.status][0]}</span>` : ''}</label>`).join('') || '<div class="empty">没有</div>';
+  hideCount();
+}
+function hideCount() { document.getElementById('hideCount').textContent = `勾了 ${HIDE.size} 家不显示`; }
+function hidePick(mode) { if (mode === 'none') HIDE.clear(); else D.partners.filter(p => p.status !== 'active').forEach(p => HIDE.add(p.id)); renderHide(); }
+async function saveHide(btn) {
+  btn.disabled = true;
+  try {
+    const j = await api('/api/followup/hidden-partners', { method: 'POST', body: { ids: [...HIDE] } });
+    if (j.error) return toast(j.error, true);
+    closeM('hideModal');
+    toast(`已保存：${j.hidden_partners.length} 家不显示${j.cancelled ? `，取消了 ${j.cancelled} 件它们还开着的工作` : ''}`);
+    await load();
+  } finally { btn.disabled = false; }
+}
 </script>
 <script src="/account-badge.js" defer></script>
 </body>
