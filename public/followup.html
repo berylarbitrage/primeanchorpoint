@@ -309,6 +309,26 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
   </div>
 </div>
 
+<!-- 每天出现哪些公司 (admin) -->
+<div class="modal" id="dailyModal" onclick="if(event.target===this)closeM('dailyModal')">
+  <div class="card">
+    <div style="font-weight:800;font-size:1.05rem">⚙ 每天问哪些公司</div>
+    <div class="muted" style="margin-top:.3rem">勾上的公司每天都会出现在「<span id="dailyRule"></span>」里，没勾的不出现。保存后今天就按新名单：没勾的今天那件会取消，新勾上的马上生成。</div>
+    <div class="row" style="margin-top:.6rem;flex-wrap:nowrap">
+      <input id="dailyQ" placeholder="搜公司名" oninput="renderDaily()" style="flex:1">
+      <button type="button" class="btn btn-outline btn-sm" onclick="dailyPick('active')">勾上合作中的</button>
+      <button type="button" class="btn btn-outline btn-sm" onclick="dailyPick('all')">全选</button>
+      <button type="button" class="btn btn-outline btn-sm" onclick="dailyPick('none')">清空</button>
+    </div>
+    <div class="picker" id="dailyList" style="max-height:360px"></div>
+    <div class="muted" id="dailyCount" style="margin-top:.3rem"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:.8rem">
+      <button class="btn btn-outline" onclick="closeM('dailyModal')">取消</button>
+      <button class="btn btn-blue" onclick="saveDaily(this)">保存</button>
+    </div>
+  </div>
+</div>
+
 <!-- 去掉公司 (admin) -->
 <div class="modal" id="rmModal" onclick="if(event.target===this)closeM('rmModal')">
   <div class="card">
@@ -560,13 +580,46 @@ function needsBox(list) {
       <span class="muted">问到了点「客户怎么说」；要人的会自动交给客服去招</span></div>
     ${adm ? `<div class="ndHead"><label><input type="checkbox" ${allOn ? 'checked' : ''} onchange="nSelAll(this.checked)"> 全选</label>
       <button class="btn btn-red btn-sm" id="nRemoveBtn" ${NSEL.size ? '' : 'disabled'} onclick="openRemove([...NSEL])">➖ 去掉选中的${NSEL.size ? '（' + NSEL.size + '）' : ''}</button>
-      <span class="muted">不用问的公司勾上去掉，可以只去掉今天，也可以以后都不生成</span></div>` : ''}
+      <span class="muted" style="flex:1">勾上去掉：只去掉今天，或以后都不生成</span>
+      ${needsRule() ? `<button class="btn btn-blue btn-sm" onclick="openDaily()">⚙ 每天问哪些公司（${needsRule().partner_ids.length ? needsRule().partner_ids.length + ' 家' : '全部'}）</button>` : ''}</div>` : ''}
     <div class="needs">${list.map((t, i) => `<div class="nd ${NSEL.has(t.id) ? 'sel' : isLate(t) ? 'late' : t.touched_today ? 'touched' : ''}">
       ${adm ? `<input type="checkbox" ${NSEL.has(t.id) ? 'checked' : ''} onchange="nSel(${t.id}, this.checked)">` : `<span class="no">${i + 1}</span>`}
       <div class="nm" title="${esc(t.partner_name || t.title)}">${esc(t.partner_name || t.title)}</div>
       <div class="sub" title="${esc(t.last_follow && t.touched_today ? t.last_follow.note : '')}">${esc(t.assignee_name || '未指定跟进人')}${isLate(t) ? ' · <span style="color:var(--red)">逾期</span>' : ''}${t.last_follow && t.touched_today ? ' · ' + esc(t.last_follow.note) : ''}</div>
       <div class="ops"><button class="btn btn-teal btn-sm" onclick="openAns(${t.id})">🙋 客户怎么说</button><button class="btn btn-outline btn-sm" title="记录跟进" onclick="openLog(${t.id},'follow')">📣</button>${adm ? `<button class="btn btn-outline btn-sm" title="去掉这家" onclick="openRemove([${t.id}])">✕</button>` : ''}</div></div>`).join('')}</div>
   </div>`;
+}
+// 「问客户要不要人」那条固定任务
+function needsRule() { return D.rules.find(r => r.active && r.per_partner && r.category === 'client_needs') || D.rules.find(r => r.per_partner && r.category === 'client_needs'); }
+// ── admin: 每天出现哪些公司 ──
+let DAILY = new Set();
+function openDaily() {
+  const r = needsRule(); if (!r) return toast('没有「问客户要不要人」的固定任务', true);
+  const hid = new Set(D.hidden_partners || []), ex = new Set(r.exclude_ids || []);
+  DAILY = new Set(D.partners.filter(p => !hid.has(p.id) && !ex.has(p.id) && (!r.partner_ids.length || r.partner_ids.includes(p.id))).map(p => p.id));
+  document.getElementById('dailyRule').textContent = r.title;
+  document.getElementById('dailyQ').value = '';
+  renderDaily();
+  document.getElementById('dailyModal').classList.add('show');
+}
+function renderDaily() {
+  const q = document.getElementById('dailyQ').value.trim().toLowerCase(), hid = new Set(D.hidden_partners || []);
+  const list = D.partners.filter(p => !hid.has(p.id) && (!q || p.name.toLowerCase().includes(q)));
+  document.getElementById('dailyList').innerHTML = list.map(p => `<label><input type="checkbox" ${DAILY.has(p.id) ? 'checked' : ''} onchange="this.checked?DAILY.add(${p.id}):DAILY.delete(${p.id});dailyCount()"> ${esc(p.name)}${P_ST[p.status] && p.status !== 'active' ? ` <span class="tag" style="background:${P_ST[p.status][2]};color:${P_ST[p.status][1]}">${P_ST[p.status][0]}</span>` : ''}</label>`).join('') || '<div class="empty">没有</div>';
+  dailyCount();
+}
+function dailyCount() { document.getElementById('dailyCount').textContent = `勾了 ${DAILY.size} 家，每天都会出现`; }
+function dailyPick(mode) { const hid = new Set(D.hidden_partners || []); if (mode === 'none') DAILY.clear(); else D.partners.filter(p => !hid.has(p.id) && (mode === 'all' || p.status === 'active')).forEach(p => DAILY.add(p.id)); renderDaily(); }
+async function saveDaily(btn) {
+  if (!DAILY.size) return toast('至少勾一家公司', true);
+  btn.disabled = true;
+  try {
+    const j = await api('/api/followup/rules/' + needsRule().id + '/partners', { method: 'POST', body: { partner_ids: [...DAILY] } });
+    if (j.error) return toast(j.error, true);
+    closeM('dailyModal');
+    toast(`已保存：每天问 ${j.partner_ids.length} 家${j.cancelled ? `，今天不在名单里的 ${j.cancelled} 件已取消` : ''}${j.made ? `，新生成 ${j.made} 件` : ''}`);
+    await load();
+  } finally { btn.disabled = false; }
 }
 function nSel(id, on) { on ? NSEL.add(id) : NSEL.delete(id); renderPanel(); }
 function nSelAll(on) { const needs = filt(tabList(TAB)).filter(t => t.category === 'client_needs'); needs.forEach(t => on ? NSEL.add(t.id) : NSEL.delete(t.id)); renderPanel(); }

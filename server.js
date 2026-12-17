@@ -11098,6 +11098,33 @@ app.put('/api/followup/rules/:id', requireAdmin, (req, res) => {
   _fuGenerate();
   res.json({ success: true });
 });
+// admin 直接在列表上设「这条固定任务每天给哪些公司生成」: 勾上的才出现。今天已生成、但不在名单里的还开着的那几件顺手取消, 新勾上的马上生成
+app.post('/api/followup/rules/:id/partners', requireAdmin, (req, res) => {
+  if (req.userRole !== 'admin') return res.status(403).json({ error: '只有 admin 能设置每天出现哪些公司' });
+  const r = db.prepare('SELECT * FROM followup_rules WHERE id=?').get(req.params.id);
+  if (!r) return res.status(404).json({ error: '找不到这条固定任务' });
+  const valid = new Set(_fuPartners().map(p => p.id));
+  const ids = [...new Set((Array.isArray((req.body || {}).partner_ids) ? req.body.partner_ids : []).map(Number).filter(id => valid.has(id)))];
+  if (!ids.length) return res.status(400).json({ error: '至少勾一家公司' });
+  db.prepare("UPDATE followup_rules SET per_partner=1, partner_ids=?, exclude_ids='' WHERE id=?").run(ids.join(','), r.id);
+  const keep = new Set(ids), now = new Date().toISOString(), name = _calName(req);
+  let cancelled = 0;
+  for (const t of db.prepare("SELECT id, partner_id FROM followup_tasks WHERE rule_id=? AND status='open' AND partner_id IS NOT NULL").all(r.id)) {
+    if (keep.has(t.partner_id)) continue;
+    db.prepare("UPDATE followup_tasks SET status='cancelled', closed_at=?, closed_by=? WHERE id=?").run(now, name, t.id);
+    _fuLog(t.id, 'cancel', '这家公司不在每天出现的名单里，自动取消', req);
+    cancelled++;
+  }
+  // 今天这家被取消过又勾回来: 今天那件重新打开 (gen_key 已占用, 不会再生成)
+  for (const t of db.prepare("SELECT id, partner_id FROM followup_tasks WHERE rule_id=? AND status='cancelled' AND start_date=?").all(r.id, _fuToday())) {
+    if (!keep.has(t.partner_id)) continue;
+    db.prepare("UPDATE followup_tasks SET status='open', closed_at='', closed_by='' WHERE id=?").run(t.id);
+    _fuLog(t.id, 'reopen', '勾回每天出现的名单，重新打开', req);
+  }
+  const made = _fuGenerate();
+  auditLog('followup_rule_partners', req, { details: { rule_id: r.id, partner_ids: ids, cancelled, made } });
+  res.json({ success: true, partner_ids: ids, cancelled, made });
+});
 app.delete('/api/followup/rules/:id', requireAdmin, (req, res) => {
   if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能删固定任务' });
   db.prepare('DELETE FROM followup_rules WHERE id=?').run(req.params.id);   // 已经生成的任务留着
