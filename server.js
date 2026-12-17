@@ -23015,8 +23015,123 @@ app.delete('/api/admin/employees/:id/hard-delete', requireAdmin, requireRole('ad
 
 // ─── DOCUMENT ROUTES ───
 
+// ─── 证件照「拍照口令」───
+// 管理员在 /idphoto 页设一个纯数字口令；没有后台账号的人在手机号框里输入这个口令也能用这一页
+// (只能按手机号找员工、看/存证件照)，拿到的是独立的 pa_idphoto 会话，不是管理后台会话，碰不到别的接口。
+// 改口令或清空口令会让所有已解锁的设备立即失效。
+db.exec(`CREATE TABLE IF NOT EXISTS idphoto_sessions (
+  token TEXT PRIMARY KEY, ip TEXT, user_agent TEXT, created_at INTEGER NOT NULL
+)`);
+const IDPHOTO_SESSION_TTL = 12 * 60 * 60 * 1000;   // 口令解锁 12 小时有效
+const _idphotoFails = new Map();                    // ip -> { count, resetAt }
+let _idphotoGlobalFails = { count: 0, resetAt: 0 };  // 全站失败次数，防多 IP 轮番猜
+function _idphotoPasscodeRow() {
+  const r = db.prepare("SELECT value FROM app_settings WHERE key='idphoto_passcode'").get();
+  if (!r || !r.value) return null;
+  try { const o = JSON.parse(r.value); return o && o.salt && o.hash ? o : null; } catch (e) { return null; }
+}
+function _idphotoGuest(req) {
+  const m = (req.headers.cookie || '').match(/(?:^|;\s*)pa_idphoto=([^;]+)/);
+  if (!m) return null;
+  const s = db.prepare('SELECT * FROM idphoto_sessions WHERE token=?').get(m[1]);
+  if (!s) return null;
+  if (Date.now() - s.created_at > IDPHOTO_SESSION_TTL || !_idphotoPasscodeRow()) {
+    db.prepare('DELETE FROM idphoto_sessions WHERE token=?').run(m[1]); return null;
+  }
+  return s;
+}
+// 口令会话 或 正常后台登录 (admin / staff，经理账号照旧挡掉)
+function idphotoAuth(req, res, next) {
+  const g = _idphotoGuest(req);
+  if (g) { req.idphotoGuest = true; req.userName = 'idphoto-passcode'; return next(); }
+  requireAdmin(req, res, () => blockManager(req, res, next));
+}
+
+app.get('/api/idphoto/status', (req, res) => {
+  const passcode_set = !!_idphotoPasscodeRow();
+  if (_idphotoGuest(req)) return res.json({ mode: 'passcode', passcode_set });
+  const auth = req.headers.authorization;
+  let s = auth && auth.startsWith('Bearer ') ? getSession(auth.slice(7)) : null;
+  if (!s) { const m = (req.headers.cookie || '').match(/pa_token=([^;]+)/); if (m) s = getSession(m[1]); }
+  res.json({ mode: s ? 'admin' : null, role: s ? s.role : null, passcode_set });
+});
+
+app.post('/api/idphoto/unlock', (req, res) => {
+  const ip = req.ip || req.connection?.remoteAddress || '';
+  const now = Date.now();
+  let e = _idphotoFails.get(ip);
+  if (!e || e.resetAt <= now) { e = { count: 0, resetAt: now + 15 * 60 * 1000 }; _idphotoFails.set(ip, e); }
+  if (_idphotoGlobalFails.resetAt <= now) _idphotoGlobalFails = { count: 0, resetAt: now + 60 * 60 * 1000 };
+  if (e.count >= 8 || _idphotoGlobalFails.count >= 40) return res.status(429).json({ error: '尝试次数太多，请过一会儿再试' });
+  const pc = _idphotoPasscodeRow();
+  const code = String((req.body && req.body.code) || '').trim();
+  if (!pc || !code || !verifyPassword(code, pc.salt, pc.hash)) {
+    e.count++; _idphotoGlobalFails.count++;
+    return res.status(401).json({ error: pc ? '口令不对' : '还没设置拍照口令' });
+  }
+  _idphotoFails.delete(ip);
+  const token = crypto.randomBytes(32).toString('hex');
+  db.prepare('INSERT INTO idphoto_sessions (token, ip, user_agent, created_at) VALUES (?,?,?,?)')
+    .run(token, ip, String(req.headers['user-agent'] || '').slice(0, 300), now);
+  db.prepare('DELETE FROM idphoto_sessions WHERE created_at < ?').run(now - IDPHOTO_SESSION_TTL);
+  auditLog('idphoto_unlock', req, { details: { ua: String(req.headers['user-agent'] || '').slice(0, 120) } });
+  res.cookie('pa_idphoto', token, { httpOnly: true, sameSite: 'Strict', secure: req.protocol === 'https', maxAge: IDPHOTO_SESSION_TTL, path: '/' });
+  res.json({ success: true });
+});
+
+app.post('/api/idphoto/lock', (req, res) => {
+  const m = (req.headers.cookie || '').match(/(?:^|;\s*)pa_idphoto=([^;]+)/);
+  if (m) db.prepare('DELETE FROM idphoto_sessions WHERE token=?').run(m[1]);
+  res.clearCookie('pa_idphoto', { path: '/' });
+  res.json({ success: true });
+});
+
+// 只有 admin 角色能设置 / 清空口令；纯数字 6–16 位（手机号框是数字键盘）
+app.put('/api/idphoto/passcode', requireAdmin, requireRole('admin'), (req, res) => {
+  const code = String((req.body && req.body.code) || '').trim();
+  const del = db.prepare('DELETE FROM idphoto_sessions');
+  if (!code) {
+    db.prepare("DELETE FROM app_settings WHERE key='idphoto_passcode'").run(); del.run();
+    auditLog('idphoto_passcode_clear', req);
+    return res.json({ success: true, passcode_set: false });
+  }
+  if (!/^\d{6,16}$/.test(code)) return res.status(400).json({ error: '口令要 6–16 位纯数字' });
+  if (code.length === 10) return res.status(400).json({ error: '口令别用 10 位，容易和手机号搞混' });
+  const salt = crypto.randomBytes(16).toString('hex');
+  db.prepare("INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES ('idphoto_passcode', ?, CURRENT_TIMESTAMP)")
+    .run(JSON.stringify({ salt, hash: hashPassword(code, salt) }));
+  del.run();
+  auditLog('idphoto_passcode_set', req);
+  res.json({ success: true, passcode_set: true });
+});
+
+// 证件照缩略图：只给 id_photo 类型的文件
+app.get('/api/idphoto/photo/:id', idphotoAuth, (req, res) => {
+  const doc = db.prepare("SELECT * FROM employee_documents WHERE id=? AND doc_type='id_photo'").get(req.params.id);
+  if (!doc || !doc.file_path) return res.status(404).json({ error: 'File not found' });
+  const fp = path.join(docsDir, doc.file_path);
+  if (!fs.existsSync(fp)) return res.status(404).json({ error: 'File not found' });
+  try {
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(decryptFileBuf(fs.readFileSync(fp)));
+  } catch (e) { res.status(500).json({ error: '文件读取失败: ' + e.message }); }
+});
+
+// 存证件照：固定存成 doc_type='id_photo'，只收 jpg/png
+app.post('/api/idphoto/employees/:id/photo', idphotoAuth, docUpload.single('file'), (req, res) => {
+  const emp = db.prepare('SELECT id FROM employees WHERE id=?').get(req.params.id);
+  if (!emp) return res.status(404).json({ error: 'Employee not found' });
+  if (!req.file || !/\.(jpe?g|png)$/i.test(req.file.filename || '')) return res.status(400).json({ error: '没收到照片' });
+  const r = db.prepare(`INSERT INTO employee_documents (employee_id,doc_type,doc_label,file_path,file_name,expiry_date,notes)
+    VALUES(?,?,?,?,?,?,?)`).run(req.params.id, 'id_photo', '证件照 2x2', req.file.filename, req.file.originalname, '',
+    req.idphotoGuest ? '口令解锁拍摄' : '');
+  if (req.idphotoGuest) auditLog('idphoto_upload_passcode', req, { targetType: 'employee', targetId: req.params.id, details: { doc_id: r.lastInsertRowid } });
+  res.json({ success: true, id: r.lastInsertRowid });
+});
+
 // 证件照拍摄页 (/idphoto)：输入手机号找员工，拍好的 2x2 证件照存成 doc_type='id_photo' 的员工文件
-app.get('/api/admin/idphoto/lookup', requireAdmin, blockManager, (req, res) => {
+app.get('/api/admin/idphoto/lookup', idphotoAuth, (req, res) => {
   const norm = p => { const d = String(p || '').replace(/\D/g, ''); return d.length > 10 ? d.slice(-10) : d; };
   const q = norm(req.query.phone);
   if (q.length < 4) return res.status(400).json({ error: '请输入至少 4 位手机号' });

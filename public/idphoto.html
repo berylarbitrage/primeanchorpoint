@@ -100,6 +100,17 @@
       <input class="inp" id="phone" type="tel" inputmode="numeric" autocomplete="off" placeholder="例如 6265551234（也可输尾号）">
       <button class="btn block" style="margin-top:.7rem" id="btnFind">查找员工</button>
       <div id="results"></div>
+      <div class="muted" id="authLine" style="margin-top:.6rem;display:none"></div>
+    </div>
+    <div class="card" id="pcCard" style="display:none">
+      <div style="font-weight:700;margin-bottom:.35rem">🔑 拍照口令（仅管理员可设）</div>
+      <p class="muted" style="margin:0 0 .5rem">没有后台账号的同事，在上面手机号框输入这个口令、点「查找员工」就能用本页（只能找员工、拍证件照，碰不到后台别的东西），12 小时有效。改口令或清空会让已解锁的手机全部失效。</p>
+      <div class="muted" id="pcState" style="margin-bottom:.5rem"></div>
+      <input class="inp" id="pcInput" type="tel" inputmode="numeric" autocomplete="off" placeholder="6–16 位数字">
+      <div style="display:flex;gap:.5rem;margin-top:.6rem">
+        <button class="btn" style="flex:1" id="pcSave">保存口令</button>
+        <button class="btn outline" id="pcClear">清空</button>
+      </div>
     </div>
     <div class="card">
       <div style="font-weight:700;margin-bottom:.35rem">拍摄小贴士</div>
@@ -195,14 +206,18 @@ function show(id) { document.querySelectorAll('.stage').forEach(s => s.classList
 
 // ─── ① 找员工 ───
 async function findEmp() {
-  const phone = $('phone').value.replace(/\D/g, '');
+  const raw = $('phone').value.trim();
+  const phone = raw.replace(/\D/g, '');
+  // 没登录时，框里输的东西先当「拍照口令」试一下
+  if (!authMode && raw) { $('btnFind').disabled = true; try { await tryUnlock(raw); } finally { $('btnFind').disabled = false; } return; }
   if (phone.length < 4) { showAlert('请输入至少 4 位手机号'); return; }
   $('btnFind').disabled = true;
   try {
     const r = await fetch('/api/admin/idphoto/lookup?phone=' + encodeURIComponent(phone), { headers: authHeaders(), credentials: 'same-origin' });
     if (r.status === 401 || r.status === 403) {
-      await showAlert('请先登录管理后台，再打开这个页面。', { title: '需要登录' });
-      location.href = '/admin'; return;
+      authMode = null; renderAuth();
+      await showAlert('登录已失效。请重新输入拍照口令，或先登录管理后台。', { title: '需要登录' });
+      return;
     }
     const list = await r.json();
     if (!r.ok) throw new Error(list.error || '查找失败');
@@ -215,7 +230,7 @@ function renderResults(list) {
   if (!list.length) { box.innerHTML = '<p class="muted" style="margin:.8rem 0 0">没找到这个手机号的员工。请确认号码，或先在后台建好员工档案。</p>'; return; }
   box.innerHTML = (list.length > 1 ? '<p class="muted" style="margin:.8rem 0 0">找到多个员工，点选要拍的那位：</p>' : '') +
     list.map((e, i) => `<div class="emp" data-i="${i}">
-      ${e.last_photo_id ? `<img class="av" src="/api/admin/documents/${e.last_photo_id}/file" alt="">` : '<div class="av">👤</div>'}
+      ${e.last_photo_id ? `<img class="av" src="/api/idphoto/photo/${e.last_photo_id}" alt="">` : '<div class="av">👤</div>'}
       <div style="min-width:0;flex:1">
         <div class="nm">${esc(e.name)}</div>
         <div class="meta">${esc(e.employee_id || '#' + e.id)} · ${esc(e.phone)}${e.position ? ' · ' + esc(e.position) : ''}${e.status && e.status !== 'active' ? ' · <span style="color:var(--red)">' + esc(e.status) + '</span>' : ''}</div>
@@ -758,10 +773,8 @@ $('btnSave').onclick = async () => {
   const btn = $('btnSave'); btn.disabled = true; btn.textContent = '保存中…';
   try {
     const fd = new FormData();
-    fd.append('doc_type', 'id_photo');
-    fd.append('doc_label', '证件照 2x2');
     fd.append('file', await toBlob($('outCanvas'), 0.95), fileBase() + '.jpg');
-    const r = await fetch(`/api/admin/employees/${emp.id}/documents`, { method: 'POST', body: fd, headers: authHeaders(), credentials: 'same-origin' });
+    const r = await fetch(`/api/idphoto/employees/${emp.id}/photo`,{ method: 'POST', body: fd, headers: authHeaders(), credentials: 'same-origin' });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.success) throw new Error(j.error || ('HTTP ' + r.status));
     await showAlert(`已存到「${emp.name}」的员工档案（文件类型：证件照）。`, { title: '保存成功', color: 'green' });
@@ -771,9 +784,53 @@ $('btnSave').onclick = async () => {
   finally { btn.disabled = false; btn.textContent = '💾 存到员工档案'; }
 };
 
+// ─── 登录状态 / 拍照口令 ───
+let authMode = null;   // 'admin' | 'passcode' | null
+function renderAuth(st) {
+  const line = $('authLine');
+  if (authMode === 'passcode') {
+    line.style.display = '';
+    line.innerHTML = '🔓 已用拍照口令解锁 · <a href="#" id="lockLink">退出</a>';
+    $('lockLink').onclick = async ev => { ev.preventDefault(); await fetch('/api/idphoto/lock', { method: 'POST', credentials: 'same-origin' }); authMode = null; renderAuth(); };
+  } else if (!authMode) {
+    line.style.display = '';
+    line.innerHTML = '未登录：在上面输入<b>拍照口令</b>后点「查找员工」解锁，或 <a href="/admin">登录管理后台</a>';
+  } else line.style.display = 'none';
+  $('phone').placeholder = authMode ? '例如 6265551234（也可输尾号）' : '输入拍照口令';
+  if (st) {
+    $('pcCard').style.display = authMode === 'admin' && st.role === 'admin' ? '' : 'none';
+    $('pcState').textContent = st.passcode_set ? '当前：已设置口令（出于安全不显示）' : '当前：未设置，没有账号的人无法使用本页';
+  }
+}
+async function loadAuth() {
+  try {
+    const st = await (await fetch('/api/idphoto/status', { headers: authHeaders(), credentials: 'same-origin' })).json();
+    authMode = st.mode; renderAuth(st); return st;
+  } catch (e) { renderAuth(); return {}; }
+}
+async function tryUnlock(code) {
+  const r = await fetch('/api/idphoto/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ code }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { showAlert(j.error || '口令不对', { title: '无法解锁' }); return; }
+  $('phone').value = '';
+  await loadAuth();
+  showAlert('已解锁，现在输入员工手机号查找。', { title: '解锁成功', color: 'green' });
+  $('phone').focus();
+}
+async function savePasscode(code) {
+  const r = await fetch('/api/idphoto/passcode', { method: 'PUT', headers: { 'Content-Type': 'application/json', ...authHeaders() }, credentials: 'same-origin', body: JSON.stringify({ code }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { showAlert(j.error || ('HTTP ' + r.status)); return; }
+  $('pcInput').value = '';
+  await loadAuth();
+  showAlert(code ? '拍照口令已保存。' : '拍照口令已清空。', { color: 'green' });
+}
+$('pcSave').onclick = () => { const c = $('pcInput').value.trim(); if (!c) { showAlert('请输入口令'); return; } savePasscode(c); };
+$('pcClear').onclick = async () => { if (await showConfirm('清空后，用口令解锁的手机会立即失效。确定清空？')) savePasscode(''); };
+
 // 后台带过来的 ?phone=
 const qp = new URLSearchParams(location.search).get('phone');
-if (qp) { $('phone').value = qp; findEmp(); }
+loadAuth().then(() => { if (qp && authMode) { $('phone').value = qp; findEmp(); } });
 </script>
 </body>
 </html>
