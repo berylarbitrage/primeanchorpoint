@@ -9728,8 +9728,10 @@ function requireAdmin(req, res, next) {
   // (/api/plaid/ 下只读+标注, 标注需管理员审核), 其余管理后台一律 403
   if (session.role === 'accounting') {
     const p = req.originalUrl.split('?')[0];
-    const acctAllowed = p.startsWith('/api/acct/') || p.startsWith('/api/plaid/') || p.startsWith('/api/calendar') || p === '/api/admin/me' || p === '/api/admin/logout';
-    if (!acctAllowed) return res.status(403).json({ error: '会计账号仅限使用对账查看页 (/accounting) 和银行对账页 (/banking)' });
+    // 每日督办只开 GET 列表和写跟进 (里面再限制: 只看取现金、只能确定金额 / 写备注)
+    const fuOk = (req.method === 'GET' && p === '/api/followup') || (req.method === 'POST' && /^\/api\/followup\/\d+\/log$/.test(p));
+    const acctAllowed = p.startsWith('/api/acct/') || p.startsWith('/api/plaid/') || p.startsWith('/api/calendar') || fuOk || p === '/api/admin/me' || p === '/api/admin/logout';
+    if (!acctAllowed) return res.status(403).json({ error: '会计账号仅限使用对账查看页 (/accounting)、银行对账页 (/banking) 和每日督办里的取现金 (/followup)' });
   }
   // 入职专员(onboarding): 在 /onboarding 自助注册、管理员批准的账号, 只能用新员工入职页, 并自动收 Gusto 入职邮件
   if (session.role === 'onboarding') {
@@ -10837,7 +10839,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS followup_logs (
 for (const c of [`category TEXT DEFAULT 'other'`, `partner_id INTEGER`, `partner_name TEXT DEFAULT ''`, `employees TEXT DEFAULT '[]'`,
   `rule_id INTEGER`, `gen_key TEXT`, `parent_id INTEGER`,
   `recruit_jobs TEXT DEFAULT '[]'`,   // 客服招人: 关联的招聘信息 (recruit_jobs) [{id, position, warehouse}]
-  `need TEXT DEFAULT ''`]) {          // 问客户要不要人: 客户的回答 yes 要人 / no 不要 (整行按这个变色)
+  `need TEXT DEFAULT ''`,             // 问客户要不要人: 客户的回答 yes 要人 / no 不要 (整行按这个变色)
+  `cash_stage TEXT DEFAULT ''`, `cash_amount REAL`, `cash_withdrawn REAL`]) {   // 取现金: 进行到哪一步、会计定的金额、实际取了多少
   try { db.exec(`ALTER TABLE followup_tasks ADD COLUMN ${c}`); } catch (e) {}
 }
 try { db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_followup_gen_key ON followup_tasks(gen_key)`); } catch (e) {}
@@ -10871,10 +10874,16 @@ const _fuBoss = req => _calDirector(req) || ['admin', 'staff'].includes(req.user
 const _fuCanUse = req => ['admin', 'staff', 'cs'].includes(req.userRole);
 const _fuToday = () => _chicagoParts().date;
 const _FU_KINDS = { nudge: '已催促', check: '已检查', note: '备注', done: '报完成', close: '确认完成', reopen: '退回继续跟', edit: '修改', create: '布置', cancel: '取消',
-  rollover: '顺延', keep: '不顺延', answer: '客户回复', missed: '没做到' };
+  rollover: '顺延', keep: '不顺延', answer: '客户回复', missed: '没做到', cash: '取现金' };
 const _FU_PRI = { high: '紧急', normal: '普通', low: '不急' };
-const _FU_FOLLOW = ['nudge', 'check', 'note', 'done', 'answer'];
-const _FU_CATS = { timesheet: '📋 催工时表 / 卸柜表', verify_hours: '🔍 和员工核对工时', payroll: '💰 给员工发工资', client_needs: '🙋 问客户要不要人', recruit: '📢 客服招人', other: '📌 其他' };
+const _FU_FOLLOW = ['nudge', 'check', 'note', 'done', 'answer', 'cash'];
+const _FU_CATS = { timesheet: '📋 催工时表 / 卸柜表', verify_hours: '🔍 和员工核对工时', payroll: '💰 给员工发工资', cash: '💵 取现金', client_needs: '🙋 问客户要不要人', recruit: '📢 客服招人', other: '📌 其他' };
+// 取现金: ① 先确定能不能取 → ② 能取了会计确定金额 → ③ 去取现金 → ④ 发工资, 发完才算结束
+const _FU_CASH = { check: '① 确定能不能取', amount: '② 等会计确定金额', withdraw: '③ 去取现金', pay: '④ 发工资中' };
+const _fuCashStage = t => (t.cash_stage && _FU_CASH[t.cash_stage]) ? t.cash_stage : 'check';
+const _fuMoney = n => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// 会计账号: 只看「取现金」的工作, 只能确定金额 / 写备注
+const _fuAcct = req => req.userRole === 'accounting';
 const _fuAddDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 // 客户名单: 跟合作公司管理 / 招工页一样, 除已作废外全部 (含待签约 / 已停止), 带上状态
 const _fuPartners = () => {
@@ -10942,6 +10951,7 @@ function _fuTaskRows(where = '', ...args) {
     t.touched_today = t.logs.some(l => l.day === today && _FU_FOLLOW.includes(l.kind));
     try { t.employees = JSON.parse(t.employees || '[]'); } catch (e) { t.employees = []; }
     try { t.recruit_jobs = JSON.parse(t.recruit_jobs || '[]'); } catch (e) { t.recruit_jobs = []; }
+    if (t.category === 'cash') { t.cash_stage = _fuCashStage(t); t.cash_label = _FU_CASH[t.cash_stage] + (t.cash_amount ? ' · 金额 ' + _fuMoney(t.cash_amount) : ''); }
     t.rollovers = t.logs.filter(l => l.kind === 'rollover').length;
     // 今天 (或以前) 截止还没完成、今天还没回答过「要不要顺延」的 → 页面上问
     // (每天问客户的那种不问: 第二天会生成新一轮)
@@ -10953,14 +10963,22 @@ function _fuTaskRows(where = '', ...args) {
 }
 app.get('/followup', (req, res) => res.sendFile(path.join(__dirname, 'public', 'followup.html')));
 app.get('/api/followup', requireAdmin, (req, res) => {
-  if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
+  if (!_fuCanUse(req) && !_fuAcct(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
   // 进行中的全部给; 已完成 / 取消的只给最近 400 天的 (日历回看用)
   const since = new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10);
   try { _fuGenerate(); _fuScanInvoices(); } catch (e) { console.log('[followup] generate:', e.message); }
-  const tasks = _fuTaskRows("WHERE status IN ('open','done') OR due_date >= ? OR start_date >= ?", since, since);
+  let tasks = _fuTaskRows("WHERE status IN ('open','done') OR due_date >= ? OR start_date >= ?", since, since);
   for (const t of tasks) delete t.assignee_email;
   const boss = _fuBoss(req);
-  res.json({ tasks, today: _fuToday(), boss, me: req.userId,
+  if (_fuAcct(req)) {
+    // 会计: 只给「取现金」的工作, 其他设置都不给
+    tasks = tasks.filter(t => t.category === 'cash');
+    return res.json({ tasks, today: _fuToday(), boss: false, me: req.userId, role: 'accounting', acct: true,
+      users: _fuUsers().map(u => ({ id: u.id, name: u.name, role: u.role, director: u.director, has_email: !!u.email })),
+      partners: _fuPartners(), categories: _FU_CATS, cash_stages: _FU_CASH, rules: [], auto: {}, hidden_partners: [], can_hide: false, owners: {}, nudge_hours: _fuNudgeHours(),
+      recipients: [], cc: '', report_hour: FOLLOWUP_REPORT_HOUR, remind_hour: FOLLOWUP_REMIND_HOUR });
+  }
+  res.json({ tasks, today: _fuToday(), boss, me: req.userId, role: req.userRole, cash_stages: _FU_CASH,
     users: _fuUsers().map(u => ({ id: u.id, name: u.name, role: u.role, director: u.director, has_email: !!u.email })),
     partners: _fuPartners(), categories: _FU_CATS, rules: _fuRules(), auto: _fuAuto(),
     hidden_partners: [..._fuHidden()], can_hide: req.userRole === 'admin', owners: _fuOwners(), nudge_hours: _fuNudgeHours(),
@@ -11189,16 +11207,53 @@ app.delete('/api/followup/:id', requireAdmin, (req, res) => {
 });
 // 跟进记录 / 状态变化。kind: nudge / check / note (谁都能记); done 报完成 (谁都能报); close / reopen / cancel (总监 / admin)
 app.post('/api/followup/:id/log', requireAdmin, (req, res) => {
-  if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
+  if (!_fuCanUse(req) && !_fuAcct(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
   const t = db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(req.params.id);
   if (!t) return res.status(404).json({ error: '找不到这件事' });
   const b = req.body || {};
   const kind = String(b.kind || 'note');
   if (!_FU_KINDS[kind] || ['edit', 'create', 'missed'].includes(kind)) return res.status(400).json({ error: '不认识的操作' });
+  // 会计只能在「取现金」上确定金额、写备注
+  if (_fuAcct(req) && !(t.category === 'cash' && (kind === 'note' || (kind === 'cash' && b.step === 'amount')))) return res.status(403).json({ error: '会计账号只能确定取现金额' });
   let note = String(b.note || '').trim();
   const boss = _fuBoss(req), name = _calName(req), now = new Date().toISOString();
   let childId = null;
-  if (kind === 'rollover' || kind === 'keep') {
+  if (kind === 'cash') {
+    // 取现金一步一步走: check 能不能取 → amount 会计定金额 → withdraw 取现 → pay 发工资 (发完点「发工资结束」= done)
+    if (t.category !== 'cash') return res.status(400).json({ error: '这件不是取现金' });
+    if (t.status !== 'open') return res.status(400).json({ error: '这件事不在跟进中' });
+    const st = _fuCashStage(t), step = String(b.step || '');
+    const amt = Math.round((parseFloat(b.amount) || 0) * 100) / 100;
+    if (step === 'can' || step === 'cannot') {
+      if (st !== 'check') return res.status(400).json({ error: '已经确定过能取了' });
+      if (step === 'cannot') {
+        if (!note) return res.status(400).json({ error: '写一下为什么现在不能取' });
+        note = '暂时不能取：' + note;
+      } else {
+        db.prepare("UPDATE followup_tasks SET cash_stage='amount' WHERE id=?").run(t.id);
+        note = '确定能取' + (note ? '：' + note : '') + ' → 等会计确定金额';
+        // 通知会计来定金额
+        try {
+          const base = (process.env.BASE_URL || '').replace(/\/$/, '');
+          for (const a of db.prepare("SELECT email FROM admin_users WHERE role='accounting' AND COALESCE(active,1)=1 AND COALESCE(email,'')!=''").all()) {
+            if (_fuEmailOk(a.email)) sendEmail(a.email, `请确定取现金额：${t.title}`, `${name} 确定这次可以取现金，请确定金额：\n\n${t.title}${t.detail ? '\n' + t.detail : ''}\n\n打开每日督办填写金额：${base}/followup`).catch(() => {});
+          }
+        } catch (e) { console.log('[followup] cash notify:', e.message); }
+      }
+    } else if (step === 'amount') {
+      if (!_fuAcct(req) && !boss) return res.status(403).json({ error: '金额要会计（或总监）来确定' });
+      if (!['amount', 'withdraw'].includes(st)) return res.status(400).json({ error: st === 'check' ? '要先确定能不能取' : '已经取了现金，金额不能再改' });
+      if (!(amt > 0)) return res.status(400).json({ error: '填一下金额' });
+      db.prepare("UPDATE followup_tasks SET cash_stage='withdraw', cash_amount=? WHERE id=?").run(amt, t.id);
+      note = `${st === 'withdraw' ? '会计改了金额 ' + _fuMoney(t.cash_amount) + ' → ' : '会计确定金额 '}${_fuMoney(amt)}${note ? '：' + note : ''}`;
+      if (t.assignee_id && t.assignee_id !== req.userId) _fuNotifyAssignee(t.id, ` 确定了取现金额 ${_fuMoney(amt)}，`, name);
+    } else if (step === 'withdrawn') {
+      if (st !== 'withdraw') return res.status(400).json({ error: st === 'amount' ? '还在等会计确定金额' : '还没到取现这一步' });
+      const real = amt > 0 ? amt : t.cash_amount;
+      db.prepare("UPDATE followup_tasks SET cash_stage='pay', cash_withdrawn=? WHERE id=?").run(real, t.id);
+      note = `已取现金 ${_fuMoney(real)}${t.cash_amount && real !== t.cash_amount ? '（会计定的是 ' + _fuMoney(t.cash_amount) + '）' : ''}${note ? '：' + note : ''} → 开始发工资`;
+    } else return res.status(400).json({ error: '不认识的步骤' });
+  } else if (kind === 'rollover' || kind === 'keep') {
     // 当天没做完: 顺延到第二天 (或指定日期), 还是不顺延、继续算逾期
     if (t.status !== 'open') return res.status(400).json({ error: '这件事不在跟进中' });
     if (kind === 'rollover') {
@@ -11254,6 +11309,11 @@ app.post('/api/followup/:id/log', requireAdmin, (req, res) => {
     if (!['open', 'done'].includes(t.status)) return res.status(400).json({ error: '这件事已经结束了' });
   } else if (kind === 'done') {
     if (t.status !== 'open') return res.status(400).json({ error: '这件事不在跟进中' });
+    if (t.category === 'cash') {
+      const st = _fuCashStage(t);
+      if (st !== 'pay') return res.status(400).json({ error: `取现金还在「${_FU_CASH[st]}」，要取了现金、发完工资才算结束` });
+      note = '发工资结束' + (note ? '：' + note : '');
+    }
     // 总监 / admin 自己报完成就直接算确认完成
     if (boss) db.prepare("UPDATE followup_tasks SET status='closed', done_at=?, done_by=?, closed_at=?, closed_by=? WHERE id=?").run(now, name, now, name, t.id);
     else db.prepare("UPDATE followup_tasks SET status='done', done_at=?, done_by=? WHERE id=?").run(now, name, t.id);
@@ -11522,9 +11582,9 @@ function _fuReportData(day) {
 }
 function _fuReportEmail(d) {
   const base = (process.env.BASE_URL || '').replace(/\/$/, '');
-  const todayLogs = t => t.logs.filter(l => l.day === d.day && ['nudge', 'check', 'note', 'done', 'close', 'reopen', 'rollover', 'keep', 'answer', 'missed'].includes(l.kind));
+  const todayLogs = t => t.logs.filter(l => l.day === d.day && ['nudge', 'check', 'note', 'done', 'close', 'reopen', 'rollover', 'keep', 'answer', 'missed', 'cash'].includes(l.kind));
   const lateDays = t => Math.round((Date.parse(d.day) - Date.parse(t.due_date)) / 86400000);
-  const extra = t => [t.partner_name && !t.title.includes(t.partner_name) ? '客户：' + t.partner_name : '', t.employees.length ? '员工：' + t.employees.map(e => e.name).join('、') : '',
+  const extra = t => [t.cash_label && t.status === 'open' ? '取现金：' + t.cash_label : '', t.partner_name && !t.title.includes(t.partner_name) ? '客户：' + t.partner_name : '', t.employees.length ? '员工：' + t.employees.map(e => e.name).join('、') : '',
     t.owner ? '负责人：' + t.owner : '', t.rollovers ? `已顺延 ${t.rollovers} 次` : ''].filter(Boolean).join(' · ');
   const lineTxt = t => {
     const tl = todayLogs(t);
