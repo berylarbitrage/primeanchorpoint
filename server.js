@@ -10921,13 +10921,13 @@ app.get('/api/followup', requireAdmin, (req, res) => {
   if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
   // 进行中的全部给; 已完成 / 取消的只给最近 400 天的 (日历回看用)
   const since = new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10);
-  try { _fuGenerate(); } catch (e) { console.log('[followup] generate:', e.message); }
+  try { _fuGenerate(); _fuScanInvoices(); } catch (e) { console.log('[followup] generate:', e.message); }
   const tasks = _fuTaskRows("WHERE status IN ('open','done') OR due_date >= ? OR start_date >= ?", since, since);
   for (const t of tasks) delete t.assignee_email;
   const boss = _fuBoss(req);
   res.json({ tasks, today: _fuToday(), boss, me: req.userId,
     users: _fuUsers().map(u => ({ id: u.id, name: u.name, role: u.role, director: u.director, has_email: !!u.email })),
-    partners: _fuPartners(), categories: _FU_CATS, rules: _fuRules(),
+    partners: _fuPartners(), categories: _FU_CATS, rules: _fuRules(), auto: _fuAuto(),
     recipients: boss ? _fuReportRecipients() : [], cc: boss ? _fuCc() : '',
     report_hour: FOLLOWUP_REPORT_HOUR, remind_hour: FOLLOWUP_REMIND_HOUR });
 });
@@ -11167,8 +11167,106 @@ app.post('/api/followup/:id/log', requireAdmin, (req, res) => {
     if (kind === 'cancel') db.prepare("UPDATE followup_tasks SET status='cancelled', closed_at=?, closed_by=? WHERE id=?").run(now, name, t.id);
   }
   _fuLog(t.id, kind, note, req, b.next_date);
+  if (kind === 'done' || kind === 'close') { try { _fuOnTimesheetDone(t, req); } catch (e) { console.log('[followup] verify-hours:', e.message); } }
   res.json({ success: true, child_id: childId });
 });
+// ── 自动生成「和员工核对工时」: 拿到工时表 (催工时表那件报完成) 或者开出 invoice 的时候 ──
+// 设置: 两个来源各自能关; 默认跟进人 (工时表那件的跟进人优先, 其次这个客户最近催工时表的人, 再其次这里设的)
+function _fuAuto() {
+  let s = {};
+  try { const r = db.prepare("SELECT value FROM app_settings WHERE key='followup_auto'").get(); if (r) s = JSON.parse(r.value || '{}'); } catch (e) {}
+  return { verify_on_timesheet: s.verify_on_timesheet !== false, verify_on_invoice: s.verify_on_invoice !== false, verify_assignee: parseInt(s.verify_assignee, 10) || null };
+}
+app.post('/api/followup/auto', requireAdmin, (req, res) => {
+  if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能改' });
+  const b = req.body || {};
+  const aid = parseInt(b.verify_assignee, 10) || null;
+  if (aid && !_fuUsers().some(u => u.id === aid)) return res.status(400).json({ error: '找不到这个跟进人' });
+  const v = { verify_on_timesheet: !!b.verify_on_timesheet, verify_on_invoice: !!b.verify_on_invoice, verify_assignee: aid };
+  db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_auto', ?)").run(JSON.stringify(v));
+  res.json({ success: true, auto: v });
+});
+// invoice 上的公司名 → 客户: 名字一样 (不分大小写 / 空格) 优先, 其次互相包含
+function _fuMatchPartner(name) {
+  const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+  const n = norm(name);
+  if (!n) return null;
+  const ps = _fuPartners();
+  return ps.find(p => norm(p.name) === n) || ps.find(p => norm(p.name).length >= 4 && (n.includes(norm(p.name)) || norm(p.name).includes(n))) || null;
+}
+// 员工名字 → 员工库 (名 + 姓, 不分大小写); 对不上的只写进说明
+function _fuMatchEmployees(names) {
+  const out = [];
+  if (!names.length) return out;
+  let all = [];
+  try { all = db.prepare(`SELECT id, first_name, last_name FROM employees WHERE COALESCE(is_test,0)=0`).all(); } catch (e) { return out; }
+  const key = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const by = new Map();
+  for (const e of all) { by.set(key(`${e.first_name} ${e.last_name}`), e); if (!by.has(key(`${e.last_name} ${e.first_name}`))) by.set(key(`${e.last_name} ${e.first_name}`), e); }
+  for (const nm of names) { const e = by.get(key(nm)); if (e && !out.some(x => x.id === e.id)) out.push({ id: e.id, name: `${e.first_name} ${e.last_name}`.trim() }); }
+  return out;
+}
+// 生成 (或并进已有的) 核对工时。src: { label, detail, employees[], assignee_id, parent_id, by }
+function _fuVerifyHours(partner, src) {
+  const today = _fuToday();
+  const pid = partner && partner.id ? partner.id : null, pname = partner ? partner.name : '';
+  const open = db.prepare(`SELECT * FROM followup_tasks WHERE category='verify_hours' AND status='open' AND COALESCE(partner_id,0)=? AND (? != 0 OR partner_name=?) ORDER BY id DESC`).get(pid || 0, pid || 0, pname);
+  if (open) {
+    // 已经有一件在核对: 把这次的来源和员工并进去, 不重复生成
+    let emps = []; try { emps = JSON.parse(open.employees || '[]'); } catch (e) {}
+    for (const e of src.employees || []) if (!emps.some(x => x.id === e.id)) emps.push(e);
+    db.prepare('UPDATE followup_tasks SET employees=?, detail=? WHERE id=?').run(JSON.stringify(emps), (open.detail + (src.detail ? `\n\n— ${src.label} —\n${src.detail}` : '')).slice(0, 4000), open.id);
+    _fuLog(open.id, 'note', `又${src.label}，已并进这件核对`, null);
+    return open.id;
+  }
+  let aid = src.assignee_id || null;
+  if (!aid && pid) { const r = db.prepare("SELECT assignee_id FROM followup_tasks WHERE category='timesheet' AND partner_id=? AND assignee_id IS NOT NULL ORDER BY id DESC").get(pid); if (r) aid = r.assignee_id; }
+  if (!aid) aid = _fuAuto().verify_assignee;
+  const id = _fuInsert({ title: `和 ${pname || '客户'} 员工核对工时`, detail: `${src.label}，要跟员工一个一个核对工时，有出入的记下来改好。${src.detail ? '\n\n' + src.detail : ''}`.slice(0, 4000),
+    owner: '', aid, priority: 'normal', start: today, due: _fuAddDays(today, 1), category: 'verify_hours', pid, pname, employees: JSON.stringify(src.employees || []) },
+    { name: src.by || '系统自动' }, { parent_id: src.parent_id || null });
+  _fuLog(id, 'create', `${src.label}，自动生成`, null);
+  if (aid) _fuNotifyAssignee(id, ' 自动生成了', '系统');
+  return id;
+}
+// 催工时表那件报完成 / 确认完成 = 工时表拿到了
+function _fuOnTimesheetDone(t, req) {
+  if (t.category !== 'timesheet' || !_fuAuto().verify_on_timesheet) return;
+  if (db.prepare("SELECT 1 FROM followup_tasks WHERE parent_id=? AND category='verify_hours'").get(t.id)) return;   // 已经生成过
+  _fuVerifyHours(t.partner_id ? { id: t.partner_id, name: t.partner_name } : (t.partner_name ? { id: null, name: t.partner_name } : null),
+    { label: `${_calName(req)} 报告已拿到工时表（${t.title}）`, assignee_id: t.assignee_id, parent_id: t.id, by: _calName(req) });
+}
+// 开出的 invoice (草稿、作废的不算): 每张只处理一次。第一次上线时把已有的都记为看过, 不为旧单生成
+db.exec(`CREATE TABLE IF NOT EXISTS followup_invoice_seen (invoice_id INTEGER PRIMARY KEY, task_id INTEGER, seen_at TEXT DEFAULT (datetime('now')))`);
+function _fuScanInvoices() {
+  let rows = [];
+  try {
+    if (!db.prepare("SELECT 1 FROM app_settings WHERE key='followup_inv_init'").get()) {
+      db.prepare('INSERT OR IGNORE INTO followup_invoice_seen (invoice_id) SELECT id FROM invoices').run();
+      db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_inv_init', '1')").run();
+      return 0;
+    }
+    rows = db.prepare(`SELECT id, invoice_number, company_name, period_start, period_end, items_json FROM invoices
+      WHERE COALESCE(status,'') != 'draft' AND COALESCE(abolished,0)=0 AND id NOT IN (SELECT invoice_id FROM followup_invoice_seen) ORDER BY id LIMIT 50`).all();
+  } catch (e) { return 0; }
+  const on = _fuAuto().verify_on_invoice;
+  for (const inv of rows) {
+    let taskId = null;
+    if (on) {
+      let items = []; try { items = JSON.parse(inv.items_json || '[]'); } catch (e) {}
+      const hours = new Map();
+      for (const it of Array.isArray(items) ? items : []) { const nm = String((it && it.name) || '').trim(); if (nm) hours.set(nm, (hours.get(nm) || 0) + (Number(it.hours) || 0)); }
+      const names = [...hours.keys()];
+      const period = inv.period_start ? `${inv.period_start}${inv.period_end ? ' ~ ' + inv.period_end : ''}` : '';
+      const p = _fuMatchPartner(inv.company_name) || (inv.company_name ? { id: null, name: inv.company_name } : null);
+      taskId = _fuVerifyHours(p, { label: `开出了 invoice #${inv.invoice_number}${period ? '（' + period + '）' : ''}`,
+        detail: names.length ? `invoice 上的工时：\n${names.map(n => `${n}：${Math.round(hours.get(n) * 100) / 100} 小时`).join('\n')}` : '',
+        employees: _fuMatchEmployees(names) });
+    }
+    db.prepare('INSERT OR IGNORE INTO followup_invoice_seen (invoice_id, task_id) VALUES (?,?)').run(inv.id, taskId);
+  }
+  return rows.length;
+}
 app.post('/api/followup/settings', requireAdmin, (req, res) => {
   if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能改抄送' });
   const cc = String((req.body && req.body.cc) || '').split(/[,;\s]+/).map(s => s.trim()).filter(_fuEmailOk).slice(0, 20).join(', ');
@@ -11311,6 +11409,7 @@ setInterval(() => {
       db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, '1')").run('followup_gen_' + date);
       const n = _fuGenerate(date); if (n) console.log(`[followup] ${date} 生成固定任务 ${n} 件`);
     }
+    _fuScanInvoices();   // 新开出的 invoice → 核对工时
     for (const [h, key, fn] of [[FOLLOWUP_REPORT_HOUR, 'followup_report_', sendFollowupReport], [FOLLOWUP_REMIND_HOUR, 'followup_morning_', sendFollowupMorning]]) {
       if (hour !== h) continue;
       if (db.prepare('SELECT 1 FROM app_settings WHERE key=?').get(key + date)) continue;
