@@ -275,6 +275,10 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
     <div class="muted" id="cashTask" style="margin-top:.2rem"></div>
     <div style="margin-top:.5rem;font-size:.88rem" id="cashText"></div>
     <div id="cashAmtWrap"><label>金额（$）*</label><input id="cashAmt" type="number" min="0" step="0.01" inputmode="decimal" placeholder="例如 3500"></div>
+    <div id="cashDateWrap" class="row" style="gap:.5rem;flex-wrap:nowrap">
+      <div style="flex:1"><label id="cashDateLbl">日期 *</label><input id="cashDate" type="date"></div>
+      <div style="flex:1" id="cashTimeWrap"><label>几点（可不填）</label><input id="cashTime" type="time"></div>
+    </div>
     <label id="cashNoteLbl">备注（可不填）</label><textarea id="cashNote" rows="2" maxlength="1000"></textarea>
     <div class="row" style="justify-content:flex-end;margin-top:.8rem">
       <button class="btn btn-outline" onclick="closeM('cashModal')">取消</button>
@@ -482,7 +486,7 @@ const CAT_TPL = {
   timesheet: { title: p => `催 ${p || '客户'} 交上周工时表 + 卸柜表格`, detail: '周一开始催，周二之前所有工时表格、卸柜柜子表格都要交齐。', due: () => nextDow(2) },
   verify_hours: { title: p => `和员工核对${p ? ' ' + p + ' ' : ''}上周工时`, detail: '跟员工一个一个核对上周打卡 / 工时，有出入的记下来改好。', due: () => D.today },
   payroll: { title: p => `给${p ? ' ' + p + ' ' : ''}员工发工资`, detail: '确认工资都发到员工手上（Gusto / 现金），有问题的记下来。', due: () => nextDow(5) },
-  cash: { title: p => `取现金发工资${p ? '（' + p + '）' : ''}`, detail: '先确定这次能不能取现金；能取的话由会计确定金额，取了现金后发工资，发完才算结束。', due: () => nextDow(5) },
+  cash: { title: p => `取现金发工资${p ? '（' + p + '）' : ''}`, detail: '', due: () => nextDow(5) },
   client_needs: { title: p => `问 ${p || '客户'} 还要人吗？要什么人？`, detail: '问客户这几天还要不要人、要什么人（岗位 / 人数 / 哪天到）。要人就交给客服去招。', due: () => D.today },
   recruit: { title: p => `给 ${p || '客户'} 招人：`, detail: '', due: () => addDays(D.today, 1) },
   other: { title: () => '', detail: '', due: () => D.today },
@@ -563,6 +567,8 @@ function renderStats() {
 }
 
 // ── 日历: 截止日显示工作; 同一类型的固定任务 (每个客户一件) 合成一条「× N」, 颜色按最急的那件 ──
+// 取现金: 发工资结束之前, 从开始那天到今天 (或约好的那天) 每天都显示在日历上
+const cashOn = (t, ds) => t.category === 'cash' && t.status === 'open' && t.start_date <= ds && (ds <= D.today || ds <= t.due_date);
 function renderCal() {
   const y = CUR.getFullYear(), m = CUR.getMonth();
   document.getElementById('monthLbl').textContent = `${y} 年 ${m + 1} 月`;
@@ -574,7 +580,7 @@ function renderCal() {
   for (let i = 0; i < 42; i++) {
     const d = new Date(start); d.setDate(start.getDate() + i);
     const ds = ymd(d);
-    let list = D.tasks.filter(t => t.due_date === ds);
+    let list = D.tasks.filter(t => t.due_date === ds || cashOn(t, ds));
     if (ds === D.today) list = [...D.tasks.filter(t => isLate(t)), ...list];
     const groups = new Map();
     for (const t of list) {
@@ -606,7 +612,7 @@ function tabList(k) {
   const byPri = (a, b) => (isLate(b) - isLate(a)) || ((b.priority === 'high') - (a.priority === 'high')) || a.due_date.localeCompare(b.due_date) || String(a.partner_name).localeCompare(String(b.partner_name));
   switch (k) {
     // 只看选中的这一天 (今天): 今天截止的 + 已经逾期的; 以后才截止的放在「以后截止」
-    case 'todo': return open.filter(t => started(t) && t.due_date <= D.today).sort(byPri);
+    case 'todo': return open.filter(t => started(t) && (t.due_date <= D.today || t.category === 'cash')).sort(byPri);
     case 'late': return open.filter(t => isLate(t)).sort(byPri);
     case 'untouched': return open.filter(t => started(t) && t.due_date <= D.today && !t.touched_today).sort(byPri);
     case 'waiting': return D.tasks.filter(t => t.status === 'done');
@@ -635,9 +641,9 @@ function renderPanel() {
     tabsEl.innerHTML = `<button class="tab" onclick="pickDay('${D.today}')">‹ 回到今天的工作清单</button>`;
     const dayLogs = [];
     for (const t of filt(D.tasks)) for (const l of t.logs) if (l.day === SEL && l.kind !== 'edit') dayLogs.push({ t, l });
-    const due = filt(D.tasks.filter(t => t.due_date === SEL));
+    const due = filt(D.tasks.filter(t => t.due_date === SEL || cashOn(t, SEL)));
     document.getElementById('panelTitle').textContent = `${SEL}（${WD[new Date(SEL + 'T12:00:00').getDay()]}）${SEL < D.today ? ' · 回看' : SEL > D.today ? ' · 以后' : ''}`;
-    panel.innerHTML = `<div style="font-weight:700;font-size:.86rem;margin:.2rem 0 .4rem">当天截止（${due.length}）</div>${due.length ? due.map(taskCard).join('') : '<div class="empty">没有</div>'}
+    panel.innerHTML = `<div style="font-weight:700;font-size:.86rem;margin:.2rem 0 .4rem">当天的工作（${due.length}）</div>${due.length ? due.map(taskCard).join('') : '<div class="empty">没有</div>'}
       <div style="font-weight:700;font-size:.86rem;margin:.8rem 0 .4rem">当天的跟进记录（${dayLogs.length}）</div>
       ${dayLogs.length ? dayLogs.map(({ t, l }) => `<div class="log"><b>${esc(KIND[l.kind] || l.kind)}</b>「${esc(t.title)}」 · ${esc(l.by_name)} ${esc(timeOf(l))}${l.note ? '：' + esc(l.note) : ''}${l.next_date ? ` <span class="muted">（下次跟进 ${md(l.next_date)}）</span>` : ''}</div>`).join('') : '<div class="empty">这天没有跟进记录</div>'}
 `;
@@ -743,46 +749,63 @@ function needsBox(list) {
     <div class="needs">${rows}</div>
   </div>`;
 }
-// ── 取现金: 4 步 ──
-const CASH_STEPS = [['check', '确定能不能取'], ['amount', '会计确定金额'], ['withdraw', '取现金'], ['pay', '发工资']];
+// ── 取现金: 6 步 (哪一步取不了都选下次的时间) ──
+const CASH_STEPS = [['check', '能不能取'], ['amount', '会计定金额'], ['confirm', '能取这么多吗'], ['schedule', '约时间'], ['withdraw', '取现金'], ['pay', '发工资']];
+const whenTxt = w => w ? md(w.slice(0, 10)) + (w.length > 10 ? ' ' + w.slice(11, 16) : '') : '';
 const money = n => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 function cashSteps(t) {
   const fin = ['done', 'closed'].includes(t.status), cur = CASH_STEPS.findIndex(x => x[0] === t.cash_stage);
   return `<div class="steps">${CASH_STEPS.map(([k, l], i) => {
     const st = fin || i < cur ? 'ok' : i === cur && t.status === 'open' ? 'now' : '';
-    const val = k === 'amount' && t.cash_amount ? ' ' + money(t.cash_amount) : k === 'withdraw' && t.cash_withdrawn ? ' ' + money(t.cash_withdrawn) : '';
+    const val = k === 'amount' && t.cash_amount ? ' ' + money(t.cash_amount) : k === 'schedule' && t.cash_when ? ' ' + whenTxt(t.cash_when) : k === 'withdraw' && t.cash_withdrawn ? ' ' + money(t.cash_withdrawn) : '';
     return `<span class="step ${st}">${st === 'ok' ? '✓' : i + 1} ${l}${val}</span>`;
-  }).join('<span class="arr">›</span>')}${fin ? '<span class="step ok">' + (t.status === 'done' ? '⏳ 发完，等总监确认' : '✅ 发工资结束') + '</span>' : ''}</div>`;
+  }).join('<span class="arr">›</span>')}${t.status === 'open' && t.cash_next && t.cash_next >= D.today && t.cash_stage !== 'pay' ? `<span class="step" style="background:#fef3c7;color:#92400e">⏰ 下次 ${md(t.cash_next)} 再问</span>` : ''}${fin ? '<span class="step ok">' + (t.status === 'done' ? '⏳ 发完，等总监确认' : '✅ 发工资结束') + '</span>' : ''}</div>`;
 }
 let CASH = null;
 function openCash(id, step) {
   const t = D.tasks.find(x => x.id === id); CASH = { id, step };
+  const late = ['schedule', 'withdraw'].includes(t.cash_stage);
+  // [标题, 说明, 要金额, 要日期, 日期标签, 要时间]
   const cfg = {
-    can: ['✅ 确定能取现金', '确定这次可以取现金。保存后通知会计来确定金额。', false, false],
-    cannot: ['❌ 暂时不能取', '写一下为什么现在不能取（这件会继续留着跟）。', false, true],
-    amount: ['💵 会计确定金额', '填要取的现金金额（美元）。', true, false],
-    withdrawn: ['💵 已取现金', `实际取了多少（会计定的是 ${money(t.cash_amount)}，一样的话不用改）。取了之后进入发工资。`, true, false],
+    can: ['✅ 对方能取现金', '保存后通知会计来确定金额。', false, false],
+    cannot: [late ? '❌ 这次取不了 · 改时间' : t.cash_stage === 'confirm' ? `❌ 取不了 ${money(t.cash_amount)}` : '❌ 现在取不了',
+      late ? '选下次去取的时间。' : '选下次可以取钱的时间，到那天再接着问。', false, true, late ? '下次去取的日期 *' : '下次可以取的日期 *', late],
+    amount: ['💵 会计确定金额', '填要取的现金金额（美元）。定了以后要再问对方能不能取这么多。', true, false],
+    amount_ok: [`✅ 能取 ${money(t.cash_amount)}`, '对方确认能取这么多，下一步约取现金的时间。', false, false],
+    schedule: ['📅 约取现金时间', '和对方约好哪天几点去取。', false, true, '取现金的日期 *', true],
+    withdrawn: ['💵 已取现金', `实际取了多少（会计定的是 ${money(t.cash_amount)}，一样的话不用改）。取了之后跟发工资，发完才结束。`, true, false],
   }[step];
   document.getElementById('cashHead').textContent = cfg[0];
-  document.getElementById('cashTask').textContent = t.title;
+  document.getElementById('cashTask').textContent = t.title + (t.cash_amount ? ' · 金额 ' + money(t.cash_amount) : '');
   document.getElementById('cashText').textContent = cfg[1];
   document.getElementById('cashAmtWrap').style.display = cfg[2] ? '' : 'none';
-  document.getElementById('cashAmt').value = step === 'withdrawn' ? (t.cash_amount || '') : step === 'amount' ? (t.cash_amount || '') : '';
-  document.getElementById('cashNoteLbl').textContent = cfg[3] ? '原因 *' : '备注（可不填）';
+  document.getElementById('cashAmt').value = ['withdrawn', 'amount'].includes(step) ? (t.cash_amount || '') : '';
+  document.getElementById('cashDateWrap').style.display = cfg[3] ? '' : 'none';
+  document.getElementById('cashDateLbl').textContent = cfg[4] || '日期 *';
+  document.getElementById('cashTimeWrap').style.display = cfg[5] ? '' : 'none';
+  const cw = step === 'schedule' && t.cash_when ? t.cash_when : '';
+  document.getElementById('cashDate').value = cw ? cw.slice(0, 10) : '';
+  document.getElementById('cashDate').min = D.today;
+  document.getElementById('cashTime').value = cw.length > 10 ? cw.slice(11, 16) : '';
+  document.getElementById('cashNoteLbl').textContent = step === 'cannot' ? '原因（可不填）' : '备注（可不填）';
   document.getElementById('cashNote').value = '';
   document.getElementById('cashModal').classList.add('show');
-  setTimeout(() => document.getElementById(cfg[2] ? 'cashAmt' : 'cashNote').focus(), 50);
+  setTimeout(() => document.getElementById(cfg[2] ? 'cashAmt' : cfg[3] ? 'cashDate' : 'cashNote').focus(), 50);
 }
 async function saveCash(btn) {
+  const dt = document.getElementById('cashDate').value, tm = document.getElementById('cashTime').value;
   const body = { kind: 'cash', step: CASH.step, amount: document.getElementById('cashAmt').value, note: document.getElementById('cashNote').value };
+  if (CASH.step === 'cannot') Object.assign(body, { next_date: dt, next_time: tm });
+  if (CASH.step === 'schedule') Object.assign(body, { date: dt, time: tm });
   if (CASH.step === 'amount' && !(parseFloat(body.amount) > 0)) return toast('填一下金额', true);
-  if (CASH.step === 'cannot' && !body.note.trim()) return toast('写一下原因', true);
+  if (['cannot', 'schedule'].includes(CASH.step) && !dt) return toast('选一下日期', true);
+  if (['cannot', 'schedule'].includes(CASH.step) && dt < D.today) return toast('日期要是今天或以后', true);
   btn.disabled = true;
   try {
     const j = await api(`/api/followup/${CASH.id}/log`, { method: 'POST', body });
     if (j.error) return toast(j.error, true);
     closeM('cashModal');
-    toast({ can: '已确定能取，已通知会计确定金额', cannot: '已记下：暂时不能取', amount: '金额已确定，可以去取现金了', withdrawn: '已取现金，开始发工资' }[CASH.step]);
+    toast({ can: '已确定能取，已通知会计确定金额', cannot: `已记下，${md(dt)} 再跟`, amount: '金额已确定，去问对方能不能取这么多', amount_ok: '下一步：约取现金时间', schedule: `约好了 ${md(dt)}${tm ? ' ' + tm : ''} 去取`, withdrawn: '已取现金，开始跟发工资' }[CASH.step]);
     await load();
   } finally { btn.disabled = false; }
 }
@@ -983,13 +1006,17 @@ function taskCard(t) {
   const cash = t.category === 'cash';
   if (D.acct) {
     // 会计: 只确定金额 / 写备注
-    if (cash && t.status === 'open' && ['amount', 'withdraw'].includes(t.cash_stage)) acts.push(`<button class="btn btn-green btn-sm" onclick="openCash(${t.id},'amount')">💵 ${t.cash_stage === 'amount' ? '确定金额' : '改金额'}</button>`);
+    if (cash && t.status === 'open' && ['amount', 'confirm', 'schedule', 'withdraw'].includes(t.cash_stage)) acts.push(`<button class="btn btn-green btn-sm" onclick="openCash(${t.id},'amount')">💵 ${t.cash_stage === 'amount' ? '确定金额' : '改金额'}</button>`);
     if (['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openNote(${t.id})">📝 备注</button>`);
   } else {
   if (cash && t.status === 'open') {
-    if (t.cash_stage === 'check') acts.push(`<button class="btn btn-green btn-sm" onclick="openCash(${t.id},'can')">✅ 能取</button>`, `<button class="btn btn-outline btn-sm" onclick="openCash(${t.id},'cannot')">❌ 暂时不能取</button>`);
-    if (['amount', 'withdraw'].includes(t.cash_stage) && D.boss) acts.push(`<button class="btn ${t.cash_stage === 'amount' ? 'btn-green' : 'btn-outline'} btn-sm" onclick="openCash(${t.id},'amount')">💵 ${t.cash_stage === 'amount' ? '确定金额（会计）' : '改金额'}</button>`);
-    if (t.cash_stage === 'withdraw') acts.push(`<button class="btn btn-green btn-sm" onclick="openCash(${t.id},'withdrawn')">💵 已取现金</button>`);
+    const st = t.cash_stage, b = (cls, step, txt) => `<button class="btn ${cls} btn-sm" onclick="openCash(${t.id},'${step}')">${txt}</button>`;
+    if (st === 'check') acts.push(b('btn-green', 'can', '✅ 能取'), b('btn-outline', 'cannot', '❌ 取不了 · 选下次时间'));
+    if (st === 'amount' && D.boss) acts.push(b('btn-green', 'amount', '💵 确定金额（会计）'));
+    if (st === 'confirm') acts.push(b('btn-green', 'amount_ok', `✅ 能取 ${money(t.cash_amount)}`), b('btn-outline', 'cannot', '❌ 取不了 · 选下次时间'));
+    if (st === 'schedule') acts.push(b('btn-green', 'schedule', '📅 约取现金时间'), b('btn-outline', 'cannot', '❌ 约不了 · 选下次时间'));
+    if (st === 'withdraw') acts.push(b('btn-green', 'withdrawn', '💵 已取现金'), b('btn-outline', 'schedule', '📅 改时间'), b('btn-outline', 'cannot', '❌ 没取成 · 选下次时间'));
+    if (['confirm', 'schedule', 'withdraw'].includes(st) && D.boss) acts.push(b('btn-outline', 'amount', '💵 改金额'));
     if (t.cash_stage === 'pay') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ 发工资结束</button>`);
   }
   if (t.status === 'open' && t.category === 'client_needs') acts.push(`<button class="btn btn-teal btn-sm" onclick="openAns(${t.id},'yes')">🙋 要人</button>`, `<button class="btn btn-outline btn-sm" onclick="quickNo(${t.id})">🙅 不要</button>`, `<button class="btn btn-amber btn-sm" onclick="quickNudge(${t.id}, this)">📣 催了</button>`);
