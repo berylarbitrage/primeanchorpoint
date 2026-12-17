@@ -30,21 +30,24 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(320px,1fr);gap:12px;margin-top:12px;align-items:start}
 .calCard{position:sticky;top:12px}
 .needs{margin-top:8px;border:1px solid var(--g200);border-radius:9px;overflow:hidden}
-.nd{display:flex;align-items:center;gap:10px;padding:7px 10px;border-top:1px solid var(--g100);background:#fff;min-width:0}
+.nd{display:flex;flex-wrap:wrap;align-items:center;column-gap:10px;row-gap:3px;padding:7px 10px;border-top:1px solid var(--g200);background:var(--bg,#fff);min-width:0;border-left:4px solid var(--fg,transparent)}
 .nd:first-child{border-top:0}
-.nd:hover{background:#f8fbff}
-.nd.late{background:#fffafa}
-.nd.touched{background:#f0fdf4}
-.nd.sel{background:#fff7ed}
+.nd.st-wait{border-left-color:var(--g200)}
+.nd.due.st-wait,.nd.due.st-chase{box-shadow:inset 0 0 0 1px #fecaca}
+.nd.sel{background:#fef2f2}
 .nd input[type=checkbox]{width:auto;flex:none}
-.nd .no{width:22px;flex:none;text-align:right;font-size:.72rem;color:var(--g400)}
-.nd .nm{font-weight:800;font-size:.88rem;width:230px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nd .sub{flex:1;min-width:0;font-size:.76rem;color:var(--g500);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nd .ops{display:flex;gap:.3rem;flex:none}
+.nd .nmw{flex:1 1 140px;min-width:0}
+.nd .nm{font-weight:800;font-size:.88rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nd .stag{font-size:.68rem;font-weight:700;color:var(--fg)}
+.nd select.own{width:112px;flex:none;padding:.2rem .3rem;font-size:.76rem}
+.nd .sub{flex-basis:100%;order:9;min-width:0;font-size:.76rem;color:var(--g600);line-height:1.4}
+.nd.adm .sub{padding-left:23px}
+.nd .rcinfo{display:inline-block;background:#ffedd5;color:#9a3412;border-radius:999px;padding:0 .45rem;font-weight:600;margin-top:2px}
+.nd .ops{display:flex;gap:.3rem;flex:none;flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
 .ndHead{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:6px;font-size:.8rem}
 .ndHead label{margin:0;display:flex;gap:.3rem;align-items:center;font-weight:600}
 .ndHead input{width:auto}
-@media (max-width:640px){.nd{flex-wrap:wrap}.nd .nm{width:auto;flex:1}.nd .sub{flex-basis:100%;order:5}}
+@media (max-width:900px){.nd .nmw{width:auto;flex:1}.nd .ops{order:10;flex-basis:100%;justify-content:flex-start}}
 .intro{margin-top:.2rem}
 .intro summary{cursor:pointer;color:var(--g500);font-size:.78rem;list-style:none}
 .intro summary::-webkit-details-marker{display:none}
@@ -236,7 +239,7 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
     </div>
     <div id="ansYes">
       <div class="row" style="justify-content:space-between;margin-top:.55rem">
-        <label style="margin:0">客户要的岗位 *（从招聘信息里选，可多选）</label>
+        <label style="margin:0">① 先定招聘广告 *（从每日招工的招聘信息里选，可多选）</label>
         <div class="row" style="gap:.3rem"><button type="button" class="btn btn-outline btn-sm" onclick="loadAnsJobs()">↻ 刷新</button><a class="btn btn-outline btn-sm" id="ansNewJob" target="_blank" style="text-decoration:none">＋ 去每日招工发布新岗位</a></div>
       </div>
       <div class="picker" id="ansJobs"></div>
@@ -244,7 +247,7 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
       <label>补充（几个人、哪天到、几点）</label>
       <textarea id="ansWant" rows="2" maxlength="1000" placeholder="例如：叉车工 2 个，下周一早班 6 点到"></textarea>
       <div class="row" style="flex-wrap:nowrap">
-        <div style="flex:1"><label>交给哪个客服去招 *</label><select id="ansCs"></select></div>
+        <div style="flex:1"><label>② 招聘负责人（客服）*</label><select id="ansCs"></select></div>
         <div style="flex:1"><label>招到截止</label><input id="ansDue" type="date"></div>
       </div>
       <div class="muted" style="margin-top:.4rem">保存后会自动生成一件「招人」的跟进，由你继续催客服，直到招到为止；客服也会收到邮件。</div>
@@ -455,9 +458,9 @@ async function load() {
   const hb = document.getElementById('hideBtn'); hb.style.display = D.can_hide ? '' : 'none'; hb.textContent = '🙈 不显示的公司' + (hid.size ? '（' + hid.size + '）' : '');
   fc.value = cv; fp.value = pv;
   // 固定任务还没指定跟进人 → 提醒总监
-  const noA = D.rules.filter(r => r.active && !r.assignee_id);
+  const noA = D.rules.filter(r => r.active && !r.assignee_id && D.tasks.some(t => t.rule_id === r.id && t.status === 'open' && !t.assignee_id));
   document.getElementById('warnBox').innerHTML = D.boss && noA.length
-    ? `<div class="warn">⚠ 有 ${noA.length} 条固定任务还没指定运营跟进人：${noA.map(r => '「' + esc(r.title.replace('{公司}', '…')) + '」').join('、')}。生成的工作没人负责，也不会有早上的提醒邮件。<button class="btn btn-sm btn-red" style="margin-left:.4rem" onclick="openRules()">去设置</button></div>` : '';
+    ? `<div class="warn">⚠ 有 ${noA.length} 条固定任务还没指定运营跟进人：${noA.map(r => '「' + esc(r.title.replace('{公司}', '…')) + '」').join('、')}。有的公司还没人负责，也不会有早上的提醒邮件 — 在每一行的「负责人」里选，或者在固定任务里设一个默认的。<button class="btn btn-sm btn-red" style="margin-left:.4rem" onclick="openRules()">去设置</button></div>` : '';
   render();
 }
 function render() { renderStats(); renderCal(); renderPanel(); }
@@ -561,34 +564,123 @@ function renderPanel() {
   // 「今天要催」里, 每天问客户的那批合成一块, 一眼看到哪几家还没问
   let html = TAB === 'todo' ? askBox() : '';
   if (TAB === 'todo') {
-    const needs = list.filter(t => t.category === 'client_needs'), rest = list.filter(t => t.category !== 'client_needs');
+    // 问客户要不要人: 今天这一批全部列出来 (回答过的也留着, 整行按状态变色)
+    const needs = filt(D.tasks.filter(t => t.category === 'client_needs' && !['cancelled', 'missed'].includes(t.status) && (t.status === 'open' || t.start_date === D.today)))
+      .sort((a, b) => String(a.partner_name).localeCompare(String(b.partner_name)));
+    const rest = list.filter(t => t.category !== 'client_needs');
     if (needs.length) html += needsBox(needs);
     html += rest.map(taskCard).join('');
-    if (!list.length) html += `<div class="empty">${D.boss ? '今天没有要盯的工作，点右上角「＋ 布置工作」添加' : '今天没有要你催的工作 🎉'}</div>`;
+    if (!list.length && !needs.length) html += `<div class="empty">${D.boss ? '今天没有要盯的工作，点右上角「＋ 布置工作」添加' : '今天没有要你催的工作 🎉'}</div>`;
   } else html += list.length ? list.map(taskCard).join('') : '<div class="empty">没有</div>';
   panel.innerHTML = html;
 }
+// 一行的状态: wait 还没问 / chase 催过了还没回 / no 不要人 / hiring 要人·招聘中 / hired 招聘完成
+function logTime(l) { const d = new Date(String(l.created_at).replace(' ', 'T') + (String(l.created_at).includes('Z') ? '' : 'Z')); return isNaN(d) ? 0 : d.getTime(); }
+function ago(ms) { const m = Math.max(0, Math.round((Date.now() - ms) / 60000)); return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟前' : Math.floor(m / 60) + ' 小时' + (m % 60 ? m % 60 + ' 分' : '') + '前'; }
+function recruitOf(t) {
+  // 这家公司正在招的 (今天回答生成的, 或者前几天还没招完的)
+  const list = D.tasks.filter(x => x.category === 'recruit' && x.partner_id && x.partner_id === t.partner_id && (['open', 'done'].includes(x.status) || (x.status === 'closed' && closedDay(x) === D.today)));
+  return list.find(x => x.parent_id === t.id) || list.find(x => x.status !== 'closed') || list[0] || null;
+}
+function needState(t) {
+  const rc = recruitOf(t);
+  if (t.status === 'open') {
+    const ns = t.logs.filter(l => l.kind === 'nudge' || (l.kind === 'answer' && l.day === D.today));
+    return { st: ns.length ? 'chase' : 'wait', nudges: ns, rc };
+  }
+  if (t.need === 'no') return { st: 'no', rc };
+  if (rc && rc.status === 'open') return { st: 'hiring', rc };
+  if (rc) return { st: 'hired', rc };
+  return { st: t.need === 'yes' ? 'hiring' : 'no', rc };
+}
+const NEED_ST = { wait: ['还没问', '#fff', '#64748b'], chase: ['没回复 · 催着', '#fffbeb', '#b45309'], no: ['不要人', '#f1f5f9', '#475569'], hiring: ['要人 · 招聘中', '#fff7ed', '#c2410c'], hired: ['招聘完成', '#ecfdf5', '#047857'] };
+function ownerOpts(sel) { return '<option value="">— 选负责人 —</option>' + D.users.filter(u => ['admin', 'staff', 'cs'].includes(u.role)).map(u => `<option value="${u.id}" ${+sel === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join(''); }
 // 选中准备去掉的 (admin)
 const NSEL = new Set();
 function needsBox(list) {
-  const done = list.filter(t => t.touched_today).length;
-  const adm = D.can_hide;
-  for (const id of [...NSEL]) if (!list.some(t => t.id === id)) NSEL.delete(id);
-  const allOn = adm && list.length && list.every(t => NSEL.has(t.id));
+  const adm = D.can_hide, hrs = D.nudge_hours || 2;
+  const S = list.map(t => ({ t, ...needState(t) }));
+  const cnt = k => S.filter(x => x.st === k).length;
+  const openRows = S.filter(x => x.t.status === 'open');
+  for (const id of [...NSEL]) if (!openRows.some(x => x.t.id === id)) NSEL.delete(id);
+  const allOn = adm && openRows.length && openRows.every(x => NSEL.has(x.t.id));
+  const due = x => x.t.status === 'open' && (!x.nudges.length || Date.now() - logTime(x.nudges[x.nudges.length - 1]) >= hrs * 3600000);
+  const rows = S.map(x => {
+    const { t, st, rc } = x, [lbl, bg, fg] = NEED_ST[st];
+    const owner = (D.owners || {})[t.partner_id] || t.assignee_id || '';
+    let info = '';
+    if (t.status === 'open') {
+      const last = x.nudges[x.nudges.length - 1];
+      info = last ? `已催 <b>${x.nudges.length}</b> 次 · 最后 ${esc(timeOf(last))}（${ago(logTime(last))}）${last.note && !/^没回复/.test(last.note) ? ' · ' + esc(last.note) : ''}` : '今天还没问';
+      if (due(x)) info += ` <span class="tag" style="background:#fee2e2;color:#b91c1c">${last ? '该催了' : '去问'}</span>`;
+    } else {
+      const a = t.logs.filter(l => l.kind === 'answer').pop();
+      info = a ? `${esc(a.note)} · ${esc(a.by_name)} ${esc(timeOf(a))}` : '';
+    }
+    if (rc) info += ` <span class="rcinfo">📢 ${esc((rc.recruit_jobs || []).map(j => j.position).join('、') || '招人')}${rc.owner ? ' · 客服 ' + esc(rc.owner) : ''}${rc.status === 'done' ? ' · 报完成等总监确认' : rc.status === 'closed' ? ' · 已完成' : rc.start_date < D.today ? ' · ' + md(rc.start_date) + ' 起' : ''}</span>`;
+    const ops = [];
+    if (t.status === 'open') ops.push(`<button class="btn btn-teal btn-sm" onclick="openAns(${t.id},'yes')">🙋 要人</button>`,
+      `<button class="btn btn-outline btn-sm" onclick="quickNo(${t.id})">🙅 不要</button>`,
+      `<button class="btn btn-amber btn-sm" title="客户没回复，又催了一次（自动记时间）" onclick="quickNudge(${t.id}, this)">📣 催了${x.nudges.length ? ' ' + x.nudges.length : ''}</button>`);
+    if (rc && rc.status === 'open') ops.push(`<button class="btn btn-green btn-sm" onclick="hireDone(${rc.id})">✅ 招聘完成</button>`);
+    if (D.boss && rc && rc.status === 'done') ops.push(`<button class="btn btn-green btn-sm" onclick="hireDone(${rc.id})">✅ 确认招聘完成</button>`);
+    ops.push(`<button class="btn btn-outline btn-sm" title="记录跟进（写备注）" onclick="openLog(${t.id},'follow')">📝</button>`);
+    if (adm && t.status === 'open') ops.push(`<button class="btn btn-outline btn-sm" title="去掉这家" onclick="openRemove([${t.id}])">✕</button>`);
+    return `<div class="nd st-${st} ${adm ? 'adm' : ''} ${NSEL.has(t.id) ? 'sel' : ''} ${due(x) ? 'due' : ''}" style="--bg:${bg};--fg:${fg}">
+      ${adm ? (t.status === 'open' ? `<input type="checkbox" ${NSEL.has(t.id) ? 'checked' : ''} onchange="nSel(${t.id}, this.checked)">` : '<span style="width:13px;flex:none"></span>') : ''}
+      <div class="nmw"><div class="nm" title="${esc(t.partner_name || t.title)}">${esc(t.partner_name || t.title)}</div><span class="stag">${lbl}</span></div>
+      <select class="own" title="这家公司归谁负责" onchange="setOwner(${t.partner_id || 0}, this.value)" ${t.partner_id ? '' : 'disabled'}>${ownerOpts(owner)}</select>
+      <div class="sub">${info}</div>
+      <div class="ops">${ops.join('')}</div></div>`;
+  }).join('');
   return `<div class="task" style="border-left-color:var(--teal)">
-    <div class="row" style="justify-content:space-between"><div class="t">🙋 今天问客户还要不要人（${list.length} 家没回复${done ? ' · 今天已联系 ' + done : ''}）</div>
-      <span class="muted">问到了点「客户怎么说」；要人的会自动交给客服去招</span></div>
-    ${adm ? `<div class="ndHead"><label><input type="checkbox" ${allOn ? 'checked' : ''} onchange="nSelAll(this.checked)"> 全选</label>
-      <button class="btn btn-red btn-sm" id="nRemoveBtn" ${NSEL.size ? '' : 'disabled'} onclick="openRemove([...NSEL])">➖ 去掉选中的${NSEL.size ? '（' + NSEL.size + '）' : ''}</button>
-      <span class="muted" style="flex:1">勾上去掉：只去掉今天，或以后都不生成</span>
-      ${needsRule() ? `<button class="btn btn-blue btn-sm" onclick="openDaily()">⚙ 每天问哪些公司（${needsRule().partner_ids.length ? needsRule().partner_ids.length + ' 家' : '全部'}）</button>` : ''}</div>` : ''}
-    <div class="needs">${list.map((t, i) => `<div class="nd ${NSEL.has(t.id) ? 'sel' : isLate(t) ? 'late' : t.touched_today ? 'touched' : ''}">
-      ${adm ? `<input type="checkbox" ${NSEL.has(t.id) ? 'checked' : ''} onchange="nSel(${t.id}, this.checked)">` : `<span class="no">${i + 1}</span>`}
-      <div class="nm" title="${esc(t.partner_name || t.title)}">${esc(t.partner_name || t.title)}</div>
-      <div class="sub" title="${esc(t.last_follow && t.touched_today ? t.last_follow.note : '')}">${esc(t.assignee_name || '未指定跟进人')}${isLate(t) ? ' · <span style="color:var(--red)">逾期</span>' : ''}${t.last_follow && t.touched_today ? ' · ' + esc(t.last_follow.note) : ''}</div>
-      <div class="ops"><button class="btn btn-teal btn-sm" onclick="openAns(${t.id})">🙋 客户怎么说</button><button class="btn btn-outline btn-sm" title="记录跟进" onclick="openLog(${t.id},'follow')">📣</button>${adm ? `<button class="btn btn-outline btn-sm" title="去掉这家" onclick="openRemove([${t.id}])">✕</button>` : ''}</div></div>`).join('')}</div>
+    <div class="row" style="justify-content:space-between"><div class="t">🙋 今天问客户还要不要人（${list.length} 家）</div>
+      <div class="row" style="gap:.35rem;font-size:.76rem">${['wait', 'chase', 'hiring', 'hired', 'no'].map(k => `<span class="tag" style="background:${NEED_ST[k][1]};color:${NEED_ST[k][2]};border:1px solid ${NEED_ST[k][2]}33">${NEED_ST[k][0]} ${cnt(k)}</span>`).join('')}</div></div>
+    <div class="ndHead">
+      ${adm ? `<label><input type="checkbox" ${allOn ? 'checked' : ''} onchange="nSelAll(this.checked)"> 全选</label>
+      <button class="btn btn-red btn-sm" id="nRemoveBtn" ${NSEL.size ? '' : 'disabled'} onclick="openRemove([...NSEL])">➖ 去掉选中的${NSEL.size ? '（' + NSEL.size + '）' : ''}</button>` : ''}
+      <span class="muted" style="flex:1">没回复就每隔 ${D.boss ? `<select style="width:auto;padding:.1rem .3rem" onchange="setNudgeHours(this.value)">${[1, 2, 3, 4, 6].map(h => `<option value="${h}" ${h === hrs ? 'selected' : ''}>${h}</option>`).join('')}${[1, 2, 3, 4, 6].includes(hrs) ? '' : `<option selected>${hrs}</option>`}</select>` : hrs} 小时催一次，点「📣 催了」自动记时间</span>
+      ${adm && needsRule() ? `<button class="btn btn-blue btn-sm" onclick="openDaily()">⚙ 每天问哪些公司（${needsRule().partner_ids.length ? needsRule().partner_ids.length + ' 家' : '全部'}）</button>` : ''}</div>
+    <div class="needs">${rows}</div>
   </div>`;
 }
+async function quickNudge(id, btn) {
+  btn.disabled = true;
+  try {
+    const j = await api(`/api/followup/${id}/log`, { method: 'POST', body: { kind: 'nudge', note: '没回复，又催了一次' } });
+    if (j.error) return toast(j.error, true);
+    toast('已记下：又催了一次'); await load();
+  } finally { btn.disabled = false; }
+}
+async function quickNo(id) {
+  const t = D.tasks.find(x => x.id === id);
+  if (!confirm(`${t.partner_name || t.title}：客户说暂时不要人？`)) return;
+  const j = await api(`/api/followup/${id}/log`, { method: 'POST', body: { kind: 'answer', need: 'no' } });
+  if (j.error) return toast(j.error, true);
+  toast('已记下：暂时不要人'); await load();
+}
+async function hireDone(id) {
+  const t = D.tasks.find(x => x.id === id);
+  const jobs = (t.recruit_jobs || []).map(j => j.position).join('、');
+  if (!confirm(`${t.partner_name || ''} 招聘完成，按客户要求招到人了？${jobs ? '\n招聘信息「' + jobs + '」会标成已招满。' : ''}`)) return;
+  const j = await api(`/api/followup/${id}/log`, { method: 'POST', body: { kind: D.boss ? 'close' : 'done', note: '招聘完成，按客户要求招到了', fill_jobs: true } });
+  if (j.error) return toast(j.error, true);
+  toast(D.boss ? '招聘完成 ✅' : '已报招聘完成，等总监确认'); await load();
+}
+async function setOwner(pid, aid) {
+  if (!pid) return;
+  const j = await api('/api/followup/partner-owner', { method: 'POST', body: { partner_id: pid, assignee_id: aid } });
+  if (j.error) { toast(j.error, true); return load(); }
+  const p = D.partners.find(x => x.id === pid);
+  toast(`${p ? p.name : ''} 交给 ${aid ? userName(+aid) : '（不指定）'} 负责${j.updated ? `，${j.updated} 件开着的工作一起换了人` : ''}`); await load();
+}
+async function setNudgeHours(h) {
+  const j = await api('/api/followup/nudge-hours', { method: 'POST', body: { hours: h } });
+  if (j.error) return toast(j.error, true);
+  toast(`已改成每隔 ${h} 小时催一次`); await load();
+}
+// 「该催了」随时间变化: 每分钟刷新一下 (正在选下拉 / 开着弹窗时不刷)
+setInterval(() => { if (!D.today || document.querySelector('.modal.show') || (document.activeElement && document.activeElement.closest && document.activeElement.closest('#panel'))) return; renderPanel(); }, 60000);
 // 「问客户要不要人」那条固定任务
 function needsRule() { return D.rules.find(r => r.active && r.per_partner && r.category === 'client_needs') || D.rules.find(r => r.per_partner && r.category === 'client_needs'); }
 // ── admin: 每天出现哪些公司 ──
@@ -622,7 +714,7 @@ async function saveDaily(btn) {
   } finally { btn.disabled = false; }
 }
 function nSel(id, on) { on ? NSEL.add(id) : NSEL.delete(id); renderPanel(); }
-function nSelAll(on) { const needs = filt(tabList(TAB)).filter(t => t.category === 'client_needs'); needs.forEach(t => on ? NSEL.add(t.id) : NSEL.delete(t.id)); renderPanel(); }
+function nSelAll(on) { const needs = filt(tabList(TAB)).filter(t => t.category === 'client_needs' && t.status === 'open'); needs.forEach(t => on ? NSEL.add(t.id) : NSEL.delete(t.id)); renderPanel(); }
 // ── admin: 从批量生成的里去掉公司 ──
 let RM_IDS = [];
 function openRemove(ids) {
@@ -829,7 +921,7 @@ async function rollAll() {
 }
 
 // ── 客户回复 (还要不要人) ──
-function openAns(id) {
+function openAns(id, preset) {
   ANS = id;
   const t = D.tasks.find(x => x.id === id);
   document.getElementById('ansTask').textContent = t.partner_name || t.title;
@@ -840,6 +932,7 @@ function openAns(id) {
   document.getElementById('ansDue').value = addDays(D.today, 1);
   document.getElementById('ansNewJob').href = '/recruit?new=1&warehouse=' + encodeURIComponent(t.partner_name || '');
   document.getElementById('ansJobs').innerHTML = '';
+  if (preset) document.querySelector(`input[name=need][value=${preset}]`).checked = true;
   ansChanged();
   document.getElementById('ansModal').classList.add('show');
 }
