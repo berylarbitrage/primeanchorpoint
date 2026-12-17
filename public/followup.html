@@ -685,9 +685,10 @@ function needState(t) {
   if (t.need === 'no') return { st: 'no', rc };
   if (rc && rc.status === 'open') return { st: 'hiring', rc };
   if (rc) return { st: 'hired', rc };
-  return { st: t.need === 'yes' ? 'hiring' : 'no', rc };
+  // 客户说要人, 但「给 X 招人」那件被删掉 / 取消了 → 提示, 可以重新要人
+  return { st: t.need === 'yes' ? 'lost' : 'no', rc };
 }
-const NEED_ST = { wait: ['还没问', '#fff', '#64748b'], chase: ['没回复 · 催着', '#fffbeb', '#b45309'], no: ['不要人', '#f1f5f9', '#475569'], hiring: ['要人 · 招聘中', '#fff7ed', '#c2410c'], hired: ['招聘完成', '#ecfdf5', '#047857'] };
+const NEED_ST = { wait: ['还没问', '#fff', '#64748b'], chase: ['没回复 · 催着', '#fffbeb', '#b45309'], no: ['不要人', '#f1f5f9', '#475569'], hiring: ['要人 · 招聘中', '#fff7ed', '#c2410c'], hired: ['招聘完成', '#ecfdf5', '#047857'], lost: ['要人 · 招人那件没了', '#fef2f2', '#b91c1c'] };
 // 招聘负责人 (客服): 只在客户要人以后出现
 function csOpts(name) {
   const us = D.users.filter(u => ['cs', 'staff'].includes(u.role) || u.name === name);
@@ -723,12 +724,14 @@ function needsBox(list) {
     if (rc) info += ` <span class="rcinfo">📢 ${esc((rc.recruit_jobs || []).map(j => j.position).join('、') || '招人')}${rc.owner ? ' · 客服 ' + esc(rc.owner) : ''}${rc.status === 'done' ? ' · 报完成等总监确认' : rc.status === 'closed' ? ' · 已完成' : rc.start_date < D.today ? ' · ' + md(rc.start_date) + ' 起' : ''}</span>`;
     if (rc) { const rn = rc.logs.filter(l => l.kind === 'nudge'); if (rn.length) info += ` <span class="muted">· 已催客服 ${rn.length} 次，最后 ${esc(timeOf(rn[rn.length - 1]))}</span>`; }
     if (rc) info += ' ' + refChip(rc);
+    if (st === 'lost') info += ` <span class="tag" style="background:#fee2e2;color:#b91c1c">⚠ 招人那件被删了或取消了</span>`;
     const ops = [];
     if (t.status === 'open') ops.push(`<button class="btn btn-teal btn-sm b-yes" onclick="openAns(${t.id},'yes')">🙋 要人</button>`,
       `<button class="btn btn-outline btn-sm b-no" onclick="quickNo(${t.id})">🙅 不要</button>`,
       `<button class="btn btn-amber btn-sm b-nudge" title="客户没回复，又催了一次（自动记时间）" onclick="quickNudge(${t.id}, this)">📣 催了${x.nudges.length ? ' ' + x.nudges.length : ''}</button>`);
     else if (rc && rc.status === 'open') ops.push(`<button class="btn btn-green btn-sm b-hire2" onclick="hireDone(${rc.id})">✅ 招聘完成</button>`,
       `<button class="btn btn-amber btn-sm b-nudge" title="催客服快点招人（自动记时间）" onclick="quickNudge(${rc.id}, this, '催客服 ${esc(rc.owner || '')} 招人')">📣 催了${rc.logs.filter(l => l.kind === 'nudge').length ? ' ' + rc.logs.filter(l => l.kind === 'nudge').length : ''}</button>`);
+    else if (st === 'lost') ops.push(`<button class="btn btn-teal btn-sm b-hire" onclick="openAns(${t.id},'yes')">🙋 重新要人</button>`);
     else if (D.boss && rc && rc.status === 'done') ops.push(`<button class="btn btn-green btn-sm b-hire" onclick="hireDone(${rc.id})">✅ 确认招聘完成</button>`);
     else ops.push('<span class="btn btn-sm b-hire ph"></span>');
     if (t.status === 'open' && rc && rc.status === 'open') ops.unshift(`<button class="btn btn-green btn-sm" onclick="hireDone(${rc.id})">✅ 招聘完成</button>`);   // 前几天要的人还没招完
