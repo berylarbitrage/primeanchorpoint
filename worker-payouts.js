@@ -63,13 +63,16 @@ function itemsAmount(items) {
 
 const METHOD_LABEL = { gusto: 'Gusto', cash: '现金', check: '支票', zelle: 'Zelle', cashapp: 'Cash App', ach: 'ACH', buyout: '买断' };
 
+const GUSTO_TAX = { w2: 'W2', '1099': '1099' };
+
 // 收款方式那几行: 户主名字和工人对不上 (帮别人收) 才写户主
 // gusto = { name: Gusto 上的收款人, shared_with: [和谁共用这个 Gusto (几个人发给了同一个人)] }
 function methodLines(method, accounts, note, gusto) {
   const out = [];
   const holder = z => (z.name && z.name_match !== 'ok' ? [z.name] : []);
   if (method === 'gusto') {
-    out.push('Gusto');
+    // W2 / 1099: 入职页上定的 (手动选的, 没选就按自动判断的)
+    out.push('Gusto' + (gusto && GUSTO_TAX[gusto.tax] ? ' ' + GUSTO_TAX[gusto.tax] : ''));
     if (gusto && gusto.name) out.push(`收款人: ${gusto.name}`);
     if (gusto && (gusto.shared_with || []).length) out.push(`和 ${gusto.shared_with.join('、')} 共用 (都发给 ${gusto.name || '同一个人'})`);
   }
@@ -856,4 +859,4 @@ async function fillPdfSlots(pdfBuf, slots) {
   return Buffer.from(await out.save());
 }
 
-module.exports = { num, mmdd, itemsAmount, splitAmount, buildText, methodLines, METHOD_LABEL, STATUS_LABEL, drawReport, drawInvoicePaid, drawInvoiceAnnotated, INV_PAGE: [_INV_W + _STRIP_W, 792], fillPdfSlots };
+module.exports = { num, mmdd, itemsAmount, splitAmount, buildText, methodLines, METHOD_LABEL, GUSTO_TAX, STATUS_LABEL, drawReport, drawInvoicePaid, drawInvoiceAnnotated, INV_PAGE: [_INV_W + _STRIP_W, 792], fillPdfSlots };

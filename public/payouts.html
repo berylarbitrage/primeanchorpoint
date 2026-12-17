@@ -188,7 +188,10 @@ let TOKEN = localStorage.getItem('acct_token') || localStorage.getItem('adminTok
 let D = null, VIEW = 'week', WEEK = '', FILTER = 'all';
 // 付款方式筛选: 'all' / gusto / zelle / … / 'none' (付款方式待定)。分两种方式付的, 两种都算
 let PMF = 'all';   // 不记住: 每次打开都是全部, 免得「复制全部待付款」不知不觉只复制了一种
-const rowPMs = r => { const m = (r.method || (r.payout && r.payout.pay_method) || '').split('+').filter(Boolean); return m.length ? m : ['none']; };
+// Gusto 再按 W2 / 1099 分 (gusto_w2 / gusto_1099; 还没定的 gusto_notax)
+const rowPMs = r => { const m = (r.method || (r.payout && r.payout.pay_method) || '').split('+').filter(Boolean);
+  if (m.includes('gusto')) m.push('gusto_' + ((r.gusto && r.gusto.tax) || 'notax'));
+  return m.length ? m : ['none']; };
 const pmOk = r => PMF === 'all' || rowPMs(r).includes(PMF);
 function setPMF(v) { PMF = v; renderBar(); renderList(); }
 const SEL = new Set();          // 勾选的发票
@@ -407,8 +410,10 @@ function renderBar() {
   const rows = all.filter(pmOk);
   const stRows = all.filter(r => FILTER === 'all' || r.status === FILTER);
   const pmCount = m => stRows.filter(r => m === 'all' || rowPMs(r).includes(m)).length;
-  const pmList = [...new Set([...Object.keys(D.method_label || {}), ...all.flatMap(rowPMs)])].filter(m => m !== 'skip' && m !== 'none' && (pmCount(m) || m === PMF));
-  const pmLabel = m => m === 'none' ? '付款方式待定' : (D.method_label || {})[m] || m;
+  const pmSub = ['gusto_w2', 'gusto_1099', 'gusto_notax'];
+  const pmList = [...new Set([...Object.keys(D.method_label || {}), ...all.flatMap(rowPMs)])].filter(m => m !== 'skip' && m !== 'none' && !pmSub.includes(m) && (pmCount(m) || m === PMF))
+    .flatMap(m => m === 'gusto' ? [m, ...pmSub.filter(x => pmCount(x) || x === PMF)] : [m]);
+  const pmLabel = m => m === 'none' ? '付款方式待定' : m === 'gusto_w2' ? '　└ Gusto W2' : m === 'gusto_1099' ? '　└ Gusto 1099' : m === 'gusto_notax' ? '　└ Gusto（W2/1099 没定）' : (D.method_label || {})[m] || m;
   const pmSel = `<select onchange="setPMF(this.value)" title="按付款方式筛选（分两种方式付的，两种都算）" style="font-size:.76rem;padding:.2rem .4rem;border-radius:999px;border:1px solid ${PMF === 'all' ? 'var(--g300)' : '#0f4c6b'};${PMF === 'all' ? '' : 'background:#0f4c6b;color:#fff;font-weight:700'}">
       <option value="all">💳 付款方式：全部 ${pmCount('all')}</option>${pmList.map(m => `<option value="${esc(m)}" ${PMF === m ? 'selected' : ''}>${esc(pmLabel(m))} ${pmCount(m)}</option>`).join('')}
       ${pmCount('none') || PMF === 'none' ? `<option value="none" ${PMF === 'none' ? 'selected' : ''}>付款方式待定 ${pmCount('none')}</option>` : ''}</select>`;
@@ -506,7 +511,7 @@ function rowHtml(v, r) {
     ${drop ? `<div class="drophint">📷 松手上传${hasCheck(p.pay_method) ? '支票照片' : '付款截图'}</div>` : ''}
     <div class="top"><span class="pill ${partial ? 'p-part' : ST_CLS[r.status]}">${partial ? `部分付款 · 还差 ${money(Math.max(0, left))}` : ST_LABEL[r.status]}</span><span class="nm">${esc(r.name)}</span>
       <span class="muted">${esc(r.method_text || D.method_label[r.method] || r.method || '')}</span><span class="amt">${partial ? `<span style="color:#9a3412">${money(paidSum)}</span> <span class="muted" style="font-weight:400;font-size:.75rem">/ ${money(amt)}</span>` : act != null ? `${actDiff ? `<span class="muted" style="font-weight:400;font-size:.75rem;text-decoration:line-through" title="应付">${money(amt)}</span> ` : ''}<span title="实发" style="${actDiff ? 'color:#c2410c' : ''}">${money(act)}</span>` : money(amt)}</span></div>
-    ${r.gusto && (r.gusto.name || (r.gusto.shared_with || []).length) ? `<div class="muted" style="font-size:.78rem;margin:-.1rem 0 .25rem">Gusto 收款人：<b style="color:#374151">${esc(r.gusto.name || '—')}</b>${(r.gusto.shared_with || []).length ? ` <span style="background:#e0f2fe;color:#075985;border-radius:6px;padding:0 .35rem" title="几个人的 Gusto 邀请发到了同一个人的邮箱，钱都付给这个人">👥 和 ${esc(r.gusto.shared_with.join('、'))} 共用</span>` : ''}</div>` : ''}
+    ${r.gusto && (r.gusto.name || r.gusto.tax || (r.gusto.shared_with || []).length) ? `<div class="muted" style="font-size:.78rem;margin:-.1rem 0 .25rem">${r.gusto.tax ? `<span style="background:${r.gusto.tax === 'w2' ? '#ede9fe;color:#5b21b6' : '#fef3c7;color:#92400e'};border-radius:6px;padding:0 .35rem;font-weight:700;margin-right:.35rem" title="${r.gusto.tax_auto ? '按 Gusto 邮件自动判断的，可以在入职页改' : '入职页上选的'}">${r.gusto.tax === 'w2' ? 'W2' : '1099'}${r.gusto.tax_auto ? '（自动）' : ''}</span>` : ''}${r.gusto.name ? `Gusto 收款人：<b style="color:#374151">${esc(r.gusto.name)}</b>` : ''}${(r.gusto.shared_with || []).length ? ` <span style="background:#e0f2fe;color:#075985;border-radius:6px;padding:0 .35rem" title="几个人的 Gusto 邀请发到了同一个人的邮箱，钱都付给这个人">👥 和 ${esc(r.gusto.shared_with.join('、'))} 共用</span>` : ''}</div>` : ''}
     ${body}
     ${acts ? `<div class="acts">${acts}</div>` : ''}
   </div>`;

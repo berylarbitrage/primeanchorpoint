@@ -51165,7 +51165,8 @@ function _payAccText(method, accs) {
   return accs.map(z => method === 'ach' ? `路由 ${z.routing || '—'} 账号 ${z.account}${z.name ? '（' + z.name + '）' : ''}` : `${z.account}${z.name ? '（' + z.name + '）' : ''}`).join('\n');
 }
 // 比较付款信息有没有改: 去掉 Gusto 收款人 / 共用那几行 (这几行是后来加的, 不影响付多少、付到哪)
-const _payTextCore = t => String(t || '').split('\n').filter(l => !/^收款人: |^和 .+ 共用 \(都发给 /.test(l)).join('\n');
+// (Gusto 后面加的 W2 / 1099 也不算: 之前生成的只写了「Gusto」)
+const _payTextCore = t => String(t || '').split('\n').filter(l => !/^收款人: |^和 .+ 共用 \(都发给 /.test(l)).map(l => /^Gusto (W2|1099)$/.test(l) ? 'Gusto' : l).join('\n');
 // 每张发票上每个人: 能不能付 (付款方式定了没)、金额、复制用的文字、生成 / 付款记录
 function _payRows(invs) {
   const byKey = new Map(_wobBuild().list.map(w => [w.key, w]));
@@ -51274,7 +51275,9 @@ function _payRows(invs) {
           return { ...pt, all, accounts: all.filter(z => z.ok && !z.rejected) };
         });
       const method = parts.length > 1 ? parts.map(pt => pt.method).join('+') : (parts[0] ? parts[0].method : main);
-      const methodText = parts.map(pt => (wpay.METHOD_LABEL[pt.method] || pt.method || '') + (parts.length > 1 ? ' $' + wpay.num(pt.amount) : '')).join(' + ');
+      // Gusto 是 W2 还是 1099 (入职页手动选的, 没选就按自动判断的)
+      const gTax = w && wpay.GUSTO_TAX[w.gusto_tax_eff] ? w.gusto_tax_eff : '';
+      const methodText = parts.map(pt => (wpay.METHOD_LABEL[pt.method] || pt.method || '') + (pt.method === 'gusto' && gTax ? ' ' + wpay.GUSTO_TAX[gTax] : '') + (parts.length > 1 ? ' $' + wpay.num(pt.amount) : '')).join(' + ');
       // 「付款方式定了」: 选了方式、admin 确认过; Zelle / Cash App / ACH 账号审核通过; Gusto 入职走完 (能在 Gusto 付了)
       let reason = '';
       const gustoDone = w && ((w.checklist && w.checklist.done) || w.first_payment);
@@ -51292,7 +51295,8 @@ function _payRows(invs) {
         reason = `柜子没填给工人的价：${[...new Set(p.items.filter(it => it.container && it.container.missing).map(it => it.container.no || '—'))].join('、')}（在发票里填分包价，或者扫码审核里填工人价）`;
       // Gusto 收款人: 关联的 Gusto 邮件上的名字 (最新那封); 几个人共用同一个 Gusto 邮件的, 写上和谁共用
       const gEm = w ? [...(w.emails || [])].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))) : [];
-      const gusto = gEm.length ? { name: gEm[0].name || '', shared_with: [...new Set(gEm.flatMap(e => e.shared_with || []))] } : null;
+      const gusto = gEm.length || gTax ? { name: gEm.length ? gEm[0].name || '' : '', shared_with: [...new Set(gEm.flatMap(e => e.shared_with || []))], tax: gTax,
+        tax_auto: !!(gTax && !w.gusto_tax) } : null;
       const text = reason ? '' : wpay.buildText({ company: v.company, period_start: v.period_start, period_end: v.period_end,
         invoice_number: v.invoice_number, name: p.name, formula, amount, method: parts[0] ? parts[0].method : main, accounts: parts[0] ? parts[0].accounts : [], parts, note: w.pay_note, gusto, adjusts, rule });
       const s = saved.get(v.id + '|' + p.key);
