@@ -45,6 +45,11 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .nd.adm .sub{padding-left:23px}
 .nd .rcinfo{display:inline-block;background:#ffedd5;color:#9a3412;border-radius:999px;padding:0 .45rem;font-weight:600;margin-top:2px}
 .nd .ops{display:flex;gap:.3rem;flex:none;flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
+.steps{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px}
+.step{font-size:.74rem;font-weight:700;padding:.12rem .5rem;border-radius:999px;background:var(--g100);color:var(--g500)}
+.step.ok{background:#dcfce7;color:#166534}
+.step.now{background:#fef3c7;color:#92400e;outline:1.5px solid #f59e0b}
+.steps .arr{color:var(--g300)}
 .ndHead{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:6px;font-size:.8rem}
 .ndHead label{margin:0;display:flex;gap:.3rem;align-items:center;font-weight:600}
 .ndHead input{width:auto}
@@ -226,6 +231,21 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
     <div class="row" style="justify-content:flex-end;margin-top:.8rem">
       <button class="btn btn-outline" onclick="closeM('logModal')">取消</button>
       <button class="btn btn-blue" id="logSave" onclick="saveLog(this)">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 取现金的每一步 -->
+<div class="modal" id="cashModal" onclick="if(event.target===this)closeM('cashModal')">
+  <div class="card" style="max-width:440px">
+    <div style="font-weight:800;font-size:1.05rem" id="cashHead"></div>
+    <div class="muted" id="cashTask" style="margin-top:.2rem"></div>
+    <div style="margin-top:.5rem;font-size:.88rem" id="cashText"></div>
+    <div id="cashAmtWrap"><label>金额（$）*</label><input id="cashAmt" type="number" min="0" step="0.01" inputmode="decimal" placeholder="例如 3500"></div>
+    <label id="cashNoteLbl">备注（可不填）</label><textarea id="cashNote" rows="2" maxlength="1000"></textarea>
+    <div class="row" style="justify-content:flex-end;margin-top:.8rem">
+      <button class="btn btn-outline" onclick="closeM('cashModal')">取消</button>
+      <button class="btn btn-green" onclick="saveCash(this)">保存</button>
     </div>
   </div>
 </div>
@@ -421,14 +441,15 @@ let SEL = '';          // 右边显示哪天; 空 = 今天的工作清单
 let TAB = 'todo';
 let EDIT_ID = null, LOG = null, ANS = null, RULE_ID = null, CAT = 'other', TITLE_TOUCHED = false, EMP_SEL = [], EMP_TIMER = null;
 const KIND = { nudge: '📣 已催促', check: '🔍 已检查', note: '📝 备注', done: '✔ 报完成', close: '✅ 确认完成', reopen: '↩ 退回继续跟', edit: '✏ 修改', create: '📌 布置', cancel: '✗ 取消',
-  rollover: '⏭ 顺延', keep: '⏸ 不顺延', answer: '🙋 客户回复', missed: '✗ 没做到' };
+  rollover: '⏭ 顺延', keep: '⏸ 不顺延', answer: '🙋 客户回复', missed: '✗ 没做到', cash: '💵 取现金' };
 const PRI = { high: ['🔴 紧急', '#991b1b', '#fee2e2'], normal: null, low: ['不急', '#4b5563', '#f3f4f6'] };
-const CAT_COLOR = { timesheet: ['#1e40af', '#dbeafe'], verify_hours: ['#6b21a8', '#f3e8ff'], payroll: ['#166534', '#dcfce7'], client_needs: ['#0f766e', '#ccfbf1'], recruit: ['#9a3412', '#ffedd5'], other: ['#374151', '#f3f4f6'] };
+const CAT_COLOR = { timesheet: ['#1e40af', '#dbeafe'], verify_hours: ['#6b21a8', '#f3e8ff'], payroll: ['#166534', '#dcfce7'], cash: ['#854d0e', '#fef9c3'], client_needs: ['#0f766e', '#ccfbf1'], recruit: ['#9a3412', '#ffedd5'], other: ['#374151', '#f3f4f6'] };
 // 布置时选类型, 自动填标题 / 说明 / 截止
 const CAT_TPL = {
   timesheet: { title: p => `催 ${p || '客户'} 交上周工时表 + 卸柜表格`, detail: '周一开始催，周二之前所有工时表格、卸柜柜子表格都要交齐。', due: () => nextDow(2) },
   verify_hours: { title: p => `和员工核对${p ? ' ' + p + ' ' : ''}上周工时`, detail: '跟员工一个一个核对上周打卡 / 工时，有出入的记下来改好。', due: () => D.today },
   payroll: { title: p => `给${p ? ' ' + p + ' ' : ''}员工发工资`, detail: '确认工资都发到员工手上（Gusto / 现金），有问题的记下来。', due: () => nextDow(5) },
+  cash: { title: p => `取现金发工资${p ? '（' + p + '）' : ''}`, detail: '先确定这次能不能取现金；能取的话由会计确定金额，取了现金后发工资，发完才算结束。', due: () => nextDow(5) },
   client_needs: { title: p => `问 ${p || '客户'} 还要人吗？要什么人？`, detail: '问客户这几天还要不要人、要什么人（岗位 / 人数 / 哪天到）。要人就交给客服去招。', due: () => D.today },
   recruit: { title: p => `给 ${p || '客户'} 招人：`, detail: '', due: () => addDays(D.today, 1) },
   other: { title: () => '', detail: '', due: () => D.today },
@@ -475,7 +496,9 @@ async function load() {
   D = j;
   document.getElementById('main').style.display = 'block';
   document.querySelectorAll('.boss').forEach(b => b.style.display = D.boss ? '' : 'none');
-  document.getElementById('intro').textContent = D.boss
+  document.getElementById('intro').textContent = D.acct
+    ? '这里是「💵 取现金」的工作。运营确定能取现金以后，请在这里点「确定金额」填要取的金额；之后运营去取现金、发工资，发完才算结束。'
+    : D.boss
     ? `布置要盯的工作（可以选客户、员工），指定运营跟进人。固定的事（每周一催工时表、每天问客户要不要人）在「🔁 固定任务」里设，到日子自动生成；拿到工时表或者开出 invoice 时，自动生成「和员工核对工时」。截止那天没完成会问要不要顺延到明天。每天 ${D.report_hour}:00（芝加哥时间）把跟进情况发到总监和老板邮箱；早上 ${D.remind_hour}:00 给每个跟进人发「今天要催的事」。`
     : `这里是交给你盯的工作。每催一次、检查一次都点「记录跟进」写下情况；做完了点「报完成」，总监确认后才算结束。截止那天没做完，要选「顺延到明天」（写原因）还是继续算逾期。每天 ${D.report_hour}:00 系统会把跟进情况汇报给总监。`;
   // 过滤下拉
@@ -682,6 +705,49 @@ function needsBox(list) {
     <div class="needs">${rows}</div>
   </div>`;
 }
+// ── 取现金: 4 步 ──
+const CASH_STEPS = [['check', '确定能不能取'], ['amount', '会计确定金额'], ['withdraw', '取现金'], ['pay', '发工资']];
+const money = n => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function cashSteps(t) {
+  const fin = ['done', 'closed'].includes(t.status), cur = CASH_STEPS.findIndex(x => x[0] === t.cash_stage);
+  return `<div class="steps">${CASH_STEPS.map(([k, l], i) => {
+    const st = fin || i < cur ? 'ok' : i === cur && t.status === 'open' ? 'now' : '';
+    const val = k === 'amount' && t.cash_amount ? ' ' + money(t.cash_amount) : k === 'withdraw' && t.cash_withdrawn ? ' ' + money(t.cash_withdrawn) : '';
+    return `<span class="step ${st}">${st === 'ok' ? '✓' : i + 1} ${l}${val}</span>`;
+  }).join('<span class="arr">›</span>')}${fin ? '<span class="step ok">' + (t.status === 'done' ? '⏳ 发完，等总监确认' : '✅ 发工资结束') + '</span>' : ''}</div>`;
+}
+let CASH = null;
+function openCash(id, step) {
+  const t = D.tasks.find(x => x.id === id); CASH = { id, step };
+  const cfg = {
+    can: ['✅ 确定能取现金', '确定这次可以取现金。保存后通知会计来确定金额。', false, false],
+    cannot: ['❌ 暂时不能取', '写一下为什么现在不能取（这件会继续留着跟）。', false, true],
+    amount: ['💵 会计确定金额', '填要取的现金金额（美元）。', true, false],
+    withdrawn: ['💵 已取现金', `实际取了多少（会计定的是 ${money(t.cash_amount)}，一样的话不用改）。取了之后进入发工资。`, true, false],
+  }[step];
+  document.getElementById('cashHead').textContent = cfg[0];
+  document.getElementById('cashTask').textContent = t.title;
+  document.getElementById('cashText').textContent = cfg[1];
+  document.getElementById('cashAmtWrap').style.display = cfg[2] ? '' : 'none';
+  document.getElementById('cashAmt').value = step === 'withdrawn' ? (t.cash_amount || '') : step === 'amount' ? (t.cash_amount || '') : '';
+  document.getElementById('cashNoteLbl').textContent = cfg[3] ? '原因 *' : '备注（可不填）';
+  document.getElementById('cashNote').value = '';
+  document.getElementById('cashModal').classList.add('show');
+  setTimeout(() => document.getElementById(cfg[2] ? 'cashAmt' : 'cashNote').focus(), 50);
+}
+async function saveCash(btn) {
+  const body = { kind: 'cash', step: CASH.step, amount: document.getElementById('cashAmt').value, note: document.getElementById('cashNote').value };
+  if (CASH.step === 'amount' && !(parseFloat(body.amount) > 0)) return toast('填一下金额', true);
+  if (CASH.step === 'cannot' && !body.note.trim()) return toast('写一下原因', true);
+  btn.disabled = true;
+  try {
+    const j = await api(`/api/followup/${CASH.id}/log`, { method: 'POST', body });
+    if (j.error) return toast(j.error, true);
+    closeM('cashModal');
+    toast({ can: '已确定能取，已通知会计确定金额', cannot: '已记下：暂时不能取', amount: '金额已确定，可以去取现金了', withdrawn: '已取现金，开始发工资' }[CASH.step]);
+    await load();
+  } finally { btn.disabled = false; }
+}
 let NOTE_ID = 0;
 function openNote(id) {
   NOTE_ID = id;
@@ -829,9 +895,21 @@ function taskCard(t) {
   const touched = t.status === 'open' && started(t) ? (t.touched_today ? '<span class="tag" style="background:#dcfce7;color:#166534">✓ 今天已跟进</span>' : '<span class="tag" style="background:#ffedd5;color:#9a3412">今天还没跟进</span>') : '';
   const lf = t.last_follow;
   const acts = [];
+  const cash = t.category === 'cash';
+  if (D.acct) {
+    // 会计: 只确定金额 / 写备注
+    if (cash && t.status === 'open' && ['amount', 'withdraw'].includes(t.cash_stage)) acts.push(`<button class="btn btn-green btn-sm" onclick="openCash(${t.id},'amount')">💵 ${t.cash_stage === 'amount' ? '确定金额' : '改金额'}</button>`);
+    if (['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openNote(${t.id})">📝 备注</button>`);
+  } else {
+  if (cash && t.status === 'open') {
+    if (t.cash_stage === 'check') acts.push(`<button class="btn btn-green btn-sm" onclick="openCash(${t.id},'can')">✅ 能取</button>`, `<button class="btn btn-outline btn-sm" onclick="openCash(${t.id},'cannot')">❌ 暂时不能取</button>`);
+    if (['amount', 'withdraw'].includes(t.cash_stage) && D.boss) acts.push(`<button class="btn ${t.cash_stage === 'amount' ? 'btn-green' : 'btn-outline'} btn-sm" onclick="openCash(${t.id},'amount')">💵 ${t.cash_stage === 'amount' ? '确定金额（会计）' : '改金额'}</button>`);
+    if (t.cash_stage === 'withdraw') acts.push(`<button class="btn btn-green btn-sm" onclick="openCash(${t.id},'withdrawn')">💵 已取现金</button>`);
+    if (t.cash_stage === 'pay') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ 发工资结束</button>`);
+  }
   if (t.status === 'open' && t.category === 'client_needs') acts.push(`<button class="btn btn-teal btn-sm" onclick="openAns(${t.id},'yes')">🙋 要人</button>`, `<button class="btn btn-outline btn-sm" onclick="quickNo(${t.id})">🙅 不要</button>`, `<button class="btn btn-amber btn-sm" onclick="quickNudge(${t.id}, this)">📣 催了</button>`);
   if (['open', 'done'].includes(t.status)) acts.push(t.category === 'client_needs' ? `<button class="btn btn-outline btn-sm" onclick="openNote(${t.id})">📝 备注</button>` : `<button class="btn btn-blue btn-sm" onclick="openLog(${t.id},'follow')">📣 记录跟进</button>`);
-  if (t.status === 'open' && t.category !== 'client_needs') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ ${D.boss ? '完成' : '报完成'}</button>`);
+  if (t.status === 'open' && t.category !== 'client_needs' && !cash) acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ ${D.boss ? '完成' : '报完成'}</button>`);
   if (t.status === 'open' && (D.boss || t.assignee_id === D.me)) acts.push(`<button class="btn btn-amber btn-sm" onclick="openLog(${t.id},'rollover')">⏭ 顺延</button>`);
   if (D.boss && t.status === 'done') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'close')">✅ 确认完成</button>`, `<button class="btn btn-red btn-sm" onclick="openLog(${t.id},'reopen')">↩ 退回继续跟</button>`);
   if (D.boss && ['closed', 'cancelled', 'missed'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openLog(${t.id},'reopen')">↩ 重新打开</button>`);
@@ -840,6 +918,7 @@ function taskCard(t) {
     if (['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openLog(${t.id},'cancel')">✗ 取消</button>`);
     if (D.can_hide && t.rule_id && t.partner_id && ['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openRemove([${t.id}])">➖ 去掉这家</button>`);
     acts.push(`<button class="btn btn-red btn-sm" onclick="delTask(${t.id})">🗑</button>`);
+  }
   }
   const logs = t.logs.slice().reverse();
   const meta = [t.partner_name && !t.title.includes(t.partner_name) ? '🏢 <b>' + esc(t.partner_name) + '</b>' : '', t.owner ? '负责人：<b>' + esc(t.owner) + '</b>' : '',
@@ -850,6 +929,7 @@ function taskCard(t) {
       <div class="row" style="justify-content:flex-end;gap:.25rem">${catTag(t)}${pri ? `<span class="tag" style="background:${pri[2]};color:${pri[1]}">${pri[0]}</span>` : ''}${statusTag(t)}</div>
     </div>
     <div class="meta">${meta}</div>
+    ${t.category === 'cash' ? cashSteps(t) : ''}
     ${t.employees && t.employees.length ? `<div class="emps">${t.employees.map(e => `<span class="emp">👤 ${esc(e.name)}</span>`).join('')}</div>` : ''}
     ${t.recruit_jobs && t.recruit_jobs.length ? `<div class="emps">${t.recruit_jobs.map(j => `<a class="emp" style="background:#ffedd5;color:#9a3412;text-decoration:none" href="/recruit" target="_blank">📢 ${esc(j.position)} #${j.id}</a>`).join('')}</div>` : ''}
     ${t.detail ? `<div style="font-size:.82rem;margin-top:4px;white-space:pre-wrap">${esc(t.detail)}</div>` : ''}
