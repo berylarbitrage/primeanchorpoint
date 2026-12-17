@@ -11039,7 +11039,8 @@ function _fuRefStatus(r) {
 }
 const _FU_REF_COLS = 'id, worker_name, foreman_name, hr_self, hr_name, warehouse_name, job_title, recruit_job_id, interview_at, interview_status, work_start_date, work_end_date, created_at';
 const _fuRefRow = (r, how) => ({ id: r.id, name: r.worker_name || '', by: r.hr_self ? (r.hr_name || 'HR 自招') : (r.foreman_name || ''), job: r.job_title || '', warehouse: r.warehouse_name || '',
-  created: String(r.created_at || '').slice(0, 10), how, ...(_fuRefStatus(r)) });
+  created: String(r.created_at || '').slice(0, 10), interview: String(r.interview_at || '').slice(0, 10), start: String(r.work_start_date || '').slice(0, 10),
+  rj: r.recruit_job_id || null, how, ...(_fuRefStatus(r)) });
 // 一件招人跟进关联的介绍记录: 招聘信息上关联的 (自动) + 手动关联的
 function _fuTaskRefs(t) {
   let jobIds = [], manual = [];
@@ -11047,12 +11048,13 @@ function _fuTaskRefs(t) {
   try { manual = JSON.parse(t.ref_ids || '[]').map(Number).filter(Boolean); } catch (e) {}
   const out = new Map();
   try {
-    if (jobIds.length) for (const r of db.prepare(`SELECT ${_FU_REF_COLS} FROM referrals WHERE recruit_job_id IN (${jobIds.map(() => '?').join(',')}) AND date(created_at) >= date(?)`).all(...jobIds, String(t.created_at || t.start_date || '').slice(0, 10) || '2000-01-01')) out.set(r.id, _fuRefRow(r, 'auto'));
+    if (jobIds.length) for (const r of db.prepare(`SELECT ${_FU_REF_COLS} FROM referrals WHERE recruit_job_id IN (${jobIds.map(() => '?').join(',')}) AND date(created_at) >= date(?, '-60 day')`).all(...jobIds, String(t.created_at || t.start_date || '').slice(0, 10) || '2000-01-01')) out.set(r.id, _fuRefRow(r, 'auto'));
     if (manual.length) for (const r of db.prepare(`SELECT ${_FU_REF_COLS} FROM referrals WHERE id IN (${manual.map(() => '?').join(',')})`).all(...manual)) if (!out.has(r.id)) out.set(r.id, _fuRefRow(r, 'manual'));
   } catch (e) { /* 没有介绍费表 */ }
   return [...out.values()];
 }
-// 关联推荐人: 列出这件已关联的 + 这个客户最近 60 天的介绍记录可以勾
+// 关联推荐人: 列出这件已关联的 + 最近 60 天所有介绍记录 (这个客户的排前面, 页面上按姓名 / 公司 / 日期搜)
+// 每条介绍记录都挂在一条招聘信息上: 挂在这件选的招聘信息上的 (任务前 60 天起) 自动算关联
 app.get('/api/followup/:id/referrals', requireAdmin, (req, res) => {
   if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
   const t = db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(req.params.id);
@@ -11063,7 +11065,8 @@ app.get('/api/followup/:id/referrals', requireAdmin, (req, res) => {
   try {
     const ps = t.partner_id ? [{ id: t.partner_id, name: t.partner_name }] : [];
     more = db.prepare(`SELECT ${_FU_REF_COLS} FROM referrals WHERE date(created_at) >= date(?) ORDER BY id DESC LIMIT 500`).all(since)
-      .filter(r => !have.has(r.id) && (!ps.length || _fuMatchPartner(r.warehouse_name, ps))).slice(0, 100).map(r => _fuRefRow(r, ''));
+      .filter(r => !have.has(r.id)).map(r => ({ ..._fuRefRow(r, ''), same: !ps.length || !!_fuMatchPartner(r.warehouse_name, ps) }))
+      .sort((a, b) => (b.same - a.same) || (b.id - a.id)).slice(0, 400);
   } catch (e) {}
   res.json({ linked, more });
 });
