@@ -726,6 +726,8 @@ tr:hover td.invp-frz{background:var(--sky-light)}
   <a href="/sms-inbox" target="_blank" data-role="admin,staff" style="position:relative">📱 SMS Inbox <span id="sms-unread-badge" style="display:none;position:absolute;right:12px;top:50%;transform:translateY(-50%);background:#E63946;color:#fff;font-size:.65rem;font-weight:700;padding:1px 6px;border-radius:10px;min-width:18px;text-align:center"></span></a>
   <!-- 老板个人手机里的短信（由连着手机的那台电脑推上来），只有 admin 能看 -->
   <a href="/phone-sms" target="_blank" data-role="admin">📲 手机短信</a>
+  <!-- 客服 / 会计 / 总监等「改动要审批」的账号提交的修改都在这里审 (客服的招工也能直接在 /recruit 页上审) -->
+  <a href="/approvals" target="_blank" data-role="admin,staff" style="position:relative" title="客服 / 会计 / 总监提交的修改（新招工、改资料等）在这里同意或拒绝">✅ 待审批修改 <span id="appr-badge" style="display:none;position:absolute;right:12px;top:50%;transform:translateY(-50%);background:#E63946;color:#fff;font-size:.65rem;font-weight:700;padding:1px 6px;border-radius:10px;min-width:18px;text-align:center"></span></a>
 
   <div class="nav-group open" id="sec-system" data-role="admin">
     <div class="nav-group-header" onclick="toggleNav('sec-system')">
@@ -734,7 +736,6 @@ tr:hover td.invp-frz{background:var(--sky-light)}
     <div class="nav-group-items">
       <a onclick="showTab('approvals')" data-tab="approvals" data-role="admin">📋 待审批</a>
       <a href="/acct-checklist" target="_blank" title="会计每周五核对: 该出的账单都出了没有 + 客户都付款了没有">📋 会计每周核对 ↗</a>
-      <a href="/approvals" target="_blank" title="总监（所有修改需要审批）提交的修改，staff / admin 审批">✅ 待审批修改 ↗</a>
       <a onclick="showTab('internal-staff')" data-tab="internal-staff" data-role="admin">👤 内部人员</a>
       <a onclick="showTab('accounts')" data-tab="accounts" data-role="admin">🔐 账户管理</a>
       <a onclick="showTab('integrations')" data-tab="integrations" data-role="admin">🔗 集成设置</a>
@@ -8905,9 +8906,20 @@ function finishLogin(r) {
   if (USER_ROLE === 'admin' || USER_ROLE === 'staff') {
     refreshSmsUnread();
     setInterval(refreshSmsUnread, 30000);
+    refreshApprovalsBadge();
+    setInterval(refreshApprovalsBadge, 120000);
   }
 }
 
+// 待审批修改: 只数我能审的
+async function refreshApprovalsBadge() {
+  try {
+    const r = await api('/approvals?count=1');
+    const badge = document.getElementById('appr-badge');
+    const n = r && Number(r.pending) || 0;
+    if (badge) { badge.textContent = n > 99 ? '99+' : n; badge.style.display = n > 0 ? '' : 'none'; }
+  } catch (e) {}
+}
 async function refreshSmsUnread() {
   try {
     const r = await api('/sms/unread-count');

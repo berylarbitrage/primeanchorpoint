@@ -33,6 +33,22 @@ body{font-family:'DM Sans','PingFang SC','Microsoft YaHei',sans-serif;background
 .section{background:#fff;border:1px solid #f3e8cd;border-radius:var(--radius);box-shadow:0 1px 4px rgba(146,64,14,.06);padding:16px;margin-bottom:14px}
 .section h2{font-size:.95rem;color:var(--blue);margin-bottom:10px;display:flex;align-items:center;gap:8px}
 
+/* ── 等审核 (客服提交的, director / admin 在这里直接审) ── */
+.pend{background:#fff;border:1.5px solid #fbbf24;border-radius:var(--radius);padding:12px 14px;margin-bottom:12px;box-shadow:0 1px 4px rgba(146,64,14,.06)}
+.pend.mine{border-color:#cbd5e1;background:#f8fafc}
+.pend h3{font-size:.92rem;color:var(--blue);margin-bottom:8px}
+.pend.mine h3{color:var(--gray-600)}
+.pitem{border-top:1px dashed #f3e8cd;padding:9px 0}
+.pitem:first-of-type{border-top:none;padding-top:2px}
+.pkind{display:inline-block;font-size:.72rem;font-weight:700;padding:2px 8px;border-radius:20px;background:#fef3c7;color:#92400e;margin-right:6px}
+.pmeta{font-size:.74rem;color:var(--gray-500);margin-top:3px}
+.pdet{font-size:.8rem;color:var(--gray-600);margin-top:5px;white-space:pre-wrap;line-height:1.5}
+.pbtns{display:flex;gap:8px;margin-top:8px;align-items:center}
+.pbtns input{flex:1;padding:7px 10px;font-size:.8rem}
+.pbtns button{border:none;border-radius:9px;padding:8px 14px;font-weight:700;font-size:.82rem;cursor:pointer;font-family:inherit;white-space:nowrap}
+.pbtns .ok{background:#2D9D78;color:#fff}.pbtns .no{background:#fee2e2;color:#b91c1c}
+.pbtns button:disabled{opacity:.5;cursor:default}
+
 /* ── 表单 ── */
 .fgroup{border:1px solid #f6ecd6;background:#fffdf7;border-radius:10px;padding:10px 12px 12px;margin-bottom:10px}
 .fgroup-title{font-size:.78rem;font-weight:700;color:var(--sky);margin-bottom:2px;display:flex;align-items:center;gap:6px}
@@ -306,6 +322,7 @@ i.req{color:#dc2626;font-style:normal;margin-left:1px}
 
     <!-- ── 右栏: 在招列表 / 历史 ── -->
     <div class="col-list">
+      <div id="pendBox"></div>
       <div class="list-tabs" id="listTabs" style="display:none">
         <button type="button" class="ltab" data-t="open" onclick="setTab('open')">📌 正在招 <b id="tabOpenN">0</b></button>
         <button type="button" class="ltab" data-t="closed" onclick="setTab('closed')">🔒 已关闭 <b id="tabClosedN">0</b></button>
@@ -506,6 +523,7 @@ async function reload() {
   _jobs = (r && r.jobs) || [];
   _today = (r && r.today) || '';
   render();
+  loadPending();
 }
 function parseShifts(s) {
   try { const a = JSON.parse(s || '[]'); return Array.isArray(a) ? a : []; } catch (_) { return []; }
@@ -1250,11 +1268,66 @@ async function saveJob() {
     const r = editId
       ? await api('/admin/recruit-jobs/' + editId, { method: 'PATCH', body: JSON.stringify(payload) })
       : await api('/admin/recruit-jobs', { method: 'POST', body: JSON.stringify(payload) });
+    if (r && r.pending) {   // 客服账号: 进了审核, 表单清掉, 在上面「等审核」里能看到
+      toast(r.duplicate ? '📝 一样的内容已经在等审核了' : '📝 已提交，等 director 审核通过后才会出现在列表里');
+      cancelEdit(); await reload(); return;
+    }
     if (r && r.error) throw new Error(r.error);
     toast(editId ? '✅ 已保存修改' : '📢 已发布');
     cancelEdit();
     await reload();
   } catch (e) { toast(e.message || '保存失败'); }
+}
+// ─── 等审核：客服提交的新发布 / 修改 / 改状态 ───
+const _PK = { new: '🆕 新发布', edit: '✏️ 修改', status: '🔁 改状态', check: '✓ 核对', delete: '🗑 删除' };
+const _PST = { open: '✓ 还在招', filled: '🎉 找到人了', closed: '🚫 不需要了' };
+function _pendSummary(c) {
+  const b = c.body || {}, j = c.job;
+  const title = c.kind === 'new' ? `${b.warehouse || ''} · ${b.position || ''}`
+    : j ? `${j.warehouse} · ${j.position}` : `职位 #${c.job_id}（已不存在）`;
+  const lines = [];
+  if (c.kind === 'status') lines.push('改成：' + (_PST[b.status] || b.status));
+  if (c.kind === 'new' || c.kind === 'edit') {
+    if (c.kind === 'edit' && (b.warehouse !== undefined && j && b.warehouse !== j.warehouse || b.position !== undefined && j && b.position !== j.position))
+      lines.push('改成：' + (b.warehouse || '') + ' · ' + (b.position || ''));
+    if (b.address) lines.push('📍 ' + b.address);
+    (Array.isArray(b.shifts) ? b.shifts : []).forEach(x => lines.push('⏰ ' + (x.shift || '') + (x.worker_pay ? ' · 💰 ' + x.worker_pay : '') + (x.foreman_cap ? ' · 工头上限 ' + x.foreman_cap : '') + (x.lang ? ' · 🗨️ ' + x.lang : '')));
+    if (b.worker_pay) lines.push('💰 ' + b.worker_pay + (b.foreman_cap ? ' · 工头上限 ' + b.foreman_cap : ''));
+    const tags = [b.language_req && '🗨️ ' + b.language_req, b.gender_req && b.gender_req !== '不限' && '👤 ' + b.gender_req, b.ead_required ? '🪪 要EAD' : '', b.interview_required ? '🗣 要面试' + (b.interview_notes ? '：' + b.interview_notes : '') : ''].filter(Boolean);
+    if (tags.length) lines.push(tags.join(' · '));
+    if (b.details) lines.push('📋 ' + b.details);
+  }
+  return { title, det: lines.join('\n') };
+}
+async function loadPending() {
+  const box = document.getElementById('pendBox');
+  let d; try { d = await api('/admin/recruit-pending'); } catch (_) { return; }
+  if (!d || d.error) { box.innerHTML = ''; return; }
+  const item = (c, review) => {
+    const s = _pendSummary(c);
+    return `<div class="pitem"><div><span class="pkind">${_PK[c.kind] || c.kind}</span><b>${esc(s.title)}</b></div>
+      <div class="pmeta">${review ? '提交人 ' + esc(c.by) + ' · ' : ''}${esc(String(c.created_at || '').slice(0, 16))}</div>
+      ${s.det ? `<div class="pdet">${esc(s.det)}</div>` : ''}
+      ${review ? `<div class="pbtns"><input id="pnote${c.id}" placeholder="备注（可不填，拒绝时写原因）"><button class="no" onclick="decidePending(${c.id},false,this)">❌ 拒绝</button><button class="ok" onclick="decidePending(${c.id},true,this)">✅ 同意</button></div>` : ''}
+    </div>`;
+  };
+  let html = '';
+  if (d.review && d.review.length) html += `<div class="pend"><h3>🔔 ${d.review.length} 条客服提交的招工等你审核</h3>${d.review.map(c => item(c, true)).join('')}</div>`;
+  if (d.mine && d.mine.length) html += `<div class="pend mine"><h3>⏳ 你提交的 ${d.mine.length} 条在等 director 审核（通过后才会出现在列表里）</h3>${d.mine.map(c => item(c, false)).join('')}</div>`;
+  box.innerHTML = html;
+}
+async function decidePending(id, approve, btn) {
+  btn.parentNode.querySelectorAll('button').forEach(b => b.disabled = true);
+  try {
+    const note = (document.getElementById('pnote' + id) || {}).value || '';
+    const r = await api('/approvals/' + id, { method: 'POST', body: JSON.stringify({ approve, note }) });
+    if (r && r.error) throw new Error(r.error);
+    if (approve && r.status === 'failed') {
+      let msg = ''; try { msg = JSON.parse(r.result_body || '{}').error || ''; } catch (_) {}
+      toast('⚠️ 同意了，但执行失败：' + (msg || ('HTTP ' + r.result_status)));
+    } else toast(approve ? '✅ 已同意，已生效' : '已拒绝');
+    await reload();
+  } catch (e) { toast(e.message || '操作失败'); btn.parentNode.querySelectorAll('button').forEach(b => b.disabled = false); }
 }
 load();
 </script>
