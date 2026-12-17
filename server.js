@@ -10187,8 +10187,20 @@ app.get('/api/admin/me', requireAdmin, (req, res) => {
   // 「所有修改需要审批」的 admin / staff = 总监: 能看所有页面, 改动要审批
   const roleLabel = x.needs_approval && user.role === 'admin' ? '总监' : (ROLE[user.role] || user.role);
   if (roleLabel === '总监') perms[0] = '能进所有页面、看所有信息';
+  // 待审批: 每个页面右上角都显示「✅ N 条待审批」(能审的人) / 「⏳ 我有 N 条在等审核」(提交的人)
+  const canReview = _approverOk(req) || _isDirector(req);
+  if (_isDirector(req)) perms.push('能审批：客服 / 会计的所有修改 + 新员工入职页的修改（在 /approvals）');
+  else if (canReview && user.role === 'staff') perms.push('能审批：总监等账号的修改（客服 / 会计的要 director 或 admin 审）');
+  else if (canReview) perms.push('能审批：所有修改（在 /approvals）');
+  let reviewPending = 0, myPending = 0;
+  try {
+    const pend = db.prepare("SELECT user_id, path FROM pending_changes WHERE status='pending'").all();
+    myPending = pend.filter(r => r.user_id === req.userId).length;
+    if (canReview) reviewPending = pend.filter(r => r.user_id !== req.userId && _canDecide(req, r)).length;
+  } catch (_) {}
   res.json({ ...user, email: x.email || '', role_label: roleLabel, perms: perms.filter(Boolean),
-    needs_approval: !!x.needs_approval, wob_approver: !!x.wob_approver, cs_lead: !!x.cs_lead });
+    needs_approval: !!x.needs_approval, wob_approver: !!x.wob_approver, cs_lead: !!x.cs_lead,
+    approvals: { can_review: canReview, review_pending: reviewPending, my_pending: myPending } });
 });
 
 // ─── Manager Portal Endpoints ───
