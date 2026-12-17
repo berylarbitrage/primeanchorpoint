@@ -11263,6 +11263,12 @@ app.put('/api/followup/:id', requireAdmin, (req, res) => {
 });
 app.delete('/api/followup/:id', requireAdmin, (req, res) => {
   if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能删除' });
+  // 删「给 X 招人」: 在客户那一行留一条记录, 那一行才知道是谁删的
+  const gone = db.prepare('SELECT id, parent_id, category, title FROM followup_tasks WHERE id=?').get(req.params.id);
+  if (gone && gone.category === 'recruit' && gone.parent_id) {
+    const hm = new Date().toLocaleTimeString('en-GB', { timeZone: 'America/Chicago', hour: '2-digit', minute: '2-digit' });
+    try { _fuLog(gone.parent_id, 'note', `招人那件被 ${_calName(req)} ${hm} 删了（${gone.title}）`, req); } catch (e) {}
+  }
   db.prepare('DELETE FROM followup_logs WHERE task_id=?').run(req.params.id);
   db.prepare('DELETE FROM followup_tasks WHERE id=?').run(req.params.id);
   res.json({ success: true });

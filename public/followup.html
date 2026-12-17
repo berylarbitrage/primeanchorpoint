@@ -673,8 +673,19 @@ function logTime(l) { const d = new Date(String(l.created_at).replace(' ', 'T') 
 function ago(ms) { const m = Math.max(0, Math.round((Date.now() - ms) / 60000)); return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟前' : Math.floor(m / 60) + ' 小时' + (m % 60 ? m % 60 + ' 分' : '') + '前'; }
 function recruitOf(t) {
   // 这家公司正在招的 (今天回答生成的, 或者前几天还没招完的)
+  // 先找这一行自己生成的那件 (parent_id, 不管客户公司后来有没有被改), 再找同一家公司还开着的
+  const mine = D.tasks.filter(x => x.category === 'recruit' && x.parent_id === t.id);
+  const live = mine.filter(x => ['open', 'done', 'closed'].includes(x.status));
+  if (live.length) return live.find(x => x.status !== 'closed') || live[live.length - 1];
   const list = D.tasks.filter(x => x.category === 'recruit' && x.partner_id && x.partner_id === t.partner_id && (['open', 'done'].includes(x.status) || (x.status === 'closed' && closedDay(x) === D.today)));
-  return list.find(x => x.parent_id === t.id) || list.find(x => x.status !== 'closed') || list[0] || null;
+  return list.find(x => x.status !== 'closed') || list[0] || null;
+}
+// 这一行生成的招人那件被取消 / 没了: 谁、什么时候
+function recruitGone(t) {
+  const c = D.tasks.filter(x => x.category === 'recruit' && x.parent_id === t.id && ['cancelled', 'missed'].includes(x.status)).pop();
+  if (c) { const l = c.logs.filter(x => ['cancel', 'missed'].includes(x.kind)).pop() || {}; return { t: c, txt: `招人那件被 ${l.by_name || c.closed_by || '?'} ${l.day ? md(l.day) + ' ' + timeOf(l) : ''} 取消了` }; }
+  const d = t.logs.filter(l => l.kind === 'note' && /^招人那件被.*删/.test(l.note || '')).pop();
+  return { t: null, txt: d ? d.note : '招人那件找不到了（被删了）' };
 }
 function needState(t) {
   const rc = recruitOf(t);
@@ -689,6 +700,11 @@ function needState(t) {
   return { st: t.need === 'yes' ? 'lost' : 'no', rc };
 }
 const NEED_ST = { wait: ['还没问', '#fff', '#64748b'], chase: ['没回复 · 催着', '#fffbeb', '#b45309'], no: ['不要人', '#f1f5f9', '#475569'], hiring: ['要人 · 招聘中', '#fff7ed', '#c2410c'], hired: ['招聘完成', '#ecfdf5', '#047857'], lost: ['要人 · 招人那件没了', '#fef2f2', '#b91c1c'] };
+async function restoreRecruit(id) {
+  const j = await api(`/api/followup/${id}/log`, { method: 'POST', body: { kind: 'reopen', note: '恢复招人（之前被取消了）' } });
+  if (j.error) return toast(j.error, true);
+  toast('已恢复，继续招人'); await load();
+}
 // 招聘负责人 (客服): 只在客户要人以后出现
 function csOpts(name) {
   const us = D.users.filter(u => ['cs', 'staff'].includes(u.role) || u.name === name);
@@ -724,14 +740,15 @@ function needsBox(list) {
     if (rc) info += ` <span class="rcinfo">📢 ${esc((rc.recruit_jobs || []).map(j => j.position).join('、') || '招人')}${rc.owner ? ' · 客服 ' + esc(rc.owner) : ''}${rc.status === 'done' ? ' · 报完成等总监确认' : rc.status === 'closed' ? ' · 已完成' : rc.start_date < D.today ? ' · ' + md(rc.start_date) + ' 起' : ''}</span>`;
     if (rc) { const rn = rc.logs.filter(l => l.kind === 'nudge'); if (rn.length) info += ` <span class="muted">· 已催客服 ${rn.length} 次，最后 ${esc(timeOf(rn[rn.length - 1]))}</span>`; }
     if (rc) info += ' ' + refChip(rc);
-    if (st === 'lost') info += ` <span class="tag" style="background:#fee2e2;color:#b91c1c">⚠ 招人那件被删了或取消了</span>`;
+    const gone = st === 'lost' ? recruitGone(t) : null;
+    if (gone) info += ` <span class="tag" style="background:#fee2e2;color:#b91c1c" title="${esc(gone.txt)}">⚠ ${esc(gone.txt)}</span>`;
     const ops = [];
     if (t.status === 'open') ops.push(`<button class="btn btn-teal btn-sm b-yes" onclick="openAns(${t.id},'yes')">🙋 要人</button>`,
       `<button class="btn btn-outline btn-sm b-no" onclick="quickNo(${t.id})">🙅 不要</button>`,
       `<button class="btn btn-amber btn-sm b-nudge" title="客户没回复，又催了一次（自动记时间）" onclick="quickNudge(${t.id}, this)">📣 催了${x.nudges.length ? ' ' + x.nudges.length : ''}</button>`);
     else if (rc && rc.status === 'open') ops.push(`<button class="btn btn-green btn-sm b-hire2" onclick="hireDone(${rc.id})">✅ 招聘完成</button>`,
       `<button class="btn btn-amber btn-sm b-nudge" title="催客服快点招人（自动记时间）" onclick="quickNudge(${rc.id}, this, '催客服 ${esc(rc.owner || '')} 招人')">📣 催了${rc.logs.filter(l => l.kind === 'nudge').length ? ' ' + rc.logs.filter(l => l.kind === 'nudge').length : ''}</button>`);
-    else if (st === 'lost') ops.push(`<button class="btn btn-teal btn-sm b-hire" onclick="openAns(${t.id},'yes')">🙋 重新要人</button>`);
+    else if (st === 'lost') ops.push(gone.t && D.boss ? `<button class="btn btn-teal btn-sm b-hire" onclick="restoreRecruit(${gone.t.id})">↩ 恢复招人</button>` : `<button class="btn btn-teal btn-sm b-hire" onclick="openAns(${t.id},'yes')">🙋 重新要人</button>`);
     else if (D.boss && rc && rc.status === 'done') ops.push(`<button class="btn btn-green btn-sm b-hire" onclick="hireDone(${rc.id})">✅ 确认招聘完成</button>`);
     else ops.push('<span class="btn btn-sm b-hire ph"></span>');
     if (t.status === 'open' && rc && rc.status === 'open') ops.unshift(`<button class="btn btn-green btn-sm" onclick="hireDone(${rc.id})">✅ 招聘完成</button>`);   // 前几天要的人还没招完
