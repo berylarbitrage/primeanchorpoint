@@ -218,7 +218,7 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
     </div>
     <div class="row" style="flex-wrap:nowrap">
       <div style="flex:1"><label>开始盯</label><input id="fStart" type="date"></div>
-      <div style="flex:1"><label>截止日期</label><input id="fDue" type="date"></div>
+      <div style="flex:1"><label>截止日期 <span class="muted" style="font-weight:400">（不填 = 开始那天）</span></label><input id="fDue" type="date"></div>
     </div>
     <div class="muted" style="margin-top:.5rem">截止那天没完成，系统会问「要不要顺延到明天」；不顺延就标红算逾期，每天继续催，直到确认完成。布置后会给跟进人发邮件。</div>
     <div class="row" style="justify-content:flex-end;margin-top:.8rem">
@@ -258,7 +258,10 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
     <div class="row" style="gap:.4rem;margin-top:.5rem;flex-wrap:wrap">
       <input id="refQ" placeholder="🔍 搜姓名 / 公司 / 职位 / 介绍人" oninput="refRender()" style="flex:1;min-width:180px">
       <input id="refDate" type="date" title="登记、面试或上班是这天的" onchange="refRender()" style="width:150px">
-      <label class="muted" style="display:flex;align-items:center;gap:.25rem;white-space:nowrap"><input type="checkbox" id="refSame" checked onchange="refRender()"> 只看这个客户</label>
+    </div>
+    <div class="row" style="gap:.4rem;margin-top:.4rem;flex-wrap:wrap">
+      <select id="refCo" onchange="refRender()" style="flex:1;min-width:160px" title="公司"></select>
+      <select id="refJob" onchange="refRender()" style="flex:1;min-width:160px" title="工种"></select>
     </div>
     <div id="refList" style="margin-top:.5rem"></div>
     <div class="row" style="justify-content:flex-end;margin-top:.8rem">
@@ -849,34 +852,40 @@ function refChip(rc) {
   return `<span class="refchip" onclick="openRefs(${rc.id})" title="${esc(refs.map(r => r.name + '：' + r.label).join('\n'))}">🔗 推荐人 ${refs.length}：${parts.join(' · ')}</span>`;
 }
 let REF_ID = 0, REFD = null, REF_ON = new Set();
+// 工种: 「📢 包装工（Packers） × 15人 — Elogistek LLC · 晚班…」→「包装工（Packers）」
+const jobType = s => String(s || '').replace(/^[^\p{L}\p{N}]+/u, '').split(/\s*(?:×|—| - |·)\s*/)[0].trim();
 async function openRefs(id) {
   REF_ID = id; REFD = null; REF_ON = new Set();
   const t = D.tasks.find(x => x.id === id);
   document.getElementById('refTask').textContent = t.title;
-  refQ.value = ''; refDate.value = ''; refSame.checked = true;
+  refQ.value = ''; refDate.value = '';
+  refCo.innerHTML = '<option value="__same">这个客户</option>'; refJob.innerHTML = '<option value="">全部工种</option>';
   document.getElementById('refList').innerHTML = '<div class="muted" style="padding:.5rem">加载中…</div>';
   document.getElementById('refModal').classList.add('show');
   const j = await api(`/api/followup/${id}/referrals`);
   if (j.error) { document.getElementById('refList').innerHTML = `<div class="muted" style="padding:.5rem;color:var(--red)">${esc(j.error)}</div>`; return; }
   REFD = j; j.linked.filter(r => r.how !== 'auto').forEach(r => REF_ON.add(r.id));
+  const cnt = f => { const m = new Map(); for (const r of j.more) { const k = f(r); if (k) m.set(k, (m.get(k) || 0) + 1); } return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); };
+  refCo.innerHTML = `<option value="__same">这个客户（${j.more.filter(r => r.same).length}）</option><option value="">全部公司（${j.more.length}）</option>` + cnt(r => r.warehouse).map(([k, n]) => `<option value="${esc(k)}">${esc(k)}（${n}）</option>`).join('');
+  refJob.innerHTML = `<option value="">全部工种</option>` + cnt(r => jobType(r.job)).map(([k, n]) => `<option value="${esc(k)}">${esc(k)}（${n}）</option>`).join('');
   refRender();
 }
 function refRender() {
   const j = REFD; if (!j) return;
-  const q = refQ.value.trim().toLowerCase(), day = refDate.value, same = refSame.checked;
+  const q = refQ.value.trim().toLowerCase(), day = refDate.value, co = refCo.value, job = refJob.value;
   const hit = r => (!q || [r.name, r.warehouse, r.job, r.by].some(v => String(v || '').toLowerCase().includes(q)))
     && (!day || [r.created, r.interview, r.start].includes(day));
   const row = (r, lock) => `<label class="refrow"><input type="checkbox" value="${r.id}" ${lock || REF_ON.has(r.id) ? 'checked' : ''} ${lock ? 'disabled' : ''} onchange="this.checked?REF_ON.add(${r.id}):REF_ON.delete(${r.id})">
     <b>${esc(r.name || '#' + r.id)}</b> <span class="rst rst-${r.k}">${esc(r.label)}</span>
     <span class="muted" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc([r.job, r.warehouse, r.by ? '介绍人 ' + r.by : ''].filter(Boolean).join(' · '))}">${esc([r.job, r.by ? '介绍人 ' + r.by : '', r.created ? r.created.slice(5) + ' 登记' : ''].filter(Boolean).join(' · '))}</span>
     ${lock ? '<span class="tag" style="background:var(--g100);color:var(--g500)">招聘信息上关联的</span>' : ''}</label>`;
-  const more = j.more.filter(r => (!same || r.same || q || day) && hit(r));
+  const more = j.more.filter(r => (co === '__same' ? r.same : !co || r.warehouse === co) && (!job || jobType(r.job) === job) && hit(r));
   // 手动勾过的人即使不在搜索结果里也一直留在上面
   const picked = j.more.filter(r => REF_ON.has(r.id) && !more.includes(r));
   document.getElementById('refList').innerHTML =
     (j.linked.length || picked.length ? `<div style="font-weight:700;font-size:.82rem;margin:.2rem 0">已关联（${j.linked.length + picked.length}）</div><div class="picker" style="max-height:170px">${j.linked.map(r => row(r, r.how === 'auto')).join('')}${picked.map(r => row(r, false)).join('')}</div>` : '') +
-    `<div style="font-weight:700;font-size:.82rem;margin:.6rem 0 .2rem">${q || day ? '搜索结果' : same ? '这个客户最近 60 天登记的介绍记录' : '最近 60 天所有介绍记录'}（${more.length}）<span class="muted" style="font-weight:400"> 勾上就关联</span></div>` +
-    (more.length ? `<div class="picker" style="max-height:260px">${more.slice(0, 150).map(r => row(r, false)).join('')}</div>` : `<div class="muted" style="padding:.3rem 0">${q || day ? '没搜到 — 换个名字或日期试试' : '没有 — 推荐来的人先在「会计对账 → 介绍费」里登记'}</div>`);
+    `<div style="font-weight:700;font-size:.82rem;margin:.6rem 0 .2rem">${q || day || job || co !== '__same' ? '筛选结果' : '这个客户最近 60 天登记的介绍记录'}（${more.length}）<span class="muted" style="font-weight:400"> 勾上就关联</span></div>` +
+    (more.length ? `<div class="picker" style="max-height:260px">${more.slice(0, 150).map(r => row(r, false)).join('')}</div>` : `<div class="muted" style="padding:.3rem 0">${q || day || job || co !== '__same' ? '没找到 — 换个条件试试' : '没有 — 推荐来的人先在「会计对账 → 介绍费」里登记'}</div>`);
 }
 async function saveRefs(btn) {
   const ids = [...REF_ON];
@@ -1066,7 +1075,7 @@ function applyTpl(force) {
 function pickCat(k) {
   CAT = k; renderCats();
   const tpl = CAT_TPL[k] || CAT_TPL.other;
-  if (!EDIT_ID) { document.getElementById('fDetail').value = tpl.detail; document.getElementById('fDue').value = tpl.due(); }
+  if (!EDIT_ID) document.getElementById('fDetail').value = tpl.detail;   // 截止日期不预先填
   applyTpl();
 }
 function partnerChanged() { applyTpl(); empSearch(true); }
@@ -1085,7 +1094,7 @@ function openEdit(id) {
   document.getElementById('fPartner').value = t && t.partner_id ? t.partner_id : '';
   const day = SEL && SEL >= D.today ? SEL : D.today;
   document.getElementById('fStart').value = t ? t.start_date : D.today;
-  document.getElementById('fDue').value = t ? t.due_date : day;
+  document.getElementById('fDue').value = t ? t.due_date : '';
   document.getElementById('fPri').value = t ? t.priority : 'normal';
   EMP_SEL = t ? (t.employees || []).slice() : [];
   document.getElementById('empQ').value = '';
