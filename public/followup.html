@@ -49,6 +49,14 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .nd .ops .b-yes,.nd .ops .b-no{width:66px}
 .nd .ops .b-nudge{width:72px}
 .nd .ops .b-hire{width:calc(204px + .6rem)}
+.nd .ops .b-hire2{width:calc(132px + .3rem)}
+.refchip{display:inline-block;border-radius:999px;padding:0 .5rem;font-weight:700;font-size:.74rem;background:#eef2ff;color:#3730a3;cursor:pointer;margin-top:2px;border:1px solid #c7d2fe}
+.refchip:hover{background:#e0e7ff}
+.refrow{display:flex;align-items:center;gap:.5rem;padding:5px 8px;border-top:1px solid var(--g100);font-size:.84rem}
+.refrow:first-child{border-top:0}
+.refrow input{width:auto}
+.rst{font-size:.72rem;font-weight:700;border-radius:999px;padding:0 .45rem}
+.rst-working{background:#dcfce7;color:#166534}.rst-attended{background:#e0f2fe;color:#075985}.rst-pending{background:#fef3c7;color:#92400e}.rst-no_show,.rst-failed{background:#fee2e2;color:#991b1b}.rst-quit{background:var(--g100);color:var(--g500)}
 .nd .ops .b-note{width:46px}
 .nd .ops .b-x{width:32px;padding-left:0;padding-right:0}
 .nd .ops .ph{visibility:hidden}
@@ -237,6 +245,20 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
     <div class="row" style="justify-content:flex-end;margin-top:.8rem">
       <button class="btn btn-outline" onclick="closeM('logModal')">取消</button>
       <button class="btn btn-blue" id="logSave" onclick="saveLog(this)">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 推荐人 (介绍费的介绍记录) -->
+<div class="modal" id="refModal" onclick="if(event.target===this)closeM('refModal')">
+  <div class="card" style="max-width:620px">
+    <div style="font-weight:800;font-size:1.05rem">🔗 推荐人 · 有没有去上班</div>
+    <div class="muted" id="refTask" style="margin-top:.2rem"></div>
+    <div class="muted" style="margin-top:.3rem">从介绍费系统里的介绍记录关联过来，看推荐来的人面试去没去、上没上班。招聘信息上已经关联的会自动算上。</div>
+    <div id="refList" style="margin-top:.5rem"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:.8rem">
+      <button class="btn btn-outline" onclick="closeM('refModal')">关闭</button>
+      <button class="btn btn-blue" onclick="saveRefs(this)">保存关联</button>
     </div>
   </div>
 </div>
@@ -573,17 +595,18 @@ function pickDay(ds) { SEL = ds === D.today ? '' : ds; if (!SEL) TAB = 'todo'; r
 function pickTab(k) { SEL = ''; TAB = k; renderCal(); renderPanel(); }
 
 // ── 右边: 今天的工作清单 (分页签) 或 选中那天的情况 ──
-const TABS = [['todo', '今天要催'], ['late', '逾期'], ['untouched', '今天没跟进'], ['waiting', '等确认'], ['closedToday', '今天完成'], ['upcoming', '还没开始'], ['history', '已结束']];
+const TABS = [['todo', '今天要催'], ['late', '逾期'], ['untouched', '今天没跟进'], ['waiting', '等确认'], ['closedToday', '今天完成'], ['upcoming', '以后截止'], ['history', '已结束']];
 function tabList(k) {
   const open = D.tasks.filter(t => t.status === 'open');
   const byPri = (a, b) => (isLate(b) - isLate(a)) || ((b.priority === 'high') - (a.priority === 'high')) || a.due_date.localeCompare(b.due_date) || String(a.partner_name).localeCompare(String(b.partner_name));
   switch (k) {
-    case 'todo': return open.filter(started).sort(byPri);
+    // 只看选中的这一天 (今天): 今天截止的 + 已经逾期的; 以后才截止的放在「以后截止」
+    case 'todo': return open.filter(t => started(t) && t.due_date <= D.today).sort(byPri);
     case 'late': return open.filter(t => isLate(t)).sort(byPri);
-    case 'untouched': return open.filter(t => started(t) && !t.touched_today).sort(byPri);
+    case 'untouched': return open.filter(t => started(t) && t.due_date <= D.today && !t.touched_today).sort(byPri);
     case 'waiting': return D.tasks.filter(t => t.status === 'done');
     case 'closedToday': return D.tasks.filter(t => t.status === 'closed' && closedDay(t) === D.today);
-    case 'upcoming': return open.filter(t => !started(t)).sort((a, b) => a.start_date.localeCompare(b.start_date));
+    case 'upcoming': return open.filter(t => t.due_date > D.today).sort((a, b) => a.due_date.localeCompare(b.due_date));
     case 'history': return D.tasks.filter(t => ['closed', 'cancelled', 'missed'].includes(t.status)).sort((a, b) => closedDay(b).localeCompare(closedDay(a)));
   }
   return [];
@@ -608,12 +631,11 @@ function renderPanel() {
     const dayLogs = [];
     for (const t of filt(D.tasks)) for (const l of t.logs) if (l.day === SEL && l.kind !== 'edit') dayLogs.push({ t, l });
     const due = filt(D.tasks.filter(t => t.due_date === SEL));
-    const active = filt(D.tasks.filter(t => t.start_date <= SEL && t.due_date >= SEL && t.due_date !== SEL && !['cancelled', 'missed'].includes(t.status)));
     document.getElementById('panelTitle').textContent = `${SEL}（${WD[new Date(SEL + 'T12:00:00').getDay()]}）${SEL < D.today ? ' · 回看' : SEL > D.today ? ' · 以后' : ''}`;
     panel.innerHTML = `<div style="font-weight:700;font-size:.86rem;margin:.2rem 0 .4rem">当天截止（${due.length}）</div>${due.length ? due.map(taskCard).join('') : '<div class="empty">没有</div>'}
       <div style="font-weight:700;font-size:.86rem;margin:.8rem 0 .4rem">当天的跟进记录（${dayLogs.length}）</div>
       ${dayLogs.length ? dayLogs.map(({ t, l }) => `<div class="log"><b>${esc(KIND[l.kind] || l.kind)}</b>「${esc(t.title)}」 · ${esc(l.by_name)} ${esc(timeOf(l))}${l.note ? '：' + esc(l.note) : ''}${l.next_date ? ` <span class="muted">（下次跟进 ${md(l.next_date)}）</span>` : ''}</div>`).join('') : '<div class="empty">这天没有跟进记录</div>'}
-      ${active.length ? `<div style="font-weight:700;font-size:.86rem;margin:.8rem 0 .4rem">这天在盯、还没到截止（${active.length}）</div>${active.map(t => `<div class="log">· ${esc(t.title)} <span class="muted">截止 ${md(t.due_date)} · ${esc(t.assignee_name || '未指定跟进人')}</span></div>`).join('')}` : ''}`;
+`;
     return;
   }
   document.getElementById('panelTitle').textContent = `今天 ${D.today}（${WD[new Date(D.today + 'T12:00:00').getDay()]}）`;
@@ -685,11 +707,14 @@ function needsBox(list) {
       info = a ? `${esc(a.note)} · ${esc(a.by_name)} ${esc(timeOf(a))}` : '';
     }
     if (rc) info += ` <span class="rcinfo">📢 ${esc((rc.recruit_jobs || []).map(j => j.position).join('、') || '招人')}${rc.owner ? ' · 客服 ' + esc(rc.owner) : ''}${rc.status === 'done' ? ' · 报完成等总监确认' : rc.status === 'closed' ? ' · 已完成' : rc.start_date < D.today ? ' · ' + md(rc.start_date) + ' 起' : ''}</span>`;
+    if (rc) { const rn = rc.logs.filter(l => l.kind === 'nudge'); if (rn.length) info += ` <span class="muted">· 已催客服 ${rn.length} 次，最后 ${esc(timeOf(rn[rn.length - 1]))}</span>`; }
+    if (rc) info += ' ' + refChip(rc);
     const ops = [];
     if (t.status === 'open') ops.push(`<button class="btn btn-teal btn-sm b-yes" onclick="openAns(${t.id},'yes')">🙋 要人</button>`,
       `<button class="btn btn-outline btn-sm b-no" onclick="quickNo(${t.id})">🙅 不要</button>`,
       `<button class="btn btn-amber btn-sm b-nudge" title="客户没回复，又催了一次（自动记时间）" onclick="quickNudge(${t.id}, this)">📣 催了${x.nudges.length ? ' ' + x.nudges.length : ''}</button>`);
-    else if (rc && rc.status === 'open') ops.push(`<button class="btn btn-green btn-sm b-hire" onclick="hireDone(${rc.id})">✅ 招聘完成</button>`);
+    else if (rc && rc.status === 'open') ops.push(`<button class="btn btn-green btn-sm b-hire2" onclick="hireDone(${rc.id})">✅ 招聘完成</button>`,
+      `<button class="btn btn-amber btn-sm b-nudge" title="催客服快点招人（自动记时间）" onclick="quickNudge(${rc.id}, this, '催客服 ${esc(rc.owner || '')} 招人')">📣 催了${rc.logs.filter(l => l.kind === 'nudge').length ? ' ' + rc.logs.filter(l => l.kind === 'nudge').length : ''}</button>`);
     else if (D.boss && rc && rc.status === 'done') ops.push(`<button class="btn btn-green btn-sm b-hire" onclick="hireDone(${rc.id})">✅ 确认招聘完成</button>`);
     else ops.push('<span class="btn btn-sm b-hire ph"></span>');
     if (t.status === 'open' && rc && rc.status === 'open') ops.unshift(`<button class="btn btn-green btn-sm" onclick="hireDone(${rc.id})">✅ 招聘完成</button>`);   // 前几天要的人还没招完
@@ -779,12 +804,47 @@ async function saveNote(btn) {
     toast('备注已保存'); await load(); openNote(NOTE_ID);
   } finally { btn.disabled = false; }
 }
-async function quickNudge(id, btn) {
+async function quickNudge(id, btn, note) {
   btn.disabled = true;
   try {
-    const j = await api(`/api/followup/${id}/log`, { method: 'POST', body: { kind: 'nudge', note: '没回复，又催了一次' } });
+    const j = await api(`/api/followup/${id}/log`, { method: 'POST', body: { kind: 'nudge', note: note || '没回复，又催了一次' } });
     if (j.error) return toast(j.error, true);
-    toast('已记下：又催了一次'); await load();
+    toast('已记下：' + (note || '又催了一次')); await load();
+  } finally { btn.disabled = false; }
+}
+// ── 推荐人 (介绍费系统里的介绍记录): 看推荐来的人有没有去面试 / 上班 ──
+function refChip(rc) {
+  const refs = rc.refs || [];
+  if (!refs.length) return `<span class="refchip" onclick="openRefs(${rc.id})">🔗 关联推荐人</span>`;
+  const n = k => refs.filter(r => r.k === k).length;
+  const parts = [['working', '上班'], ['attended', '面试去了'], ['pending', '待面试'], ['no_show', '没去'], ['failed', '没通过'], ['quit', '不去了']].filter(([k]) => n(k)).map(([k, l]) => l + ' ' + n(k));
+  return `<span class="refchip" onclick="openRefs(${rc.id})" title="${esc(refs.map(r => r.name + '：' + r.label).join('\n'))}">🔗 推荐人 ${refs.length}：${parts.join(' · ')}</span>`;
+}
+let REF_ID = 0;
+async function openRefs(id) {
+  REF_ID = id;
+  const t = D.tasks.find(x => x.id === id);
+  document.getElementById('refTask').textContent = t.title;
+  document.getElementById('refList').innerHTML = '<div class="muted" style="padding:.5rem">加载中…</div>';
+  document.getElementById('refModal').classList.add('show');
+  const j = await api(`/api/followup/${id}/referrals`);
+  if (j.error) { document.getElementById('refList').innerHTML = `<div class="muted" style="padding:.5rem;color:var(--red)">${esc(j.error)}</div>`; return; }
+  const row = (r, on, lock) => `<label class="refrow"><input type="checkbox" value="${r.id}" ${on ? 'checked' : ''} ${lock ? 'disabled' : ''}>
+    <b>${esc(r.name || '#' + r.id)}</b> <span class="rst rst-${r.k}">${esc(r.label)}</span>
+    <span class="muted" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc([r.job, r.by ? '介绍人 ' + r.by : '', r.created ? r.created.slice(5) + ' 登记' : ''].filter(Boolean).join(' · '))}</span>
+    ${lock ? '<span class="tag" style="background:var(--g100);color:var(--g500)">招聘信息上关联的</span>' : ''}</label>`;
+  document.getElementById('refList').innerHTML =
+    (j.linked.length ? `<div style="font-weight:700;font-size:.82rem;margin:.2rem 0">已关联（${j.linked.length}）</div><div class="picker" style="max-height:none">${j.linked.map(r => row(r, true, r.how === 'auto')).join('')}</div>` : '') +
+    `<div style="font-weight:700;font-size:.82rem;margin:.6rem 0 .2rem">这个客户最近 60 天登记的介绍记录${j.more.length ? '（勾上就关联）' : ''}</div>` +
+    (j.more.length ? `<div class="picker" style="max-height:260px">${j.more.map(r => row(r, false, false)).join('')}</div>` : '<div class="muted" style="padding:.3rem 0">没有 — 推荐来的人先在「会计对账 → 介绍费」里登记</div>');
+}
+async function saveRefs(btn) {
+  const ids = [...document.querySelectorAll('#refList input:checked:not(:disabled)')].map(x => +x.value);
+  btn.disabled = true;
+  try {
+    const j = await api(`/api/followup/${REF_ID}/referrals`, { method: 'POST', body: { ids } });
+    if (j.error) return toast(j.error, true);
+    closeM('refModal'); toast(`已关联 ${j.refs.length} 个推荐人`); await load();
   } finally { btn.disabled = false; }
 }
 // 页面里的确认弹窗 (代替浏览器自带的 confirm)
@@ -938,6 +998,7 @@ function taskCard(t) {
     </div>
     <div class="meta">${meta}</div>
     ${t.category === 'cash' ? cashSteps(t) : ''}
+    ${t.category === 'recruit' && !D.acct ? `<div style="margin-top:5px">${refChip(t)}</div>` : ''}
     ${t.employees && t.employees.length ? `<div class="emps">${t.employees.map(e => `<span class="emp">👤 ${esc(e.name)}</span>`).join('')}</div>` : ''}
     ${t.recruit_jobs && t.recruit_jobs.length ? `<div class="emps">${t.recruit_jobs.map(j => `<a class="emp" style="background:#ffedd5;color:#9a3412;text-decoration:none" href="/recruit" target="_blank">📢 ${esc(j.position)} #${j.id}</a>`).join('')}</div>` : ''}
     ${t.detail ? `<div style="font-size:.82rem;margin-top:4px;white-space:pre-wrap">${esc(t.detail)}</div>` : ''}

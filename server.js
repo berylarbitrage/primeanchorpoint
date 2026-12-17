@@ -10840,7 +10840,8 @@ for (const c of [`category TEXT DEFAULT 'other'`, `partner_id INTEGER`, `partner
   `rule_id INTEGER`, `gen_key TEXT`, `parent_id INTEGER`,
   `recruit_jobs TEXT DEFAULT '[]'`,   // 客服招人: 关联的招聘信息 (recruit_jobs) [{id, position, warehouse}]
   `need TEXT DEFAULT ''`,             // 问客户要不要人: 客户的回答 yes 要人 / no 不要 (整行按这个变色)
-  `cash_stage TEXT DEFAULT ''`, `cash_amount REAL`, `cash_withdrawn REAL`]) {   // 取现金: 进行到哪一步、会计定的金额、实际取了多少
+  `cash_stage TEXT DEFAULT ''`, `cash_amount REAL`, `cash_withdrawn REAL`,   // 取现金: 进行到哪一步、会计定的金额、实际取了多少
+  `ref_ids TEXT DEFAULT '[]'`]) {     // 客服招人: 手动关联的介绍记录 (referrals.id); 招聘信息上已关联的 (recruit_job_id) 自动算上
   try { db.exec(`ALTER TABLE followup_tasks ADD COLUMN ${c}`); } catch (e) {}
 }
 try { db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_followup_gen_key ON followup_tasks(gen_key)`); } catch (e) {}
@@ -10951,6 +10952,7 @@ function _fuTaskRows(where = '', ...args) {
     t.touched_today = t.logs.some(l => l.day === today && _FU_FOLLOW.includes(l.kind));
     try { t.employees = JSON.parse(t.employees || '[]'); } catch (e) { t.employees = []; }
     try { t.recruit_jobs = JSON.parse(t.recruit_jobs || '[]'); } catch (e) { t.recruit_jobs = []; }
+    if (t.category === 'recruit') { t.refs = _fuTaskRefs(t); delete t.ref_ids; }
     if (t.category === 'cash') { t.cash_stage = _fuCashStage(t); t.cash_label = _FU_CASH[t.cash_stage] + (t.cash_amount ? ' · 金额 ' + _fuMoney(t.cash_amount) : ''); }
     t.rollovers = t.logs.filter(l => l.kind === 'rollover').length;
     // 今天 (或以前) 截止还没完成、今天还没回答过「要不要顺延」的 → 页面上问
@@ -11026,6 +11028,58 @@ function _fuRecruitJobs(pid) {
       shifts: (Array.isArray(sh) ? sh : []).map(s => s.shift + (s.worker_pay ? ' ' + s.worker_pay : '')).join('；'), worker_pay: j.worker_pay || '', created_at: j.created_at };
   });
 }
+// ── 客服招人 ↔ 介绍记录 (/accounting 介绍费 referrals): 看推荐来的人有没有去面试、上班 ──
+function _fuRefStatus(r) {
+  if (r.work_end_date) return { k: 'quit', label: '中途不去了' };
+  if (r.work_start_date) return { k: 'working', label: '上班了 ' + String(r.work_start_date).slice(5, 10) + ' 起' };
+  if (r.interview_status === 'attended') return { k: 'attended', label: '面试去了，等上班' };
+  if (r.interview_status === 'no_show') return { k: 'no_show', label: '面试没去' };
+  if (r.interview_status === 'failed') return { k: 'failed', label: '面试没通过' };
+  return { k: 'pending', label: '待面试' + (r.interview_at ? ' ' + String(r.interview_at).slice(5, 16).replace('T', ' ') : '') };
+}
+const _FU_REF_COLS = 'id, worker_name, foreman_name, hr_self, hr_name, warehouse_name, job_title, recruit_job_id, interview_at, interview_status, work_start_date, work_end_date, created_at';
+const _fuRefRow = (r, how) => ({ id: r.id, name: r.worker_name || '', by: r.hr_self ? (r.hr_name || 'HR 自招') : (r.foreman_name || ''), job: r.job_title || '', warehouse: r.warehouse_name || '',
+  created: String(r.created_at || '').slice(0, 10), how, ...(_fuRefStatus(r)) });
+// 一件招人跟进关联的介绍记录: 招聘信息上关联的 (自动) + 手动关联的
+function _fuTaskRefs(t) {
+  let jobIds = [], manual = [];
+  try { jobIds = (Array.isArray(t.recruit_jobs) ? t.recruit_jobs : JSON.parse(t.recruit_jobs || '[]')).map(j => j.id).filter(Boolean); } catch (e) {}
+  try { manual = JSON.parse(t.ref_ids || '[]').map(Number).filter(Boolean); } catch (e) {}
+  const out = new Map();
+  try {
+    if (jobIds.length) for (const r of db.prepare(`SELECT ${_FU_REF_COLS} FROM referrals WHERE recruit_job_id IN (${jobIds.map(() => '?').join(',')}) AND date(created_at) >= date(?)`).all(...jobIds, String(t.created_at || t.start_date || '').slice(0, 10) || '2000-01-01')) out.set(r.id, _fuRefRow(r, 'auto'));
+    if (manual.length) for (const r of db.prepare(`SELECT ${_FU_REF_COLS} FROM referrals WHERE id IN (${manual.map(() => '?').join(',')})`).all(...manual)) if (!out.has(r.id)) out.set(r.id, _fuRefRow(r, 'manual'));
+  } catch (e) { /* 没有介绍费表 */ }
+  return [...out.values()];
+}
+// 关联推荐人: 列出这件已关联的 + 这个客户最近 60 天的介绍记录可以勾
+app.get('/api/followup/:id/referrals', requireAdmin, (req, res) => {
+  if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
+  const t = db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(req.params.id);
+  if (!t || t.category !== 'recruit') return res.status(404).json({ error: '找不到这件招人跟进' });
+  const linked = _fuTaskRefs(t), have = new Set(linked.map(r => r.id));
+  const since = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+  let more = [];
+  try {
+    const ps = t.partner_id ? [{ id: t.partner_id, name: t.partner_name }] : [];
+    more = db.prepare(`SELECT ${_FU_REF_COLS} FROM referrals WHERE date(created_at) >= date(?) ORDER BY id DESC LIMIT 500`).all(since)
+      .filter(r => !have.has(r.id) && (!ps.length || _fuMatchPartner(r.warehouse_name, ps))).slice(0, 100).map(r => _fuRefRow(r, ''));
+  } catch (e) {}
+  res.json({ linked, more });
+});
+app.post('/api/followup/:id/referrals', requireAdmin, (req, res) => {
+  if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
+  const t = db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(req.params.id);
+  if (!t || t.category !== 'recruit') return res.status(404).json({ error: '找不到这件招人跟进' });
+  const ids = [...new Set((Array.isArray((req.body || {}).ids) ? req.body.ids : []).map(Number).filter(Boolean))].slice(0, 200);
+  let ok = [];
+  try { ok = ids.length ? db.prepare(`SELECT id, worker_name FROM referrals WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) : []; } catch (e) {}
+  const before = new Set(JSON.parse(t.ref_ids || '[]'));
+  db.prepare('UPDATE followup_tasks SET ref_ids=? WHERE id=?').run(JSON.stringify(ok.map(r => r.id)), t.id);
+  const added = ok.filter(r => !before.has(r.id)), removed = [...before].filter(id => !ok.some(r => r.id === id));
+  if (added.length || removed.length) _fuLog(t.id, 'note', `${added.length ? '关联推荐人：' + added.map(r => r.worker_name || '#' + r.id).join('、') : ''}${added.length && removed.length ? '；' : ''}${removed.length ? '取消关联 ' + removed.length + ' 个' : ''}`, req);
+  res.json({ success: true, refs: _fuTaskRefs({ ...t, ref_ids: JSON.stringify(ok.map(r => r.id)) }) });
+});
 app.get('/api/followup/recruit-jobs', requireAdmin, (req, res) => {
   if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
   res.json({ jobs: _fuRecruitJobs(parseInt(req.query.partner_id, 10) || 0) });
