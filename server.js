@@ -10880,19 +10880,30 @@ db.exec(`CREATE TABLE IF NOT EXISTS followup_partner_req (
 )`);
 // 工时表怎么来: ask = 要去要 (催对方交), send = 对方自己发来, make = 我们自己生成
 try { db.exec(`ALTER TABLE followup_partner_req ADD COLUMN ts_src TEXT DEFAULT 'ask'`); } catch (e) {}
+try { db.exec(`ALTER TABLE followup_partner_req ADD COLUMN unload_src TEXT DEFAULT 'ask'`); } catch (e) {}   // 卸柜数据怎么来, 同上
 const _FU_TS_SRC = ['ask', 'send', 'make'];
+const _fuSrc = v => _FU_TS_SRC.includes(v) ? v : 'ask';
 function _fuPartnerReq() {
-  const m = {}; for (const r of db.prepare('SELECT partner_id, timesheet, unload, ts_src FROM followup_partner_req').all())
-    m[r.partner_id] = { timesheet: !!r.timesheet, unload: !!r.unload, ts_src: _FU_TS_SRC.includes(r.ts_src) ? r.ts_src : 'ask' };
+  const m = {}; for (const r of db.prepare('SELECT partner_id, timesheet, unload, ts_src, unload_src FROM followup_partner_req').all())
+    m[r.partner_id] = { timesheet: !!r.timesheet, unload: !!r.unload, ts_src: _fuSrc(r.ts_src), unload_src: _fuSrc(r.unload_src) };
   return m;
 }
-const _fuReqOf = (req, pid) => req[pid] || { timesheet: true, unload: true, ts_src: 'ask' };
-// 周一那件的标题: 按工时表怎么来写 (规则标题里有 {要交} 才换; 自己改过的标题原样用)
+const _fuReqOf = (req, pid) => req[pid] || { timesheet: true, unload: true, ts_src: 'ask', unload_src: 'ask' };
+// 周一那件的标题: 按工时表 / 卸柜数据各自怎么来写 (规则标题里有 {要交} 才换; 自己改过的标题原样用)
+// 都是要去要 → 「催 X 交上周工时表 + 卸柜数据」; 否则按来源分段, 例如「等 X 发来上周工时表，催交卸柜数据」
 function _fuTsTitle(rt, pname, q) {
   const plain = String(rt).replace(/\{公司\}/g, pname || '').replace(/\{要交\}/g, _fuReqText(q)).trim();
-  if (!/\{要交\}/.test(rt) || !q || !q.timesheet || !q.ts_src || q.ts_src === 'ask') return plain;
-  const base = q.ts_src === 'make' ? `我们生成 ${pname} 上周工时表` : `等 ${pname} 发来上周工时表`;
-  return q.unload ? `${base}，催交卸柜数据` : base;
+  if (!/\{要交\}/.test(rt) || !q) return plain;
+  const items = [q.timesheet ? ['工时表', _fuSrc(q.ts_src)] : null, q.unload ? ['卸柜数据', _fuSrc(q.unload_src)] : null].filter(Boolean);
+  if (!items.length || items.every(x => x[1] === 'ask')) return plain;
+  const groups = [];
+  for (const [w, s] of items) { const g = groups.find(x => x.s === s); if (g) g.w.push(w); else groups.push({ s, w: [w] }); }
+  return groups.map((g, i) => {
+    const x = g.w.join(' + ');
+    if (g.s === 'ask') return i ? `催交${x}` : `催 ${pname} 交上周${x}`;
+    if (g.s === 'send') return i ? `等发来${x}` : `等 ${pname} 发来上周${x}`;
+    return i ? `我们生成${x}` : `我们生成 ${pname} 上周${x}`;
+  }).join('，');
 }
 const _fuReqText = q => [q.timesheet ? '工时表' : '', q.unload ? '卸柜数据' : ''].filter(Boolean).join(' + ');
 // 系统默认的催工时表: 标题里用 {要交}, 生成时按这家公司要交的换掉
@@ -11692,9 +11703,9 @@ app.post('/api/followup/partner-req', requireAdmin, (req, res) => {
   for (const it of list) {
     const pid = parseInt(it && it.partner_id, 10);
     if (!valid.has(pid)) continue;
-    const q = { timesheet: !!it.timesheet, unload: !!it.unload, ts_src: _FU_TS_SRC.includes(it.ts_src) ? it.ts_src : 'ask' };
-    db.prepare(`INSERT INTO followup_partner_req (partner_id, timesheet, unload, ts_src, updated_by, updated_at) VALUES (?,?,?,?,?,datetime('now'))
-      ON CONFLICT(partner_id) DO UPDATE SET timesheet=excluded.timesheet, unload=excluded.unload, ts_src=excluded.ts_src, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).run(pid, q.timesheet ? 1 : 0, q.unload ? 1 : 0, q.ts_src, name);
+    const q = { timesheet: !!it.timesheet, unload: !!it.unload, ts_src: _fuSrc(it.ts_src), unload_src: _fuSrc(it.unload_src) };
+    db.prepare(`INSERT INTO followup_partner_req (partner_id, timesheet, unload, ts_src, unload_src, updated_by, updated_at) VALUES (?,?,?,?,?,?,datetime('now'))
+      ON CONFLICT(partner_id) DO UPDATE SET timesheet=excluded.timesheet, unload=excluded.unload, ts_src=excluded.ts_src, unload_src=excluded.unload_src, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).run(pid, q.timesheet ? 1 : 0, q.unload ? 1 : 0, q.ts_src, q.unload_src, name);
     for (const t of db.prepare(`SELECT t.id, t.title, r.title AS rt, t.partner_name FROM followup_tasks t JOIN followup_rules r ON r.id=t.rule_id
         WHERE t.category='timesheet' AND t.status='open' AND t.partner_id=?`).all(pid)) {
       if (!q.timesheet && !q.unload) {

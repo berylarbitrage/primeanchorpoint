@@ -153,7 +153,7 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
   .src-ask{background:#fef3c7;color:#92400e}.src-send{background:#dbeafe;color:#1e40af}.src-make{background:#ede9fe;color:#5b21b6}
   .wp-closed .src{background:rgba(255,255,255,.25);color:#fff}
   @media (max-width:700px){.wkrow{grid-template-columns:1fr}}
-  .reqhead,.reqrow{display:grid;grid-template-columns:1fr 70px 150px 70px;align-items:center;gap:.4rem;padding:.3rem .5rem}
+  .reqhead,.reqrow{display:grid;grid-template-columns:1fr 56px 150px 66px 150px;align-items:center;gap:.4rem;padding:.3rem .5rem}
   .reqhead{font-size:.78rem;font-weight:700;color:var(--g500);margin-top:.5rem}
   .reqrow{border-bottom:1px solid var(--g100);font-size:.88rem}
   .reqrow input{width:auto;justify-self:start;margin-left:1.2rem}
@@ -309,11 +309,11 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 
 <!-- 每家公司每周要交什么: 工时表 / 卸柜数据 -->
 <div class="modal" id="reqModal" onclick="if(event.target===this)closeM('reqModal')">
-  <div class="card" style="max-width:560px">
+  <div class="card" style="max-width:720px">
     <div style="font-weight:800;font-size:1.05rem">📋 每家公司每周要交什么</div>
-    <div class="muted" style="margin-top:.3rem">每周一系统自动生成这家的工时表那件：只管勾上的那样；两样都不勾的公司不生成。工时表怎么来：<span class="src src-ask">要</span>要去催对方交、<span class="src src-send">对方发</span>对方自己发来、<span class="src src-make">我们做</span>我们自己生成。这周已经生成、还开着的跟着改。</div>
+    <div class="muted" style="margin-top:.3rem">每周一系统自动生成这家的工时表那件：只管勾上的那样；两样都不勾的公司不生成。工时表、卸柜数据各自怎么来：<span class="src src-ask">要</span>要去催对方交、<span class="src src-send">对方发</span>对方自己发来、<span class="src src-make">我们做</span>我们自己生成。这周已经生成、还开着的跟着改。</div>
     <input id="reqQ" placeholder="🔍 搜公司" oninput="reqRender()" style="margin-top:.5rem">
-    <div class="reqhead"><span>公司</span><span>工时表</span><span>工时表怎么来</span><span>卸柜数据</span></div>
+    <div class="reqhead"><span>公司</span><span>工时表</span><span>工时表怎么来</span><span>卸柜数据</span><span>卸柜数据怎么来</span></div>
     <div id="reqList" class="picker" style="max-height:52vh"></div>
     <div class="row" style="justify-content:flex-end;margin-top:.8rem">
       <button class="btn btn-outline" onclick="closeM('reqModal')">取消</button>
@@ -645,9 +645,9 @@ function wkPill(t, cat, has) {
   const st = t.status === 'closed' ? ['closed', '✓ 完成'] : t.status === 'done' ? ['done', '✓ 做完了 · 等确认'] : isLate(t) ? ['late', '⚠ 逾期'] : n ? ['nudged', '已催 ' + n] : ['open', '待做'];
   let what = esc(lbl);
   if (cat === 'timesheet') {
-    // 工时表那件: 标出工时表怎么来 (要 / 对方发 / 我们做), 再看要不要卸柜数据
-    const q = (D.partner_req || {})[t.partner_id] || { timesheet: true, unload: true, ts_src: 'ask' };
-    what = [q.timesheet ? '工时表' + srcTag(q.ts_src || 'ask') : '', q.unload ? '卸柜数据' : ''].filter(Boolean).join(' + ') || esc(lbl);
+    // 工时表那件: 标出工时表、卸柜数据各自怎么来 (要 / 对方发 / 我们做), 再看要不要卸柜数据
+    const q = (D.partner_req || {})[t.partner_id] || { timesheet: true, unload: true };
+    what = [q.timesheet ? '工时表' + srcTag(q.ts_src || 'ask') : '', q.unload ? '卸柜数据' + srcTag(q.unload_src || 'ask') : ''].filter(Boolean).join(' + ') || esc(lbl);
   }
   return `<button class="wp wp-${st[0]}" title="${esc(t.title)}${t.assignee_name ? ' · 跟进：' + esc(t.assignee_name) : ''}" onclick="openWk(${t.id})">${ic} ${what} · ${st[1]}</button>`;
 }
@@ -1050,7 +1050,7 @@ async function saveRefs(btn) {
 let REQ = {};
 function openReq() {
   REQ = {};
-  for (const p of D.partners) { const q = (D.partner_req || {})[p.id]; REQ[p.id] = q ? { ts_src: 'ask', ...q } : { timesheet: true, unload: true, ts_src: 'ask' }; }
+  for (const p of D.partners) { const q = (D.partner_req || {})[p.id]; REQ[p.id] = q ? { ts_src: 'ask', unload_src: 'ask', ...q } : { timesheet: true, unload: true, ts_src: 'ask', unload_src: 'ask' }; }
   reqQ.value = ''; reqRender();
   document.getElementById('reqModal').classList.add('show');
 }
@@ -1061,7 +1061,8 @@ function reqRender() {
     return `<div class="reqrow ${r.timesheet || r.unload ? '' : 'none'}"><span class="nm" title="${r.timesheet || r.unload ? '' : '两样都不要：周一不生成'}">${esc(p.name)}</span>
       <input type="checkbox" ${r.timesheet ? 'checked' : ''} onchange="REQ[${p.id}].timesheet=this.checked;reqRender()">
       <select ${r.timesheet ? '' : 'disabled'} onchange="REQ[${p.id}].ts_src=this.value">${Object.entries(TS_SRC).map(([k, v]) => `<option value="${k}" ${r.ts_src === k ? 'selected' : ''}>${v[1]}</option>`).join('')}</select>
-      <input type="checkbox" ${r.unload ? 'checked' : ''} onchange="REQ[${p.id}].unload=this.checked;reqRender()"></div>`;
+      <input type="checkbox" ${r.unload ? 'checked' : ''} onchange="REQ[${p.id}].unload=this.checked;reqRender()">
+      <select ${r.unload ? '' : 'disabled'} onchange="REQ[${p.id}].unload_src=this.value">${Object.entries(TS_SRC).map(([k, v]) => `<option value="${k}" ${r.unload_src === k ? 'selected' : ''}>${v[1]}</option>`).join('')}</select></div>`;
   }).join('') || '<div class="empty">没有</div>';
 }
 async function saveReq(btn) {
