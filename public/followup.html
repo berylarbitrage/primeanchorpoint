@@ -145,8 +145,9 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
   .wp{font:inherit;font-size:.8rem;border-radius:999px;padding:.2rem .6rem;border:1px solid var(--g200);background:#fff;cursor:pointer;white-space:nowrap}
   .wp-open{background:#fff;color:#1f2937}
   .wp-late{background:#fee2e2;color:#991b1b;border-color:#fecaca}
-  .wp-done{background:#fef3c7;color:#92400e;border-color:#fde68a}
-  .wp-closed{background:#dcfce7;color:#166534;border-color:#bbf7d0}
+  .wp-nudged{background:#fff7ed;color:#c2410c;border-color:#fed7aa}
+  .wp-done{background:#dcfce7;color:#166534;border-color:#86efac}
+  .wp-closed{background:#16a34a;color:#fff;border-color:#16a34a}
   .wp-na{color:var(--g500);background:var(--g100);border-style:dashed;cursor:default}
   @media (max-width:700px){.wkrow{grid-template-columns:1fr}}
   .reqhead,.reqrow{display:grid;grid-template-columns:1fr 80px 80px;align-items:center;gap:.4rem;padding:.3rem .5rem}
@@ -621,17 +622,20 @@ function renderStats() {
 // ── 日历: 截止日显示工作; 同一类型的固定任务 (每个客户一件) 合成一条「× N」, 颜色按最急的那件 ──
 // 取现金: 从开始那天到今天 (或约好的那天) 每天都显示在日历上
 // ── 每周工时 / invoice: 催工时表、核对工时、生成 invoice、发邮件 按公司放在一行 ──
-const WEEKLY = [['timesheet', '📋', '工时表 / 卸柜'], ['verify_hours', '🔍', '核对工时'], ['invoice', '🧾', '生成 invoice'], ['invoice_email', '📧', '发邮件']];
+const WEEKLY = [['timesheet', '📋', '工时表 / 卸柜'], ['verify_hours', '🔍', '核对工时'], ['payroll', '💰', '发工资'], ['invoice', '🧾', '生成 invoice'], ['invoice_email', '📧', '发邮件']];
+const WK_AFTER = { invoice_email: ['invoice', '等 invoice'], payroll: ['verify_hours', '等核对工时'] };
 const isWk = t => WEEKLY.some(w => w[0] === t.category) && !!(t.partner_id || t.partner_name);
 const wkKey = t => t.partner_id ? 'p' + t.partner_id : 'n' + t.partner_name;
-function wkPill(t, cat) {
+function wkPill(t, cat, has) {
   const [, ic, lbl] = WEEKLY.find(w => w[0] === cat);
   if (!t) {
-    if (cat === 'invoice_email') return `<span class="wp wp-na" title="生成完 invoice 才出现">${ic} ${lbl} · 等 invoice</span>`;
-    return `<span class="wp wp-na">${ic} ${lbl} · —</span>`;
+    // 不用做的不显示; 要等前一步的显示灰色「等…」
+    const a = WK_AFTER[cat];
+    return a && has[a[0]] ? `<span class="wp wp-na" title="${a[1].slice(1)}做完才出现">${ic} ${lbl} · ${a[1]}</span>` : '';
   }
   const n = t.logs.filter(l => l.kind === 'nudge').length;
-  const st = t.status === 'closed' ? ['closed', '✓'] : t.status === 'done' ? ['done', '⏳ 等确认'] : isLate(t) ? ['late', '⚠ 逾期'] : n ? ['open', '已催 ' + n] : ['open', '待做'];
+  // 做完 (报完成) 就变绿; 总监确认了是深绿 ✓
+  const st = t.status === 'closed' ? ['closed', '✓ 完成'] : t.status === 'done' ? ['done', '✓ 做完了 · 等确认'] : isLate(t) ? ['late', '⚠ 逾期'] : n ? ['nudged', '已催 ' + n] : ['open', '待做'];
   const what = cat === 'timesheet' ? (t.title.match(/交上周(.+)$/) || [, lbl])[1] : lbl;
   return `<button class="wp wp-${st[0]}" title="${esc(t.title)}${t.assignee_name ? ' · 跟进：' + esc(t.assignee_name) : ''}" onclick="openWk(${t.id})">${ic} ${esc(what)} · ${st[1]}</button>`;
 }
@@ -640,16 +644,16 @@ function weeklyBox(list, day) {
   for (const t of list) { const k = wkKey(t); if (!g.has(k)) g.set(k, []); g.get(k).push(t); }
   const rows = [...g.values()].sort((a, b) => String(a[0].partner_name).localeCompare(String(b[0].partner_name)));
   const pick = (ts, c) => ts.filter(t => t.category === c).sort((a, b) => (a.status === 'open') - (b.status === 'open') || b.id - a.id).pop() || null;
-  const cnt = c => { const xs = rows.map(ts => pick(ts, c)).filter(Boolean); return `${xs.filter(t => t.status !== 'open').length}/${xs.length}`; };
+  const cnt = c => { const xs = rows.map(ts => pick(ts, c)).filter(Boolean); return xs.length ? `${xs.filter(t => t.status !== 'open').length}/${xs.length}` : ''; };
   return `<div class="task" style="border-left-color:#1e40af">
     <div class="row" style="justify-content:space-between"><div class="t">📋 ${day && day !== D.today ? md(day) + ' ' : '本周'}工时 / invoice（${rows.length} 家）</div>
-      <div class="row" style="gap:.25rem">${WEEKLY.map(([c, ic, l]) => `<span class="tag" style="background:#eef2ff;color:#3730a3">${ic} ${l} ${cnt(c)}</span>`).join('')}</div></div>
-    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行；点每一项可以催了、报完成、写备注。核对工时和 invoice 同时做，生成完 invoice 才出现发邮件。</div>
+      <div class="row" style="gap:.25rem">${WEEKLY.filter(([c]) => cnt(c)).map(([c, ic, l]) => `<span class="tag" style="background:#eef2ff;color:#3730a3">${ic} ${l} ${cnt(c)}</span>`).join('')}</div></div>
+    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行；点每一项可以催了、报完成、写备注。做完一项就变绿。核对工时和 invoice 同时做；核对完工时才出现发工资，生成完 invoice 才出现发邮件。</div>
     <div class="wklist">${rows.map(ts => {
       const late = ts.some(t => isLate(t)), done = ts.every(t => t.status !== 'open');
       const who = [...new Set(ts.map(t => t.assignee_name).filter(Boolean))].join('、');
       return `<div class="wkrow ${late ? 'late' : done ? 'ok' : ''}"><div class="nmw"><div class="nm">${esc(ts[0].partner_name)}</div><span class="muted" style="font-size:.74rem">${who ? '跟进：' + esc(who) : '未指定跟进人'}</span></div>
-        <div class="wps">${WEEKLY.map(([c]) => wkPill(pick(ts, c), c)).join('')}</div></div>`;
+        <div class="wps">${(() => { const has = {}; for (const [c] of WEEKLY) has[c] = !!pick(ts, c); return WEEKLY.map(([c]) => wkPill(pick(ts, c), c, has)).join(''); })()}</div></div>`;
     }).join('')}</div></div>`;
 }
 let WK_ID = 0;
@@ -1415,7 +1419,7 @@ function openRules() {
       <div style="min-width:0"><b>${esc(r.title)}</b> ${r.active ? '' : '<span class="tag" style="background:var(--g100);color:var(--g500)">已停用</span>'}</div>
       <button class="btn btn-outline btn-sm" onclick="openRule(${r.id})">✏ 修改</button>
     </div>
-    <div class="muted" style="margin-top:2px">${esc(D.categories[r.category] || '')} · ${r.category === 'invoice_email' ? '<b>生成完 invoice 后才出现</b>' : '每周' + (r.weekdays.length === 7 ? '每天' : r.weekdays.map(w => WD[w]).join('、')) + ' 生成'} · ${r.due_days ? r.due_days + ' 天内完成' : '当天完成'}${r.auto_roll ? '（没做完自动顺延）' : ''}
+    <div class="muted" style="margin-top:2px">${esc(D.categories[r.category] || '')} · ${r.after_cat ? `<b>「${esc((D.categories[r.after_cat] || r.after_cat).replace(/^\S+\s/, ''))}」做完后才出现</b>` : '每周' + (r.weekdays.length === 7 ? '每天' : r.weekdays.map(w => WD[w]).join('、')) + ' 生成'} · ${r.due_days ? r.due_days + ' 天内完成' : '当天完成'}${r.auto_roll ? '（没做完自动顺延）' : ''}
       · ${r.per_partner ? (r.partner_ids.length ? r.partner_ids.length + ' 个客户各一件' : '所有客户各一件（除已作废）') + (r.exclude_ids && r.exclude_ids.length ? `，去掉了 ${r.exclude_ids.length} 家` : '') : '一件'}
       · 跟进：${r.assignee_id ? esc(userName(r.assignee_id)) : '<b style="color:var(--red)">未指定</b>'}</div>
   </div>`).join('') : '<div class="empty">还没有固定任务</div>';
