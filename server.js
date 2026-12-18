@@ -10962,6 +10962,16 @@ try {
     });
   }
 } catch (e) { console.log('[followup] seq v5:', e.message); }
+// 提前做完了前一步 (例如下周一的核对工时今天就做完), 下一步以前是从今天开始的 → 挪到前一步那天, 留在那一周里
+try {
+  if (!db.prepare("SELECT 1 FROM app_settings WHERE key='followup_next_start_v6'").get()) {
+    db.prepare(`UPDATE followup_tasks SET start_date=(SELECT p.start_date FROM followup_tasks p WHERE p.id=followup_tasks.parent_id),
+        due_date=MAX(due_date, (SELECT p.start_date FROM followup_tasks p WHERE p.id=followup_tasks.parent_id))
+      WHERE status='open' AND rule_id IS NOT NULL AND parent_id IS NOT NULL AND category IN ('verify_hours','invoice','invoice_email','payroll')
+        AND start_date < (SELECT p.start_date FROM followup_tasks p WHERE p.id=followup_tasks.parent_id)`).run();
+    db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_next_start_v6', '1')").run();
+  }
+} catch (e) { console.log('[followup] next start v6:', e.message); }
 // 总监 (admin + 所有修改需要审批) 和真正的 admin / staff 能布置、改、确认; 其他能进这页的 (客服等运营) 只能跟进记录、报完成
 const _fuBoss = req => _calDirector(req) || ['admin', 'staff'].includes(req.userRole);
 // 修改、取消、去掉这家、删除: 只有总监 (director) 和 admin; staff 不能
@@ -11438,7 +11448,7 @@ app.post('/api/followup/:id/dispute', requireAdmin, (req, res) => {
   if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
   const t = db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(req.params.id);
   if (!t) return res.status(404).json({ error: '找不到这件事' });
-  if (!['verify_hours', 'invoice', 'invoice_email', 'payroll'].includes(t.category)) return res.status(400).json({ error: '核对工时、生成 invoice 以后才能提工时异议' });
+  if (!['timesheet', 'verify_hours', 'invoice', 'invoice_email', 'payroll'].includes(t.category)) return res.status(400).json({ error: '只有每周工时 / invoice 这几步能提工时异议' });
   const b = req.body || {}, note = String(b.note || '').trim().slice(0, 2000);
   if (!note) return res.status(400).json({ error: '写一下有什么异议' });
   const aid = parseInt(b.assignee_id, 10) || 0;
@@ -11735,9 +11745,11 @@ function _fuOnInvoiceDone(t, byName) {
     // 这家已经有一件开着的同类 (例如开 invoice 时自动生成的核对工时): 不重复生成
     if (t.partner_id && db.prepare("SELECT 1 FROM followup_tasks WHERE category=? AND partner_id=? AND status='open' AND start_date <= ?").get(r.category, t.partner_id, _fuToday())) continue;
     const today = _fuToday(), pname = t.partner_name || '';
+    // 提前做完了 (例如下周一那件今天就做完): 下一步也从那天开始, 留在那一周里
+    const start = t.start_date && t.start_date > today ? t.start_date : today;
     const aid = t.assignee_id || r.assignee_id || null;
-    const id = _fuInsert({ title: String(r.title).replace(/\{公司\}/g, pname || '客户').trim(), detail: r.detail || '', owner: r.owner || '', aid, priority: r.priority || 'normal', start: today,
-      due: _fuAddDays(today, Math.max(0, r.due_days | 0)), category: r.category, pid: t.partner_id, pname, employees: t.category === 'verify_hours' ? (t.employees || '[]') : '[]' },
+    const id = _fuInsert({ title: String(r.title).replace(/\{公司\}/g, pname || '客户').trim(), detail: r.detail || '', owner: r.owner || '', aid, priority: r.priority || 'normal', start,
+      due: _fuAddDays(start, Math.max(0, r.due_days | 0)), category: r.category, pid: t.partner_id, pname, employees: t.category === 'verify_hours' ? (t.employees || '[]') : '[]' },
       { name: byName || '系统' }, { rule_id: r.id, parent_id: t.id });
     _fuLog(id, 'create', `「${t.title}」完成了，接着${_FU_CATS[r.category] ? _FU_CATS[r.category].replace(/^\S+\s/, '') : '下一步'}`, null);
     made.push(id);

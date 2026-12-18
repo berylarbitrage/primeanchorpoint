@@ -722,7 +722,7 @@ function weeklyBox(list, day) {
   return `<div class="task" style="border-left-color:#1e40af">
     <div class="row" style="justify-content:space-between"><div class="t">📋 ${day && day !== D.today ? md(day) + ' ' : '本周'}工时 / invoice（${rows.length} 家）</div>
       <div class="row" style="gap:.25rem">${WEEKLY.filter(([c]) => cnt(c)).map(([c, ic, l]) => `<span class="tag" style="background:#eef2ff;color:#3730a3">${ic} ${l} ${cnt(c)}</span>`).join('')}</div></div>
-    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行，一步一步来：工时表 → 核对工时 → 生成 invoice → 发邮件 → 发工资。只显示现在这一步，右边直接点 催了 / 备注 / 完成；修改、取消、删除在「⋯」里；没做完第二天自动顺延。做完了变成小绿勾，下一步才出现。核对工时以后有工时异议，点「⚠ 工时异议」安排客服处理，不挡后面的步骤，工资照常按时发。</div>
+    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行，一步一步来：工时表 → 核对工时 → 生成 invoice → 发邮件 → 发工资。只显示现在这一步，右边直接点 催了 / 备注 / 完成；修改、取消、删除在「⋯」里；没做完第二天自动顺延。做完了变成小绿勾，下一步才出现。哪一步有工时异议，点「⚠ 工时异议」安排客服处理，不挡后面的步骤，工资照常按时发。</div>
     <div class="wklist">${rows.map(ts => {
       const late = ts.some(t => isLate(t)), done = ts.every(t => t.status !== 'open');
       const who = [...new Set(ts.map(t => t.assignee_name).filter(Boolean))].join('、');
@@ -1060,8 +1060,8 @@ async function quickNudge(id, btn, note) {
     toast('已记下：' + (note || '又催了一次')); await load();
   } finally { btn.disabled = false; }
 }
-// ── 工时异议: 核对工时、生成 invoice 以后都能提; 单独一件交给客服, 不挡后面的步骤 (工资照常按时发) ──
-const DSP_FROM = ['verify_hours', 'invoice', 'invoice_email', 'payroll'];
+// ── 工时异议: 每周工时 / invoice 每一步都能提; 单独一件交给客服, 不挡后面的步骤 (工资照常按时发) ──
+const DSP_FROM = ['timesheet', 'verify_hours', 'invoice', 'invoice_email', 'payroll'];
 const openDsps = t => D.tasks.filter(x => x.category === 'hours_dispute' && x.status === 'open' && x.id !== t.id && (t.partner_id ? x.partner_id === t.partner_id : x.partner_name === t.partner_name));
 function dspBanner(t) {
   if (!['payroll', 'invoice', 'invoice_email'].includes(t.category) || t.status !== 'open' || !(t.partner_id || t.partner_name)) return '';
