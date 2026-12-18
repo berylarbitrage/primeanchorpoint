@@ -627,7 +627,7 @@ function renderStats() {
 // ── 日历: 截止日显示工作; 同一类型的固定任务 (每个客户一件) 合成一条「× N」, 颜色按最急的那件 ──
 // 取现金: 从开始那天到今天 (或约好的那天) 每天都显示在日历上
 // ── 每周工时 / invoice: 催工时表、核对工时、生成 invoice、发邮件 按公司放在一行 ──
-const WEEKLY = [['timesheet', '📋', '工时表 / 卸柜'], ['verify_hours', '🔍', '核对工时'], ['payroll', '💰', '发工资'], ['invoice', '🧾', '生成 invoice'], ['invoice_email', '📧', '发邮件']];
+const WEEKLY = [['timesheet', '📋', '工时表 / 卸柜'], ['verify_hours', '🔍', '核对工时'], ['invoice', '🧾', '生成 invoice'], ['invoice_email', '📧', '发邮件'], ['payroll', '💰', '发工资']];
 // 工时表怎么来: 要去要 / 对方发来 / 我们自己生成
 const TS_SRC = { ask: ['要', '要去要（催对方交）'], send: ['对方发', '对方自己发来'], make: ['我们做', '我们自己生成'] };
 const srcTag = k => TS_SRC[k] ? `<span class="src src-${k}">${TS_SRC[k][0]}</span>` : '';
@@ -658,7 +658,7 @@ function weeklyBox(list, day) {
   return `<div class="task" style="border-left-color:#1e40af">
     <div class="row" style="justify-content:space-between"><div class="t">📋 ${day && day !== D.today ? md(day) + ' ' : '本周'}工时 / invoice（${rows.length} 家）</div>
       <div class="row" style="gap:.25rem">${WEEKLY.filter(([c]) => cnt(c)).map(([c, ic, l]) => `<span class="tag" style="background:#eef2ff;color:#3730a3">${ic} ${l} ${cnt(c)}</span>`).join('')}</div></div>
-    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行，一步一步来：工时表 → 核对工时 → 发工资 → 生成 invoice → 发邮件。只显示现在这一步，点它可以催了、报完成、写备注；做完了变成小绿勾，下一步才出现。</div>
+    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行，一步一步来：工时表 → 核对工时 → 生成 invoice → 发邮件 → 发工资。只显示现在这一步，点它可以催了、报完成、写备注；做完了变成小绿勾，下一步才出现。</div>
     <div class="wklist">${rows.map(ts => {
       const late = ts.some(t => isLate(t)), done = ts.every(t => t.status !== 'open');
       const who = [...new Set(ts.map(t => t.assignee_name).filter(Boolean))].join('、');
