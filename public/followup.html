@@ -1400,7 +1400,8 @@ function taskCard(t, slim = false) {
   if (t.status === 'open' && t.category !== 'client_needs' && !cash && !slim) acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ ${D.boss ? '完成' : '报完成'}</button>`);
   if (DSP_FROM.includes(t.category) && ['open', 'done', 'closed'].includes(t.status) && !slim) acts.push(`<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5" onclick="openDsp(${t.id})">⚠ 工时异议</button>`);
   // 设了自动顺延的 (每周工时 / invoice 那几步): 没做完第二天自动顺延, 不放顺延按钮
-  if (t.status === 'open' && !t.auto_roll && (D.boss || t.assignee_id === D.me)) acts.push(`<button class="btn btn-amber btn-sm" onclick="openLog(${t.id},'rollover')">⏭ 顺延</button>`);
+  // 纠正工时也没有顺延: 过了期就一直标逾期、亟待解决
+  if (t.status === 'open' && !t.auto_roll && t.category !== 'hours_dispute' && (D.boss || t.assignee_id === D.me)) acts.push(`<button class="btn btn-amber btn-sm" onclick="openLog(${t.id},'rollover')">⏭ 顺延</button>`);
   if (D.boss && t.status === 'done') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'close')">✅ 确认完成</button>`, `<button class="btn btn-red btn-sm" onclick="openLog(${t.id},'reopen')">↩ 退回继续跟</button>`);
   if (D.boss && ['closed', 'cancelled', 'missed'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openLog(${t.id},'reopen')">↩ 重新打开</button>`);
   if (D.boss) {
