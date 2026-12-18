@@ -11155,6 +11155,7 @@ function _fuGenerate(day = _fuToday(), only = '') {
   for (const r of _fuRules()) {
     if (!r.active || !r.weekdays.includes(dow)) continue;
     if (only && r.category !== only) continue;
+    if (r.category === 'invoice_email') continue;   // 发 invoice 邮件: 不按天生成, 生成完 invoice 才出现 (_fuOnInvoiceDone)
     if (r.replace_open && day <= _fuToday()) {
       for (const x of db.prepare(`SELECT id FROM followup_tasks WHERE rule_id=? AND status='open' AND start_date < ?`).all(r.id, day)) {
         db.prepare("UPDATE followup_tasks SET status='missed', closed_at=?, closed_by='系统' WHERE id=?").run(new Date().toISOString(), x.id);
@@ -11467,6 +11468,7 @@ app.post('/api/followup/:id/log', requireAdmin, (req, res) => {
   }
   _fuLog(t.id, kind, note, req, b.next_date);
   if (kind === 'done' || kind === 'close') { try { _fuOnTimesheetDone(t, req); } catch (e) { console.log('[followup] verify-hours:', e.message); } }
+  if (kind === 'done' || kind === 'close') { try { _fuOnInvoiceDone(t, _calName(req)); } catch (e) { console.log('[followup] invoice-email:', e.message); } }
   res.json({ success: true, child_id: childId });
 });
 // ── 自动生成「和员工核对工时」: 拿到工时表 (催工时表那件报完成) 或者开出 invoice 的时候 ──
@@ -11529,6 +11531,23 @@ function _fuVerifyHours(partner, src) {
   if (aid) _fuNotifyAssignee(id, ' 自动生成了', '系统');
   return id;
 }
+// 「生成 invoice」报完成 / 确认完成 (或系统看到开出了 invoice) → 这时才出现「发 invoice 邮件」。
+// 用「发 invoice 邮件」那条固定任务的设置 (标题、跟进人、几天内、自动顺延); 那条停用了就不生成
+function _fuOnInvoiceDone(t, byName) {
+  if (t.category !== 'invoice') return null;
+  if (db.prepare("SELECT 1 FROM followup_tasks WHERE parent_id=? AND category='invoice_email'").get(t.id)) return null;   // 已经生成过
+  const r = db.prepare("SELECT * FROM followup_rules WHERE category='invoice_email' ORDER BY active DESC, id LIMIT 1").get();
+  if (r && !r.active) return null;
+  const today = _fuToday(), pname = t.partner_name || '';
+  const title = r ? String(r.title).replace(/\{公司\}/g, pname || '客户').trim() : `发 ${pname || '客户'} 的 invoice 邮件`;
+  const aid = t.assignee_id || (r && r.assignee_id) || null;
+  const id = _fuInsert({ title, detail: (r && r.detail) || '', owner: (r && r.owner) || '', aid, priority: (r && r.priority) || 'normal', start: today,
+    due: _fuAddDays(today, Math.max(0, (r && r.due_days) | 0)), category: 'invoice_email', pid: t.partner_id, pname, employees: '[]' },
+    { name: byName || '系统' }, { rule_id: r ? r.id : null, parent_id: t.id });
+  _fuLog(id, 'create', `「${t.title}」完成了，接着发邮件`, null);
+  if (aid) _fuNotifyAssignee(id, ' invoice 生成好了，', '系统');
+  return id;
+}
 // 催工时表那件报完成 / 确认完成 = 工时表拿到了
 function _fuOnTimesheetDone(t, req) {
   if (t.category !== 'timesheet' || !_fuAuto().verify_on_timesheet) return;
@@ -11566,9 +11585,10 @@ function _fuScanInvoices() {
     // 这个客户还开着的「生成 invoice」: 开出来了 → 自动报完成 (等总监确认), 接着发邮件
     try {
       const pm = _fuMatchPartner(inv.company_name);
-      if (pm) for (const x of db.prepare("SELECT id FROM followup_tasks WHERE category='invoice' AND status='open' AND partner_id=?").all(pm.id)) {
+      if (pm) for (const x of db.prepare("SELECT * FROM followup_tasks WHERE category='invoice' AND status='open' AND partner_id=?").all(pm.id)) {
         db.prepare("UPDATE followup_tasks SET status='done', done_at=?, done_by='系统' WHERE id=?").run(new Date().toISOString(), x.id);
         _fuLog(x.id, 'done', `系统看到开出了 invoice #${inv.invoice_number}`, null);
+        _fuOnInvoiceDone(x, '系统');
       }
     } catch (e) { console.log('[followup] invoice done:', e.message); }
     db.prepare('INSERT OR IGNORE INTO followup_invoice_seen (invoice_id, task_id) VALUES (?,?)').run(inv.id, taskId);

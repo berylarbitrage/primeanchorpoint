@@ -1301,7 +1301,7 @@ function openRules() {
       <div style="min-width:0"><b>${esc(r.title)}</b> ${r.active ? '' : '<span class="tag" style="background:var(--g100);color:var(--g500)">已停用</span>'}</div>
       <button class="btn btn-outline btn-sm" onclick="openRule(${r.id})">✏ 修改</button>
     </div>
-    <div class="muted" style="margin-top:2px">${esc(D.categories[r.category] || '')} · 每周${r.weekdays.length === 7 ? '每天' : r.weekdays.map(w => WD[w]).join('、')} 生成 · ${r.due_days ? r.due_days + ' 天内完成' : '当天完成'}${r.auto_roll ? '（没做完自动顺延）' : ''}
+    <div class="muted" style="margin-top:2px">${esc(D.categories[r.category] || '')} · ${r.category === 'invoice_email' ? '<b>生成完 invoice 后才出现</b>' : '每周' + (r.weekdays.length === 7 ? '每天' : r.weekdays.map(w => WD[w]).join('、')) + ' 生成'} · ${r.due_days ? r.due_days + ' 天内完成' : '当天完成'}${r.auto_roll ? '（没做完自动顺延）' : ''}
       · ${r.per_partner ? (r.partner_ids.length ? r.partner_ids.length + ' 个客户各一件' : '所有客户各一件（除已作废）') + (r.exclude_ids && r.exclude_ids.length ? `，去掉了 ${r.exclude_ids.length} 家` : '') : '一件'}
       · 跟进：${r.assignee_id ? esc(userName(r.assignee_id)) : '<b style="color:var(--red)">未指定</b>'}</div>
   </div>`).join('') : '<div class="empty">还没有固定任务</div>';
