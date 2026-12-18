@@ -1260,6 +1260,7 @@ function _bsEmpBlocksHtml(box) {
         ${blocks.length > 1 ? `<a onclick="bsEmpBlockDel(${box.id},${b})" title="去掉这家公司和它的发票" style="flex:0 0 auto;color:#dc2626;cursor:pointer;font-weight:700;padding:0 .2rem">✕</a>` : ''}
       </div>
       <input type="text" class="bs-bx-emp-name" placeholder="在这家公司干活的员工姓名（多个用逗号隔开）" value="${esc(blk.who)}" onchange="bsEmpBlockSet(${box.id},${b},'who',this.value)" style="width:100%;box-sizing:border-box;${inp};margin-bottom:.35rem">
+      <div class="bs-emp-pick"></div>
       ${blk.idx.map(i => _bsInvRowHtml(box, items[i], i, items.length > 1, blk.idx.length > 1)).join('')}
       <button type="button" onclick="bsEmpBlockInvAdd(${box.id},${b})" style="font-size:.72rem;padding:.15rem .5rem;border:1px dashed #059669;background:#f0fdf4;color:#047857;border-radius:6px;cursor:pointer">＋ 这家公司再加一张发票</button>
     </div>`).join('');
@@ -1335,6 +1336,7 @@ async function _bsAnnCheckRun(boxId) {
   if (box.id !== _annOpenId) return;
   _bsInvAutoFill(box, mode);
   _bsWrPickRender(box);
+  _bsEmpPickRender(box);
   el.innerHTML = _bsAnnCheckHtml(box, items, mode);
   _bsAutoSameCompanyNote(box, items);
   // 只认金额的木板客户 (48): 发票金额查回来后才知道对不对得上, 备注框提示和行内徽章跟着刷新
@@ -1357,6 +1359,35 @@ function _bsWrPickRender(box) {
     el.innerHTML = `<select class="bs-bx-wr-who" title="选这笔退回的是发票上哪个人的工资" onchange="bsWrPick(${box.id},${i},this.value)" style="width:100%;box-sizing:border-box;padding:.3rem .4rem;border:1px solid ${cur ? 'var(--gray-200)' : '#f59e0b'};border-radius:6px;font-size:.8rem;background:#fff">
       <option value="">— 选退回的是谁的工资（发票上 ${ws.length} 人）—</option>${opts}</select>`;
   });
+}
+// 公司员工: 这家公司下面填的发票号查到后, 姓名框下面出一个下拉, 列出发票上的人, 直接选名字
+function _bsEmpPickRender(box) {
+  if (_bsPayeeKind(box) !== 'employee' || !_bsIsEmp(box.payee)) return;
+  const items = _bsEmpItems(box);
+  const els = document.querySelectorAll(`.bs-box-item[data-id="${box.id}"] .bs-emp-block`);
+  _bsEmpBlocks(items).forEach((blk, b) => {
+    const el = els[b] && els[b].querySelector('.bs-emp-pick');
+    if (!el) return;
+    const ws = new Map();
+    blk.idx.forEach(i => {
+      const info = _bsInvCheckCache[String(items[i].inv || '').trim().toUpperCase()];
+      if (info && info.found && Array.isArray(info.workers)) info.workers.forEach(w => { const k = _bsCashKey(w.name); if (k && !ws.has(k)) ws.set(k, w); });
+    });
+    if (!ws.size) { el.innerHTML = ''; return; }
+    const cur = String(blk.who || '').split(/[,，、;；]/).map(x => _bsCashKey(x.trim())).filter(Boolean);
+    const one = cur.length === 1 ? cur[0] : '';
+    const opts = [...ws.values()].sort((a, c) => a.name.localeCompare(c.name)).map(w => `<option value="${esc(w.name)}"${one && _bsCashKey(w.name) === one ? ' selected' : ''}>${esc(w.name)} — ${money(w.amt)}</option>`).join('');
+    el.innerHTML = `<select class="bs-bx-emp-pick" title="从发票上的人里选" onchange="bsEmpPick(${box.id},${b},this.value)" style="width:100%;box-sizing:border-box;padding:.3rem .4rem;border:1px solid ${cur.length ? 'var(--gray-200)' : '#f59e0b'};border-radius:6px;font-size:.8rem;background:#fff;margin:-.15rem 0 .35rem">
+      <option value="">— 从发票上选名字（${ws.size} 人）—</option>${opts}</select>`;
+  });
+}
+function bsEmpPick(boxId, b, name) {
+  if (!name) return;
+  const els = document.querySelectorAll(`.bs-box-item[data-id="${boxId}"] .bs-emp-block`);
+  const inp = els[b] && els[b].querySelector('.bs-bx-emp-name'); if (inp) inp.value = name;
+  const sel = els[b] && els[b].querySelector('.bs-bx-emp-pick'); if (sel) sel.style.borderColor = 'var(--gray-200)';
+  bsEmpBlockSet(boxId, b, 'who', name);
+  _bsAnnCheckSchedule(boxId);   // 选了人 → 他的工资 / 核对结果跟着刷新
 }
 function bsWrPick(boxId, idx, name) {
   const box = _bsBoxList.find(b => b.id === boxId); if (!box) return;
