@@ -10970,7 +10970,7 @@ const _FU_KINDS = { nudge: '已催促', check: '已检查', note: '备注', done
   rollover: '顺延', keep: '不顺延', answer: '客户回复', missed: '没做到', cash: '取现金' };
 const _FU_PRI = { high: '紧急', normal: '普通', low: '不急' };
 const _FU_FOLLOW = ['nudge', 'check', 'note', 'done', 'answer', 'cash'];
-const _FU_CATS = { timesheet: '📋 催工时表 / 卸柜表', verify_hours: '🔍 和员工核对工时', invoice: '🧾 生成 invoice', invoice_email: '📧 发 invoice 邮件', payroll: '💰 给员工发工资', cash: '💵 取现金', client_needs: '🙋 问客户要不要人', recruit: '📢 客服招人', other: '📌 其他' };
+const _FU_CATS = { timesheet: '📋 催工时表 / 卸柜表', verify_hours: '🔍 和员工核对工时', invoice: '🧾 生成 invoice', invoice_email: '📧 发 invoice 邮件', payroll: '💰 给员工发工资', hours_dispute: '⚠ 工时异议', cash: '💵 取现金', client_needs: '🙋 问客户要不要人', recruit: '📢 客服招人', other: '📌 其他' };
 // 取现金: ① 先确定能不能取 → ② 能取了会计确定金额 → ③ 去取现金 → ④ 发工资, 发完才算结束
 const _FU_CASH = { check: '① 问能不能取现金', amount: '② 等会计确定金额', confirm: '③ 问能不能取这么多', schedule: '④ 约取现金时间', withdraw: '⑤ 去取现金', pay: '⑥ 跟发工资' };
 const _fuCashStage = t => (t.cash_stage && _FU_CASH[t.cash_stage]) ? t.cash_stage : 'check';
@@ -11430,6 +11430,34 @@ app.delete('/api/followup/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM followup_tasks WHERE id=?').run(req.params.id);
   res.json({ success: true });
 });
+// 工时有异议: 核对工时、生成 invoice 之后 (发邮件、发工资) 都能提。单独生成一件「工时异议」交给客服处理,
+// 不挡住后面的步骤 —— 异议没处理完, 工资也照常按时发
+app.post('/api/followup/:id/dispute', requireAdmin, (req, res) => {
+  if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
+  const t = db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(req.params.id);
+  if (!t) return res.status(404).json({ error: '找不到这件事' });
+  if (!['verify_hours', 'invoice', 'invoice_email', 'payroll'].includes(t.category)) return res.status(400).json({ error: '核对工时、生成 invoice 以后才能提工时异议' });
+  const b = req.body || {}, note = String(b.note || '').trim().slice(0, 2000);
+  if (!note) return res.status(400).json({ error: '写一下有什么异议' });
+  const aid = parseInt(b.assignee_id, 10) || 0;
+  const u = _fuUsers().find(x => x.id === aid);
+  if (!u) return res.status(400).json({ error: '选一个客服去处理' });
+  const today = _fuToday(), due = _calDate(b.due) && _calDate(b.due) >= today ? _calDate(b.due) : _fuAddDays(today, 1);
+  let emps = []; try { emps = JSON.parse(t.employees || '[]'); } catch (e) {}
+  const want = new Set((Array.isArray(b.emp_ids) ? b.emp_ids : []).map(Number));
+  const picked = emps.filter(e => want.has(Number(e.id)));
+  const extra = String(b.workers || '').split(/[,，、\n]+/).map(s => s.trim()).filter(Boolean).slice(0, 30)
+    .filter(n => !picked.some(e => e.name.toLowerCase() === n.toLowerCase())).map(n => ({ id: null, name: n.slice(0, 60) }));
+  const all = [...picked, ...extra], who = all.map(e => e.name).join('、');
+  const pname = t.partner_name || '', by = _calName(req);
+  const id = _fuInsert({ title: `处理 ${pname || '客户'} 工时异议${who ? '：' + who : ''}`.slice(0, 200),
+    detail: `${note}\n\n（${by} 在「${t.title}」提出）`.slice(0, 4000), owner: '', aid, priority: 'high', start: today, due,
+    category: 'hours_dispute', pid: t.partner_id, pname, employees: JSON.stringify(all) }, { id: req.userId || null, name: by }, { parent_id: t.id });
+  _fuLog(id, 'create', `${by} 提出工时异议，安排 ${u.name} 处理`, req);
+  _fuLog(t.id, 'note', `提出工时异议${who ? '（' + who + '）' : ''}：${note}，安排 ${u.name} 处理`, req);
+  _fuNotifyAssignee(id, ' 安排了', by);
+  res.json({ success: true, id });
+});
 // 发工资顺延: 加工人 / 记这个工人同不同意顺延 (不同意要填改成多少) / 去掉手动加错的工人
 app.post('/api/followup/:id/delay', requireAdmin, (req, res) => {
   if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
@@ -11714,8 +11742,11 @@ function _fuOnInvoiceDone(t, byName) {
     if (r.category === 'invoice' && t.partner_id) {
       let inv = null;
       try {
-        inv = db.prepare(`SELECT i.invoice_number, i.company_name FROM followup_invoice_seen s JOIN invoices i ON i.id=s.invoice_id
-          WHERE s.seen_at >= datetime('now','-7 days') ORDER BY s.seen_at DESC`).all().find(x => { const m = _fuMatchPartner(x.company_name); return m && m.id === t.partner_id; });
+        // 这一轮开始以后 (第一步开始那天起) 开的才算; 草稿、作废的不算
+        let since = t.start_date || today, cur = t;
+        for (let i = 0; i < 8 && cur && cur.parent_id; i++) { cur = db.prepare('SELECT id, parent_id, start_date FROM followup_tasks WHERE id=?').get(cur.parent_id); if (cur && cur.start_date && cur.start_date < since) since = cur.start_date; }
+        inv = db.prepare(`SELECT invoice_number, company_name FROM invoices WHERE COALESCE(status,'') != 'draft' AND COALESCE(abolished,0)=0
+          AND date(created_at) >= ? ORDER BY id DESC`).all(since).find(x => { const m = _fuMatchPartner(x.company_name); return m && m.id === t.partner_id; });
       } catch (e) {}
       if (inv) {
         db.prepare("UPDATE followup_tasks SET status='done', done_at=?, done_by='系统' WHERE id=?").run(new Date().toISOString(), id);
