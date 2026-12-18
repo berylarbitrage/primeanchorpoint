@@ -132,6 +132,8 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .rule.off{opacity:.55}
 /* 宽屏: 一行放得下 — 公司名、负责人、催的情况、按钮都在同一行 */
 @media (max-width:640px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.day{min-height:56px;padding:2px}.chip{font-size:0;height:5px;padding:0;margin-top:2px}.dn{font-size:.68rem}.dots{display:none}.cats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .step .nc{font-size:.68rem;background:#fff7ed;color:#c2410c;border-radius:8px;padding:0 .25rem;margin-left:.15rem}
+  .cashnow{font-size:.8rem;margin-top:4px;color:#92400e}
 </style>
 </head>
 <body>
@@ -776,12 +778,20 @@ function needsBox(list) {
 const CASH_STEPS = [['check', '能不能取'], ['amount', '会计定金额'], ['confirm', '能取这么多吗'], ['schedule', '约时间'], ['withdraw', '取现金'], ['pay', '发工资']];
 const whenTxt = w => w ? md(w.slice(0, 10)) + (w.length > 10 ? ' ' + w.slice(11, 16) : '') : '';
 const money = n => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// 每一步催了几次: 「📣 催了」记的备注开头带上当时那一步 【约时间】
+const cashNudges = (t, k) => { const l = (CASH_STEPS.find(x => x[0] === k) || [])[1]; return t.logs.filter(x => x.kind === 'nudge' && String(x.note || '').startsWith('【' + l + '】')); };
+function cashNow(t) {
+  if (t.status !== 'open') return '';
+  const l = (CASH_STEPS.find(x => x[0] === t.cash_stage) || [])[1] || '', ns = cashNudges(t, t.cash_stage), last = ns[ns.length - 1];
+  return `<div class="cashnow">现在这一步「<b>${esc(l)}</b>」：${last ? `已催 <b>${ns.length}</b> 次 · 最后 ${md(last.day)} ${esc(timeOf(last))}（${ago(logTime(last))}）` : '<span class="muted">还没催</span>'}</div>`;
+}
 function cashSteps(t) {
   const fin = ['done', 'closed'].includes(t.status), cur = CASH_STEPS.findIndex(x => x[0] === t.cash_stage);
   return `<div class="steps">${CASH_STEPS.map(([k, l], i) => {
     const st = fin || i < cur ? 'ok' : i === cur && t.status === 'open' ? 'now' : '';
     const val = k === 'amount' && t.cash_amount ? ' ' + money(t.cash_amount) : k === 'schedule' && t.cash_when ? ' ' + whenTxt(t.cash_when) : k === 'withdraw' && t.cash_withdrawn ? ' ' + money(t.cash_withdrawn) : '';
-    return `<span class="step ${st}">${st === 'ok' ? '✓' : i + 1} ${l}${val}</span>`;
+    const n = cashNudges(t, k).length;
+    return `<span class="step ${st}">${st === 'ok' ? '✓' : i + 1} ${l}${val}${n ? ` <span class="nc" title="这一步催了 ${n} 次">📣${n}</span>` : ''}</span>`;
   }).join('<span class="arr">›</span>')}${t.status === 'open' && t.cash_next && t.cash_next >= D.today && t.cash_stage !== 'pay' ? `<span class="step" style="background:#fef3c7;color:#92400e">⏰ 下次 ${md(t.cash_next)} 再问</span>` : ''}${fin ? '<span class="step ok">' + (t.status === 'done' ? '⏳ 发完，等总监确认' : '✅ 发工资结束') + '</span>' : ''}</div>`;
 }
 let CASH = null;
@@ -1049,7 +1059,12 @@ function taskCard(t) {
     if (t.cash_stage === 'pay') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ 发工资结束</button>`);
   }
   if (t.status === 'open' && t.category === 'client_needs') acts.push(`<button class="btn btn-teal btn-sm" onclick="openAns(${t.id},'yes')">🙋 要人</button>`, `<button class="btn btn-outline btn-sm" onclick="quickNo(${t.id})">🙅 不要</button>`, `<button class="btn btn-amber btn-sm" onclick="quickNudge(${t.id}, this)">📣 催了</button>`);
-  if (['open', 'done'].includes(t.status)) acts.push(t.category === 'client_needs' ? `<button class="btn btn-outline btn-sm" onclick="openNote(${t.id})">📝 备注</button>` : `<button class="btn btn-blue btn-sm" onclick="openLog(${t.id},'follow')">📣 记录跟进</button>`);
+  if (cash && ['open', 'done'].includes(t.status)) {
+    // 取现金: 「催了」「备注」放外面, 催了自动记时间和是哪一步
+    const l = (CASH_STEPS.find(x => x[0] === t.cash_stage) || [])[1] || '', n = cashNudges(t, t.cash_stage).length, nn = t.logs.filter(x => x.kind !== 'create').length;
+    if (t.status === 'open') acts.push(`<button class="btn btn-amber btn-sm" title="催了（自动记时间，算在「${esc(l)}」这一步）" onclick="quickNudge(${t.id}, this, '【${esc(l)}】催了')">📣 催了${n ? ' ' + n : ''}</button>`);
+    acts.push(`<button class="btn btn-outline btn-sm" title="备注 / 历史记录" onclick="openNote(${t.id})">📝 备注${nn ? ' ' + nn : ''}</button>`);
+  } else if (['open', 'done'].includes(t.status)) acts.push(t.category === 'client_needs' ? `<button class="btn btn-outline btn-sm" onclick="openNote(${t.id})">📝 备注</button>` : `<button class="btn btn-blue btn-sm" onclick="openLog(${t.id},'follow')">📣 记录跟进</button>`);
   if (t.status === 'open' && t.category !== 'client_needs' && !cash) acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ ${D.boss ? '完成' : '报完成'}</button>`);
   if (t.status === 'open' && (D.boss || t.assignee_id === D.me)) acts.push(`<button class="btn btn-amber btn-sm" onclick="openLog(${t.id},'rollover')">⏭ 顺延</button>`);
   if (D.boss && t.status === 'done') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'close')">✅ 确认完成</button>`, `<button class="btn btn-red btn-sm" onclick="openLog(${t.id},'reopen')">↩ 退回继续跟</button>`);
@@ -1070,13 +1085,13 @@ function taskCard(t) {
       <div class="row" style="justify-content:flex-end;gap:.25rem">${catTag(t)}${pri ? `<span class="tag" style="background:${pri[2]};color:${pri[1]}">${pri[0]}</span>` : ''}${statusTag(t)}</div>
     </div>
     <div class="meta">${meta}</div>
-    ${t.category === 'cash' ? cashSteps(t) : ''}
+    ${t.category === 'cash' ? cashSteps(t) + cashNow(t) : ''}
     ${t.category === 'recruit' && !D.acct ? `<div style="margin-top:5px">${refChip(t)}</div>` : ''}
     ${t.employees && t.employees.length ? `<div class="emps">${t.employees.map(e => `<span class="emp">👤 ${esc(e.name)}</span>`).join('')}</div>` : ''}
     ${t.recruit_jobs && t.recruit_jobs.length ? `<div class="emps">${t.recruit_jobs.map(j => `<a class="emp" style="background:#ffedd5;color:#9a3412;text-decoration:none" href="/recruit" target="_blank">📢 ${esc(j.position)} #${j.id}</a>`).join('')}</div>` : ''}
     ${t.detail ? `<div style="font-size:.82rem;margin-top:4px;white-space:pre-wrap">${esc(t.detail)}</div>` : ''}
     <div class="last">${touched} ${lf ? `上次跟进 <b>${md(lf.day)}</b> ${esc(lf.by)}：${esc(lf.note || KIND[lf.kind])}${lf.next_date ? ` <span class="muted">（下次跟进 ${md(lf.next_date)}）</span>` : ''}` : '<span class="muted">还没有跟进记录</span>'}</div>
-    <div class="row acts">${acts.join('')}${logs.length ? `<button class="btn btn-outline btn-sm" onclick="this.closest('.task').querySelector('.logs').classList.toggle('show')">🕘 记录 ${logs.length}</button>` : ''}</div>
+    <div class="row acts">${acts.join('')}${logs.length && t.category !== 'cash' ? `<button class="btn btn-outline btn-sm" onclick="this.closest('.task').querySelector('.logs').classList.toggle('show')">🕘 记录 ${logs.length}</button>` : ''}</div>
     <div class="logs">${logs.map(l => `<div class="log"><b>${esc(KIND[l.kind] || l.kind)}</b> ${md(l.day)} ${esc(timeOf(l))} · ${esc(l.by_name)}${l.note ? '：' + esc(l.note) : ''}${l.next_date ? ` <span class="muted">（下次跟进 ${md(l.next_date)}）</span>` : ''}</div>`).join('')}</div>
   </div>`;
 }
