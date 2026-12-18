@@ -109,6 +109,9 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .modal{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:50}
 #cfmModal{z-index:60}
 #wkModal{z-index:45}
+.wp-dsp{background:#fee2e2;color:#b91c1c;border-color:#fca5a5;font-weight:600}
+.dspnote{margin-top:6px;border:1px solid #fecaca;background:#fef2f2;color:#991b1b;border-radius:8px;padding:.35rem .6rem;font-size:.82rem}
+#dspEmps label{display:inline-flex;align-items:center;gap:.25rem;margin:.15rem .6rem .15rem 0;font-size:.85rem}#dspEmps input{width:auto}
 .dly{margin-top:6px;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;padding:.45rem .6rem;font-size:.83rem}
 .dly .hd{font-weight:700;color:#92400e}
 .dly .w{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;padding:.25rem 0;border-top:1px dashed #fde68a}
@@ -312,6 +315,27 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
   <div class="card" style="max-width:760px;padding:.6rem">
     <div id="wkBody"></div>
     <div class="row" style="justify-content:flex-end;margin-top:.4rem"><button class="btn btn-outline" onclick="closeM('wkModal')">关闭</button></div>
+  </div>
+</div>
+
+<!-- 工时异议: 安排客服处理 (不挡后面的步骤, 工资照常发) -->
+<div class="modal" id="dspModal" onclick="if(event.target===this)closeM('dspModal')">
+  <div class="card" style="max-width:520px">
+    <div style="font-weight:800;font-size:1.05rem">⚠ 工时异议</div>
+    <div class="muted" style="margin-top:.3rem" id="dspSub"></div>
+    <label style="display:block;margin-top:.6rem;font-size:.85rem;font-weight:600">哪些工人（可不选）</label>
+    <div id="dspEmps"></div>
+    <input id="dspMore" placeholder="名单里没有的，写名字（多个用逗号隔开）" style="margin-top:.3rem">
+    <label style="display:block;margin-top:.5rem;font-size:.85rem;font-weight:600">有什么异议</label>
+    <textarea id="dspNote" rows="3" placeholder="例如 Maria 说周三做了 10 小时，表上只有 8 小时"></textarea>
+    <div class="row" style="gap:.5rem;margin-top:.5rem">
+      <div style="flex:1"><label style="display:block;font-size:.85rem;font-weight:600">安排谁处理（客服）</label><select id="dspWho"></select></div>
+      <div><label style="display:block;font-size:.85rem;font-weight:600">几号前处理完</label><input id="dspDue" type="date"></div>
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:.8rem">
+      <button class="btn btn-outline" onclick="closeM('dspModal')">取消</button>
+      <button class="btn btn-red" onclick="saveDsp(this)">安排处理</button>
+    </div>
   </div>
 </div>
 
@@ -559,7 +583,7 @@ let EDIT_ID = null, LOG = null, ANS = null, RULE_ID = null, CAT = 'other', TITLE
 const KIND = { nudge: '📣 已催促', check: '🔍 已检查', note: '📝 备注', done: '✔ 报完成', close: '✅ 确认完成', reopen: '↩ 退回继续跟', edit: '✏ 修改', create: '📌 布置', cancel: '✗ 取消',
   rollover: '⏭ 顺延', keep: '⏸ 不顺延', answer: '🙋 客户回复', missed: '✗ 没做到', cash: '💵 取现金' };
 const PRI = { high: ['🔴 紧急', '#991b1b', '#fee2e2'], normal: null, low: ['不急', '#4b5563', '#f3f4f6'] };
-const CAT_COLOR = { timesheet: ['#1e40af', '#dbeafe'], verify_hours: ['#6b21a8', '#f3e8ff'], invoice: ['#155e75', '#cffafe'], invoice_email: ['#3730a3', '#e0e7ff'], payroll: ['#166534', '#dcfce7'], cash: ['#854d0e', '#fef9c3'], client_needs: ['#0f766e', '#ccfbf1'], recruit: ['#9a3412', '#ffedd5'], other: ['#374151', '#f3f4f6'] };
+const CAT_COLOR = { timesheet: ['#1e40af', '#dbeafe'], verify_hours: ['#6b21a8', '#f3e8ff'], invoice: ['#155e75', '#cffafe'], invoice_email: ['#3730a3', '#e0e7ff'], payroll: ['#166534', '#dcfce7'], hours_dispute: ['#b91c1c', '#fee2e2'], cash: ['#854d0e', '#fef9c3'], client_needs: ['#0f766e', '#ccfbf1'], recruit: ['#9a3412', '#ffedd5'], other: ['#374151', '#f3f4f6'] };
 // 布置时选类型, 自动填标题 / 说明 / 截止
 const CAT_TPL = {
   timesheet: { title: p => `催 ${p || '客户'} 交上周工时表 + 卸柜数据`, detail: '', due: () => nextDow(2) },
@@ -567,6 +591,7 @@ const CAT_TPL = {
   invoice: { title: p => `生成 ${p || '客户'} 的 invoice`, detail: '', due: () => D.today },
   invoice_email: { title: p => `发 ${p || '客户'} 的 invoice 邮件`, detail: '', due: () => D.today },
   payroll: { title: p => `给${p ? ' ' + p + ' ' : ''}员工发工资`, detail: '确认工资都发到员工手上（Gusto / 现金），有问题的记下来。', due: () => nextDow(5) },
+  hours_dispute: { title: p => `处理 ${p || '客户'} 工时异议`, detail: '', due: () => addDays(D.today, 1) },
   cash: { title: p => `取现金发工资${p ? '（' + p + '）' : ''}`, detail: '', due: () => nextDow(5) },
   client_needs: { title: p => `问 ${p || '客户'} 还要人吗？要什么人？`, detail: '问客户这几天还要不要人、要什么人（岗位 / 人数 / 哪天到）。要人就交给客服去招。', due: () => D.today },
   recruit: { title: p => `给 ${p || '客户'} 招人：`, detail: '', due: () => addDays(D.today, 1) },
@@ -654,7 +679,7 @@ const WEEKLY = [['timesheet', '📋', '工时表 / 卸柜'], ['verify_hours', '�
 // 工时表怎么来: 要去要 / 对方发来 / 我们自己生成
 const TS_SRC = { ask: ['要', '要去要（催对方交）'], send: ['对方发', '对方自己发来'], make: ['我们做', '我们自己生成'] };
 const srcTag = k => TS_SRC[k] ? `<span class="src src-${k}">${TS_SRC[k][0]}</span>` : '';
-const isWk = t => WEEKLY.some(w => w[0] === t.category) && !!(t.partner_id || t.partner_name);
+const isWk = t => (WEEKLY.some(w => w[0] === t.category) || t.category === 'hours_dispute') && !!(t.partner_id || t.partner_name);
 const wkKey = t => t.partner_id ? 'p' + t.partner_id : 'n' + t.partner_name;
 function wkPill(t, cat) {
   const [, ic, lbl] = WEEKLY.find(w => w[0] === cat);
@@ -682,12 +707,14 @@ function weeklyBox(list, day) {
   return `<div class="task" style="border-left-color:#1e40af">
     <div class="row" style="justify-content:space-between"><div class="t">📋 ${day && day !== D.today ? md(day) + ' ' : '本周'}工时 / invoice（${rows.length} 家）</div>
       <div class="row" style="gap:.25rem">${WEEKLY.filter(([c]) => cnt(c)).map(([c, ic, l]) => `<span class="tag" style="background:#eef2ff;color:#3730a3">${ic} ${l} ${cnt(c)}</span>`).join('')}</div></div>
-    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行，一步一步来：工时表 → 核对工时 → 生成 invoice → 发邮件 → 发工资。只显示现在这一步，点它可以催了、报完成、写备注；做完了变成小绿勾，下一步才出现。</div>
+    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行，一步一步来：工时表 → 核对工时 → 生成 invoice → 发邮件 → 发工资。只显示现在这一步，点它可以催了、报完成、写备注；做完了变成小绿勾，下一步才出现。核对工时以后有工时异议，点那一步里的「⚠ 工时异议」安排客服处理，不挡后面的步骤，工资照常按时发。</div>
     <div class="wklist">${rows.map(ts => {
       const late = ts.some(t => isLate(t)), done = ts.every(t => t.status !== 'open');
       const who = [...new Set(ts.map(t => t.assignee_name).filter(Boolean))].join('、');
       return `<div class="wkrow ${late ? 'late' : done ? 'ok' : ''}"><div class="nmw"><div class="nm">${esc(ts[0].partner_name)}</div><span class="muted" style="font-size:.74rem">${who ? '跟进：' + esc(who) : '未指定跟进人'}</span></div>
-        <div class="wps">${WEEKLY.map(([c]) => wkPill(pick(ts, c), c)).join('')}</div></div>`;
+        <div class="wps">${WEEKLY.map(([c]) => wkPill(pick(ts, c), c)).join('')}${ts.filter(t => t.category === 'hours_dispute').map(t => t.status === 'open'
+          ? `<button class="wp wp-dsp" title="${esc(t.title)}${t.assignee_name ? ' · 处理：' + esc(t.assignee_name) : ''}" onclick="openWk(${t.id})">⚠ 工时异议${t.employees.length ? '（' + esc(t.employees.map(e => e.name).join('、')) + '）' : ''} · ${esc(t.assignee_name || '处理中')}</button>`
+          : `<button class="wp wp-done wp-mini" title="${esc(t.title)}" onclick="openWk(${t.id})">✓ 异议处理了</button>`).join('')}</div></div>`;
     }).join('')}</div></div>`;
 }
 let WK_ID = 0;
@@ -1015,6 +1042,37 @@ async function quickNudge(id, btn, note) {
     toast('已记下：' + (note || '又催了一次')); await load();
   } finally { btn.disabled = false; }
 }
+// ── 工时异议: 核对工时、生成 invoice 以后都能提; 单独一件交给客服, 不挡后面的步骤 (工资照常按时发) ──
+const DSP_FROM = ['verify_hours', 'invoice', 'invoice_email', 'payroll'];
+const openDsps = t => D.tasks.filter(x => x.category === 'hours_dispute' && x.status === 'open' && x.id !== t.id && (t.partner_id ? x.partner_id === t.partner_id : x.partner_name === t.partner_name));
+function dspBanner(t) {
+  if (!['payroll', 'invoice', 'invoice_email'].includes(t.category) || t.status !== 'open' || !(t.partner_id || t.partner_name)) return '';
+  const n = openDsps(t).length;
+  return n ? `<div class="dspnote">⚠ 这家还有 ${n} 件工时异议在处理${t.category === 'payroll' ? '，<b>工资照常按时发</b>，异议另外跟' : '，不用等，照常往下做'}</div>` : '';
+}
+let DSP = 0;
+function openDsp(id) {
+  const t = D.tasks.find(x => x.id === id); if (!t) return;
+  DSP = id;
+  document.getElementById('dspSub').textContent = `从「${t.title}」提出。会单独生成一件「工时异议」交给客服处理，不挡后面的步骤，工资照常按时发。`;
+  document.getElementById('dspEmps').innerHTML = (t.employees || []).map(e => `<label><input type="checkbox" value="${e.id}"> ${esc(e.name)}</label>`).join('') || '<span class="muted" style="font-size:.82rem">这件没有员工名单，在下面写名字。</span>';
+  dspMore.value = ''; dspNote.value = ''; dspDue.value = addDays(D.today, 1);
+  const cs = D.users.filter(u => u.role === 'cs'), rest = D.users.filter(u => u.role !== 'cs');
+  dspWho.innerHTML = '<option value="">— 选客服 —</option>' + [...cs, ...rest].map(u => `<option value="${u.id}">${esc(u.name)}${u.role === 'cs' ? '（客服）' : ''}</option>`).join('');
+  document.getElementById('dspModal').classList.add('show'); dspNote.focus();
+}
+async function saveDsp(btn) {
+  const note = dspNote.value.trim(), aid = +dspWho.value;
+  if (!note) return toast('写一下有什么异议', true);
+  if (!aid) return toast('选一个客服去处理', true);
+  btn.disabled = true;
+  try {
+    const j = await api(`/api/followup/${DSP}/dispute`, { method: 'POST', body: { note, assignee_id: aid, due: dspDue.value,
+      emp_ids: [...document.querySelectorAll('#dspEmps input:checked')].map(x => +x.value), workers: dspMore.value } });
+    if (j.error) return toast(j.error, true);
+    closeM('dspModal'); toast('已安排处理工时异议，后面的步骤照常做'); await load();
+  } finally { btn.disabled = false; }
+}
 // ── 发工资顺延: 每个工人都要确认能不能顺延; 不同意的要改数额 (再顺延一次要重新确认) ──
 function delayBox(t) {
   const d = t.delay, open = t.status === 'open' && !D.acct;
@@ -1286,6 +1344,7 @@ function taskCard(t) {
     acts.push(`<button class="btn btn-outline btn-sm" title="备注 / 历史记录" onclick="openNote(${t.id})">📝 备注${nn ? ' ' + nn : ''}</button>`);
   }
   if (t.status === 'open' && t.category !== 'client_needs' && !cash) acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ ${D.boss ? '完成' : '报完成'}</button>`);
+  if (DSP_FROM.includes(t.category) && ['open', 'done', 'closed'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5" onclick="openDsp(${t.id})">⚠ 工时异议</button>`);
   if (t.status === 'open' && (D.boss || t.assignee_id === D.me)) acts.push(`<button class="btn btn-amber btn-sm" onclick="openLog(${t.id},'rollover')">⏭ 顺延</button>`);
   if (D.boss && t.status === 'done') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'close')">✅ 确认完成</button>`, `<button class="btn btn-red btn-sm" onclick="openLog(${t.id},'reopen')">↩ 退回继续跟</button>`);
   if (D.boss && ['closed', 'cancelled', 'missed'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openLog(${t.id},'reopen')">↩ 重新打开</button>`);
@@ -1306,7 +1365,7 @@ function taskCard(t) {
     </div>
     <div class="meta">${meta}</div>
     ${t.category === 'cash' ? cashSteps(t) + cashNow(t) : t.category !== 'client_needs' ? nudgeLine(t) : ''}
-    ${t.delay ? delayBox(t) : ''}
+    ${t.delay ? delayBox(t) : ''}${dspBanner(t)}
     ${t.category === 'recruit' && !D.acct ? `<div style="margin-top:5px">${refChip(t)}</div>` : ''}
     ${t.employees && t.employees.length ? `<div class="emps">${t.employees.map(e => `<span class="emp">👤 ${esc(e.name)}</span>`).join('')}</div>` : ''}
     ${t.recruit_jobs && t.recruit_jobs.length ? `<div class="emps">${t.recruit_jobs.map(j => `<a class="emp" style="background:#ffedd5;color:#9a3412;text-decoration:none" href="/recruit" target="_blank">📢 ${esc(j.position)} #${j.id}</a>`).join('')}</div>` : ''}
