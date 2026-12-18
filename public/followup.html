@@ -636,7 +636,12 @@ const addDays = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.get
 const nextDow = w => { let s = D.today; for (let i = 0; i < 7; i++) { if (new Date(s + 'T12:00:00').getDay() === w) return s; s = addDays(s, 1); } return D.today; };
 const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
 const closedDay = t => (t.logs.filter(l => ['close', 'done', 'cancel', 'answer', 'missed'].includes(l.kind)).pop() || {}).day || '';
-const isLate = (t, day) => t.status === 'open' && t.due_date < (day || D.today);
+// 芝加哥时间 (D.report_hour, 默认 18:00) 以后: 今天该做完、还没做完的也标红「今天没做完」
+const chiNow = () => { const p = {}; for (const x of new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date())) p[x.type] = x.value; return { date: `${p.year}-${p.month}-${p.day}`, hour: +p.hour }; };
+const pastCut = () => { const n = chiNow(); return n.date > D.today || (n.date === D.today && n.hour >= (D.report_hour ?? 18)); };
+const undone = t => t.status === 'open' && t.start_date <= D.today && t.due_date === D.today && pastCut();
+const isLate = (t, day) => t.status === 'open' && (t.due_date < (day || D.today) || ((!day || day === D.today) && undone(t)));
+const lateLbl = t => t.due_date < D.today ? '⚠ 逾期' : '⏰ 今天没做完';
 const started = t => t.start_date <= D.today;
 const WD = '日一二三四五六';
 // 客户状态: 跟合作公司管理一样 (合作中 / 待签约 / 已停止); 已作废的不列
@@ -676,7 +681,7 @@ function renderStats() {
   const open = D.tasks.filter(t => t.status === 'open' && started(t));
   const s = [
     ['todo', open.length, '跟进中', 'var(--blue)'],
-    ['late', open.filter(t => isLate(t)).length, '逾期', 'var(--red)'],
+    ['late', open.filter(t => isLate(t)).length, pastCut() ? '逾期 / 今天没做完' : '逾期', 'var(--red)'],
     ['untouched', open.filter(t => !t.touched_today).length, '今天还没跟进', 'var(--amber)'],
     ['waiting', D.tasks.filter(t => t.status === 'done').length, '等总监确认', 'var(--purple)'],
     ['closedToday', D.tasks.filter(t => t.status === 'closed' && closedDay(t) === D.today).length, '今天完成', 'var(--green)'],
@@ -700,7 +705,7 @@ function wkPill(t, cat) {
   const n = t.logs.filter(l => l.kind === 'nudge').length;
   // 做完 (报完成) 就变绿; 总监确认了是深绿 ✓
   const dp = t.delay && t.status === 'open' ? t.delay.pending : 0;
-  const st = t.status === 'closed' ? ['closed', '✓ 完成'] : dp ? ['late', `⏭ 顺延 · ${dp} 人没确认`] : t.status === 'done' ? ['done', '✓ 做完了 · 等确认'] : isLate(t) ? ['late', '⚠ 逾期'] : n ? ['nudged', '已催 ' + n] : ['open', '待做'];
+  const st = t.status === 'closed' ? ['closed', '✓ 完成'] : dp ? ['late', `⏭ 顺延 · ${dp} 人没确认`] : t.status === 'done' ? ['done', '✓ 做完了 · 等确认'] : isLate(t) ? ['late', lateLbl(t)] : n ? ['nudged', '已催 ' + n] : ['open', '待做'];
   let what = esc(lbl);
   if (cat === 'timesheet') {
     // 工时表那件: 标出工时表、卸柜数据各自怎么来 (要 / 对方发 / 我们做), 再看要不要卸柜数据
@@ -730,7 +735,7 @@ function dspLines(ts) {
   if (!ds.length) return '';
   return `<div class="dsps"><span class="trk ${dspOpen(ts) ? 'red' : 'ok'}">① 纠正工时${dspOpen(ts) ? ' · 亟待解决' : ' · 已纠正'}</span>${ds.map(t => {
     const open = t.status === 'open', n = t.logs.filter(x => x.kind === 'nudge').length, nn = t.logs.filter(x => x.kind !== 'create').length;
-    const st = open ? (isLate(t) ? '<span class="tag" style="background:#fee2e2;color:#991b1b">⚠ 逾期</span>' : `<span class="muted">${md(t.due_date)} 前处理完</span>`)
+    const st = open ? (isLate(t) ? `<span class="tag" style="background:#fee2e2;color:#991b1b">${lateLbl(t)}</span>` : `<span class="muted">${md(t.due_date)} 前处理完</span>`)
       : t.status === 'done' ? '<span class="tag" style="background:#dcfce7;color:#166534">✓ 纠正好了 · 等确认</span>' : '<span class="tag" style="background:#16a34a;color:#fff">✓ 纠正好了</span>';
     const acts = open && !D.acct ? `<button class="btn btn-amber btn-sm" onclick="quickNudge(${t.id}, this, '催了')">📣 催了${n ? ' ' + n : ''}</button><button class="btn btn-outline btn-sm" onclick="openNote(${t.id})">📝 备注${nn ? ' ' + nn : ''}</button><button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ 纠正好了</button>`
       : `<button class="btn btn-outline btn-sm" onclick="openWk(${t.id})">⋯</button>`;
@@ -755,7 +760,7 @@ function weeklyBox(list, day) {
   return `<div class="task" style="border-left-color:#1e40af">
     <div class="row" style="justify-content:space-between"><div class="t">📋 ${day && day !== D.today ? md(day) + ' ' : '本周'}工时 / invoice（${rows.length} 家）</div>
       <div class="row" style="gap:.25rem">${WEEKLY.filter(([c]) => cnt(c)).map(([c, ic, l]) => `<span class="tag" style="background:#eef2ff;color:#3730a3">${ic} ${l} ${cnt(c)}</span>`).join('')}</div></div>
-    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行，一步一步来：工时表 → 核对工时 → 生成 invoice → 发邮件 → 发工资。只显示现在这一步，右边直接点 催了 / 备注 / 完成；修改、取消、删除在「⋯」里；没做完第二天自动顺延。做完了变成小绿勾，下一步才出现。哪一步有工时异议，点「⚠ 工时异议」安排客服纠正工时：这家标红排到最前面，两条线一起走 —— ① 纠正工时 ② 照常做（生成 invoice、发工资），互不耽误。</div>
+    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行，一步一步来：工时表 → 核对工时 → 生成 invoice → 发邮件 → 发工资。只显示现在这一步，右边直接点 催了 / 备注 / 完成；修改、取消、删除在「⋯」里；没做完第二天自动顺延；芝加哥 ${D.report_hour ?? 18}:00 还没做完的会标红，并发邮件提醒跟进人。做完了变成小绿勾，下一步才出现。哪一步有工时异议，点「⚠ 工时异议」安排客服纠正工时：这家标红排到最前面，两条线一起走 —— ① 纠正工时 ② 照常做（生成 invoice、发工资），互不耽误。</div>
     <div class="wklist">${rows.map(ts => {
       const late = ts.some(t => isLate(t)), done = ts.every(t => t.status !== 'open');
       const who = [...new Set(ts.filter(t => t.category !== 'hours_dispute').map(t => t.assignee_name).filter(Boolean))].join('、');
@@ -868,7 +873,7 @@ function renderPanel() {
     return;
   }
   document.getElementById('panelTitle').textContent = `今天 ${D.today}（${WD[new Date(D.today + 'T12:00:00').getDay()]}）`;
-  tabsEl.innerHTML = TABS.map(([k, l]) => `<button class="tab ${TAB === k ? 'on' : ''}" onclick="pickTab('${k}')">${l} ${filt(tabList(k)).length}</button>`).join('');
+  tabsEl.innerHTML = TABS.map(([k, l]) => `<button class="tab ${TAB === k ? 'on' : ''}" onclick="pickTab('${k}')">${k === 'late' && pastCut() ? '逾期 / 没做完' : l} ${filt(tabList(k)).length}</button>`).join('');
   const list = filt(tabList(TAB));
   // 「今天要催」里, 每天问客户的那批合成一块, 一眼看到哪几家还没问
   let html = TAB === 'todo' ? askBox() : '';
@@ -1285,7 +1290,9 @@ async function setNudgeHours(h) {
   toast(`已改成每隔 ${h} 小时催一次`); await load();
 }
 // 「该催了」随时间变化: 每分钟刷新一下 (正在选下拉 / 开着弹窗时不刷)
-setInterval(() => { if (!D.today || document.querySelector('.modal.show') || (document.activeElement && document.activeElement.closest && document.activeElement.closest('#panel'))) return; renderPanel(); }, 60000);
+// 到了芝加哥 18:00, 整页重画一次 (没做完的变红)
+let lastCut = null;
+setInterval(() => { if (D.today) { const c = pastCut(); if (lastCut !== null && c !== lastCut && !document.querySelector('.modal.show')) { lastCut = c; return render(); } lastCut = c; } if (!D.today || document.querySelector('.modal.show') || (document.activeElement && document.activeElement.closest && document.activeElement.closest('#panel'))) return; renderPanel(); }, 60000);
 // 「问客户要不要人」那条固定任务
 function needsRule() { return D.rules.find(r => r.active && r.per_partner && r.category === 'client_needs') || D.rules.find(r => r.per_partner && r.category === 'client_needs'); }
 // ── admin: 每天出现哪些公司 ──
@@ -1355,7 +1362,7 @@ function statusTag(t) {
   if (t.status === 'cancelled') return `<span class="tag" style="background:var(--g100);color:var(--g500)">✗ 已取消</span>`;
   if (t.status === 'missed') return `<span class="tag" style="background:#fee2e2;color:#991b1b">✗ 没做到</span>`;
   if (!started(t)) return `<span class="tag" style="background:var(--g100);color:var(--g600)">${md(t.start_date)} 开始</span>`;
-  if (isLate(t)) return `<span class="tag" style="background:#fee2e2;color:#991b1b">⚠ 逾期 ${daysBetween(t.due_date, D.today)} 天</span>`;
+  if (isLate(t)) return `<span class="tag" style="background:#fee2e2;color:#991b1b">${t.due_date < D.today ? '⚠ 逾期 ' + daysBetween(t.due_date, D.today) + ' 天' : '⏰ 今天没做完'}</span>`;
   if (t.due_date === D.today) return `<span class="tag" style="background:#fef3c7;color:#92400e">今天截止</span>`;
   return `<span class="tag" style="background:#e0f2fe;color:#075985">还有 ${daysBetween(D.today, t.due_date)} 天</span>`;
 }
