@@ -10872,6 +10872,20 @@ try {
     db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_rules_seeded', '1')").run();
   }
 } catch (e) { console.log('[followup] seed rules:', e.message); }
+// 每家公司每周要交什么: 工时表 / 卸柜数据 (admin 预设; 没设过 = 两样都要)。周一「催工时表」按这个生成, 两样都不要的不生成
+db.exec(`CREATE TABLE IF NOT EXISTS followup_partner_req (
+  partner_id INTEGER PRIMARY KEY, timesheet INTEGER DEFAULT 1, unload INTEGER DEFAULT 1, updated_by TEXT DEFAULT '', updated_at TEXT DEFAULT (datetime('now'))
+)`);
+function _fuPartnerReq() {
+  const m = {}; for (const r of db.prepare('SELECT partner_id, timesheet, unload FROM followup_partner_req').all()) m[r.partner_id] = { timesheet: !!r.timesheet, unload: !!r.unload };
+  return m;
+}
+const _fuReqOf = (req, pid) => req[pid] || { timesheet: true, unload: true };
+const _fuReqText = q => [q.timesheet ? '工时表' : '', q.unload ? '卸柜数据' : ''].filter(Boolean).join(' + ');
+// 系统默认的催工时表: 标题里用 {要交}, 生成时按这家公司要交的换掉
+try {
+  db.prepare("UPDATE followup_rules SET title='催 {公司} 交上周{要交}', detail='周一开始催，周二之前要交齐。' WHERE category='timesheet' AND created_by_name='系统默认' AND title='催 {公司} 交上周工时表 + 卸柜表格'").run();
+} catch (e) {}
 // 每周一: 要时间表 + 核对工时 + 生成 invoice + 发 invoice 邮件, 每个客户各一件; 核对工时和 invoice 并行;
 // 当天没做完第二天自动顺延 (auto_roll)
 try {
@@ -11005,7 +11019,7 @@ app.get('/api/followup', requireAdmin, (req, res) => {
   res.json({ tasks, today: _fuToday(), boss, me: req.userId, role: req.userRole, cash_stages: _FU_CASH,
     users: _fuUsers().map(u => ({ id: u.id, name: u.name, role: u.role, director: u.director, has_email: !!u.email })),
     partners: _fuPartners(), categories: _FU_CATS, rules: _fuRules(), auto: _fuAuto(),
-    hidden_partners: [..._fuHidden()], can_hide: req.userRole === 'admin', owners: _fuOwners(), nudge_hours: _fuNudgeHours(),
+    hidden_partners: [..._fuHidden()], can_hide: req.userRole === 'admin', owners: _fuOwners(), nudge_hours: _fuNudgeHours(), partner_req: _fuPartnerReq(),
     recipients: boss ? _fuReportRecipients() : [], cc: boss ? _fuCc() : '',
     report_hour: FOLLOWUP_REPORT_HOUR, remind_hour: FOLLOWUP_REMIND_HOUR });
 });
@@ -11162,13 +11176,16 @@ function _fuGenerate(day = _fuToday(), only = '') {
         _fuLog(x.id, 'missed', '到了下一轮还没做，记为没做到', null);
       }
     }
-    const hidden = _fuHidden(), owners = _fuOwners();
+    const hidden = _fuHidden(), owners = _fuOwners(), preq = _fuPartnerReq();
     const targets = r.per_partner ? _fuPartners().filter(p => !hidden.has(p.id) && !r.exclude_ids.includes(p.id) && (!r.partner_ids.length || r.partner_ids.includes(p.id))) : [null];
     for (const p of targets) {
+      // 催工时表: 这家既不要工时表也不要卸柜数据 → 不生成; 要什么就催什么
+      const q = p ? _fuReqOf(preq, p.id) : { timesheet: true, unload: true };
+      if (r.category === 'timesheet' && p && !q.timesheet && !q.unload) continue;
       const key = `r${r.id}-${day}-${p ? p.id : 0}`;
       if (db.prepare('SELECT 1 FROM followup_tasks WHERE gen_key=?').get(key)) continue;
       try {
-        const id = _fuInsert({ title: String(r.title).replace(/\{公司\}/g, p ? p.name : '').trim(), detail: r.detail, owner: r.owner, aid: (p && owners[p.id]) || r.assignee_id || null,
+        const id = _fuInsert({ title: String(r.title).replace(/\{公司\}/g, p ? p.name : '').replace(/\{要交\}/g, _fuReqText(q)).trim(), detail: r.detail, owner: r.owner, aid: (p && owners[p.id]) || r.assignee_id || null,
           priority: r.priority || 'normal', start: day, due: _fuAddDays(day, Math.max(0, r.due_days | 0)), category: r.category, pid: p ? p.id : null, pname: p ? p.name : '', employees: '[]' },
           { name: '固定任务' }, { rule_id: r.id, gen_key: key });
         _fuLog(id, 'create', '固定任务自动生成', null);
@@ -11624,6 +11641,31 @@ app.post('/api/followup/hidden-partners', requireAdmin, (req, res) => {
 });
 
 // 运营选这家公司归谁负责 (空 = 不指定)。这家公司还开着的固定任务 (按公司生成的) 一起换人
+// 每家公司要交什么 (工时表 / 卸柜数据)。这周已经生成、还开着的「催工时表」跟着改标题; 两样都不要了就取消
+app.post('/api/followup/partner-req', requireAdmin, (req, res) => {
+  if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能设' });
+  const list = Array.isArray((req.body || {}).items) ? req.body.items : [];
+  const valid = new Set(_fuPartners().map(p => p.id)), name = _calName(req), now = new Date().toISOString();
+  let changed = 0, cancelled = 0;
+  for (const it of list) {
+    const pid = parseInt(it && it.partner_id, 10);
+    if (!valid.has(pid)) continue;
+    const q = { timesheet: !!it.timesheet, unload: !!it.unload };
+    db.prepare(`INSERT INTO followup_partner_req (partner_id, timesheet, unload, updated_by, updated_at) VALUES (?,?,?,?,datetime('now'))
+      ON CONFLICT(partner_id) DO UPDATE SET timesheet=excluded.timesheet, unload=excluded.unload, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).run(pid, q.timesheet ? 1 : 0, q.unload ? 1 : 0, name);
+    for (const t of db.prepare(`SELECT t.id, t.title, r.title AS rt, t.partner_name FROM followup_tasks t JOIN followup_rules r ON r.id=t.rule_id
+        WHERE t.category='timesheet' AND t.status='open' AND t.partner_id=?`).all(pid)) {
+      if (!q.timesheet && !q.unload) {
+        db.prepare("UPDATE followup_tasks SET status='cancelled', closed_at=?, closed_by=? WHERE id=?").run(now, name, t.id);
+        _fuLog(t.id, 'cancel', '这家公司设成不用交工时表也不用交卸柜数据', req); cancelled++;
+      } else if (/\{要交\}/.test(t.rt)) {
+        const nt = String(t.rt).replace(/\{公司\}/g, t.partner_name || '').replace(/\{要交\}/g, _fuReqText(q)).trim();
+        if (nt !== t.title) { db.prepare('UPDATE followup_tasks SET title=? WHERE id=?').run(nt, t.id); _fuLog(t.id, 'edit', `改成催：${_fuReqText(q)}`, req); changed++; }
+      }
+    }
+  }
+  res.json({ success: true, partner_req: _fuPartnerReq(), changed, cancelled });
+});
 app.post('/api/followup/partner-owner', requireAdmin, (req, res) => {
   if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
   const b = req.body || {};
