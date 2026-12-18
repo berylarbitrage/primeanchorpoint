@@ -10999,6 +10999,7 @@ const _FU_KINDS = { nudge: '已催促', check: '已检查', note: '备注', done
   rollover: '顺延', keep: '不顺延', answer: '客户回复', missed: '没做到', cash: '取现金' };
 const _FU_PRI = { high: '紧急', normal: '普通', low: '不急' };
 const _FU_FOLLOW = ['nudge', 'check', 'note', 'done', 'answer', 'cash'];
+const _FU_UNDO_KINDS = ['nudge', 'check', 'note', 'done', 'close', 'reopen', 'cancel', 'rollover', 'keep', 'answer', 'cash'];   // admin 能「↶ 撤回」的操作
 const _FU_CATS = { timesheet: '📋 催工时表 / 卸柜表', verify_hours: '🔍 和员工核对工时', invoice: '🧾 生成 invoice', invoice_email: '📧 发 invoice 邮件', payroll: '💰 给员工发工资', hours_dispute: '⚠ 工时异议', cash: '💵 取现金', client_needs: '🙋 问客户要不要人', recruit: '📢 客服招人', other: '📌 其他' };
 // 取现金: ① 先确定能不能取 → ② 能取了会计确定金额 → ③ 去取现金 → ④ 发工资, 发完才算结束
 const _FU_CASH = { check: '① 问能不能取现金', amount: '② 等会计确定金额', confirm: '③ 问能不能取这么多', schedule: '④ 约取现金时间', withdraw: '⑤ 去取现金', pay: '⑥ 跟发工资' };
@@ -11037,6 +11038,8 @@ function _fuReportRecipients() {
     ..._fuUsers().filter(u => u.director).map(u => u.email)];
   return [...new Set(list.map(e => String(e || '').trim().toLowerCase()).filter(_fuEmailOk))];
 }
+// undo_json: 这一步之前这件事是什么样 (整行) + 当时最大的任务 id —— admin「↶ 撤回」照原样恢复, 这一步生成的下一步一起去掉
+try { db.exec(`ALTER TABLE followup_logs ADD COLUMN undo_json TEXT DEFAULT ''`); } catch (e) {}
 function _fuLog(taskId, kind, note, req, nextDate) {
   db.prepare('INSERT INTO followup_logs (task_id, kind, note, next_date, by_name, by_id, day) VALUES (?,?,?,?,?,?,?)')
     .run(taskId, kind, String(note || '').trim().slice(0, 2000), _calDate(nextDate), req ? _calName(req) : '系统', req ? req.userId : null, _fuToday());
@@ -11087,6 +11090,10 @@ function _fuTaskRows(where = '', ...args) {
   const today = _fuToday(), autoRoll = _fuAutoRollRules();
   for (const t of tasks) {
     t.logs = by[t.id] || [];
+    // admin「↶ 撤回」: 最后一步能撤回的操作 (跟 _fuLastUndo 同样的规则); 快照不发给页面
+    { const ul = t.logs.slice().reverse().filter(l => _FU_UNDO_KINDS.includes(l.kind)).slice(0, 20).find(l => l.undo_json || (l.by_id && !(l.kind === 'reopen' && /撤回|重置/.test(l.note || ''))));
+      t.undo = ul ? (_FU_KINDS[ul.kind] || ul.kind) + (ul.kind === 'cash' && ul.note ? '：' + String(ul.note).split(/[：→]/)[0].trim() : '') : '';
+      for (const l of t.logs) delete l.undo_json; }
     t.auto_roll = !!(t.rule_id && autoRoll.has(t.rule_id));
     const u = users[t.assignee_id]; t.assignee_name = u ? u.name : ''; t.assignee_email = u ? u.email : '';
     t.overdue = t.status === 'open' && t.due_date < today;
@@ -11604,6 +11611,7 @@ app.post('/api/followup/:id/log', requireAdmin, (req, res) => {
   let note = String(b.note || '').trim();
   const boss = _fuBoss(req), name = _calName(req), now = new Date().toISOString();
   let childId = null;
+  const snap = { ...t }, maxBefore = db.prepare('SELECT MAX(id) m FROM followup_tasks').get().m || 0;   // 撤回用
   if (kind === 'cash') {
     // 取现金一步一步走: check 问对方能不能取 → amount 会计定金额 → confirm 问能不能取这么多 → schedule 约取现时间
     //   → withdraw 去取 → pay 跟发工资 (发完点「发工资结束」= done)。
@@ -11755,9 +11763,66 @@ app.post('/api/followup/:id/log', requireAdmin, (req, res) => {
     if (jobs.length) note = `${note || '招聘完成'}（${jobs.map(j => j.position).join('、')} 已标成已招满）`;
   }
   _fuLog(t.id, kind, note, req, b.next_date);
+  try {
+    const lid = db.prepare('SELECT MAX(id) m FROM followup_logs WHERE task_id=?').get(t.id).m;
+    if (lid) db.prepare('UPDATE followup_logs SET undo_json=? WHERE id=?').run(JSON.stringify({ row: snap, max_id: maxBefore }), lid);
+  } catch (e) {}
   if (kind === 'done' || kind === 'close') { try { _fuOnTimesheetDone(t, req); } catch (e) { console.log('[followup] verify-hours:', e.message); } }
   if (kind === 'done' || kind === 'close') { try { _fuOnInvoiceDone(t, _calName(req)); } catch (e) { console.log('[followup] invoice-email:', e.message); } }
   res.json({ success: true, child_id: childId });
+});
+// ── ↶ 撤回 (只有总监 / admin): 撤回这件事最后一步操作 (催了、备注、报完成、取现金的哪一步、顺延、客户回复、取消…) ──
+// 有快照的照原样恢复; 以前的 (没快照) 按那一步的种类尽量恢复。这一步生成的下一步 / 招人那件一起去掉。
+// (已经发出去的邮件、改了的招聘信息状态收不回来)
+function _fuLastUndo(taskId) {
+  // 系统自己记的 (自动顺延、到了下一轮记没做到这类没有快照的系统操作) 和撤回 / 重置留下的「重新打开」不算
+  const rows = db.prepare(`SELECT * FROM followup_logs WHERE task_id=? AND kind IN (${_FU_UNDO_KINDS.map(() => '?').join(',')}) ORDER BY id DESC LIMIT 20`).all(taskId, ..._FU_UNDO_KINDS);
+  return rows.find(l => l.undo_json || (l.by_id && !(l.kind === 'reopen' && /撤回|重置/.test(l.note || '')))) || null;
+}
+function _fuDropTree(id) {
+  for (const c of db.prepare('SELECT id FROM followup_tasks WHERE parent_id=?').all(id)) _fuDropTree(c.id);
+  db.prepare('DELETE FROM followup_logs WHERE task_id=?').run(id);
+  db.prepare('DELETE FROM followup_delay WHERE task_id=?').run(id);
+  db.prepare('DELETE FROM followup_tasks WHERE id=?').run(id);
+}
+app.post('/api/followup/:id/undo', requireAdmin, (req, res) => {
+  if (!_fuCanDelete(req)) return res.status(403).json({ error: '只有总监 / admin 能撤回' });
+  const t = db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(req.params.id);
+  if (!t) return res.status(404).json({ error: '找不到这件事' });
+  const l = _fuLastUndo(t.id);
+  if (!l) return res.status(400).json({ error: '没有可以撤回的操作' });
+  let u = null; try { u = l.undo_json ? JSON.parse(l.undo_json) : null; } catch (e) {}
+  const set = obj => { const ks = Object.keys(obj).filter(k => k !== 'id'); if (ks.length) db.prepare(`UPDATE followup_tasks SET ${ks.map(k => k + '=?').join(', ')} WHERE id=?`).run(...ks.map(k => obj[k]), t.id); };
+  const label = (_FU_KINDS[l.kind] || l.kind) + (l.kind === 'cash' && l.note ? '：' + String(l.note).split(/[：→]/)[0].trim() : '');
+  db.transaction(() => {
+    if (['nudge', 'check', 'note', 'keep'].includes(l.kind)) { /* 只是一条记录, 这件事本身没变: 删掉这条就行 */ }
+    else if (u && u.row) {
+      const cols = new Set(db.prepare('PRAGMA table_info(followup_tasks)').all().map(c => c.name));
+      set(Object.fromEntries(Object.entries(u.row).filter(([k]) => cols.has(k))));
+      for (const c of db.prepare('SELECT id FROM followup_tasks WHERE parent_id=? AND id > ?').all(t.id, u.max_id || 0)) _fuDropTree(c.id);
+    } else {
+      // 以前的操作没有快照: 按种类恢复
+      const after = () => { for (const c of db.prepare('SELECT id FROM followup_tasks WHERE parent_id=? AND created_at >= ?').all(t.id, l.created_at)) _fuDropTree(c.id); };
+      const reopen = { status: 'open', done_at: '', done_by: '', closed_at: '', closed_by: '' };
+      if (['done', 'close'].includes(l.kind)) { set(reopen); after(); }
+      else if (l.kind === 'cancel') set(reopen);
+      else if (l.kind === 'reopen') set({ status: 'closed' });
+      else if (l.kind === 'answer') { set({ ...reopen, need: '' }); after(); }
+      else if (l.kind === 'rollover') { const m = String(l.note).match(/^截止 (\d{4}-\d{2}-\d{2}) →/); if (m) set({ due_date: m[1] }); }
+      else if (l.kind === 'cash') {
+        const n = String(l.note || '');
+        if (/^确定能取/.test(n)) set({ cash_stage: 'check' });
+        else if (/^会计确定金额/.test(n)) set({ cash_stage: 'amount', cash_amount: null });
+        else if (/^对方能取/.test(n)) set({ cash_stage: 'confirm' });
+        else if (/^约好取现金/.test(n)) set({ cash_stage: 'schedule', cash_when: '' });
+        else if (/^已取现金/.test(n)) set({ cash_stage: 'withdraw', cash_withdrawn: null });
+      }
+      if (['done', 'close'].includes(l.kind) && t.category === 'cash') set({ ...reopen, cash_stage: 'pay' });
+    }
+    db.prepare('DELETE FROM followup_logs WHERE id=?').run(l.id);
+    _fuLog(t.id, 'edit', `${_calName(req)} 撤回了「${label}」${l.note ? '（' + String(l.note).slice(0, 200) + '）' : ''}`, req);
+  })();
+  res.json({ success: true, undone: label });
 });
 // ── 自动生成「和员工核对工时」: 拿到工时表 (催工时表那件报完成) 或者开出 invoice 的时候 ──
 // 设置: 两个来源各自能关; 默认跟进人 (工时表那件的跟进人优先, 其次这个客户最近催工时表的人, 再其次这里设的)
