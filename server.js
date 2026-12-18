@@ -11004,7 +11004,7 @@ app.get('/api/followup', requireAdmin, (req, res) => {
   if (!_fuCanUse(req) && !_fuAcct(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
   // 进行中的全部给; 已完成 / 取消的只给最近 400 天的 (日历回看用)
   const since = new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10);
-  try { _fuGenerate(); _fuScanInvoices(); } catch (e) { console.log('[followup] generate:', e.message); }
+  try { _fuGenerate(); _fuGenerateAhead(); _fuScanInvoices(); } catch (e) { console.log('[followup] generate:', e.message); }
   let tasks = _fuTaskRows("WHERE status IN ('open','done') OR due_date >= ? OR start_date >= ?", since, since);
   for (const t of tasks) delete t.assignee_email;
   const boss = _fuBoss(req);
@@ -11162,13 +11162,15 @@ function _fuRules() {
 // 生成某天的固定任务; 用 gen_key 去重, 重复调用不会多生成。没完成的上一轮: 每天问的那种 (replace_open) 记为「没做到」, 其他的照常留着继续催
 // only: 只生成这一类 (晚上 20 点提前生成第二天「问客户要不要人」用)。
 // 提前生成的时候不动上一轮; 到了那天 (day <= 今天) 才把上一轮没做的记为「没做到」
-function _fuGenerate(day = _fuToday(), only = '') {
+// ahead: 提前生成 (未来 6 天), 只生成每周固定几天的 (周一催工时表、核对工时、生成 invoice…), 每天问的那种不提前
+function _fuGenerate(day = _fuToday(), only = '', ahead = false) {
   const dow = new Date(day + 'T12:00:00Z').getUTCDay();
   let made = 0;
   if (day === _fuToday()) _fuAutoRoll(day);
   for (const r of _fuRules()) {
     if (!r.active || !r.weekdays.includes(dow)) continue;
     if (only && r.category !== only) continue;
+    if (ahead && (r.replace_open || r.weekdays.length >= 7)) continue;
     if (r.category === 'invoice_email') continue;   // 发 invoice 邮件: 不按天生成, 生成完 invoice 才出现 (_fuOnInvoiceDone)
     if (r.replace_open && day <= _fuToday()) {
       for (const x of db.prepare(`SELECT id FROM followup_tasks WHERE rule_id=? AND status='open' AND start_date < ?`).all(r.id, day)) {
@@ -11193,6 +11195,12 @@ function _fuGenerate(day = _fuToday(), only = '') {
       } catch (e) { /* gen_key 撞了 = 别的请求刚生成过 */ }
     }
   }
+  return made;
+}
+// 这一周里还没到的那几天 (例如下周一) 先生成好, 日历上那天就能看到; 到了那天照常跟
+function _fuGenerateAhead(from = _fuToday()) {
+  let made = 0;
+  for (let i = 1; i <= 6; i++) made += _fuGenerate(_fuAddDays(from, i), '', true);
   return made;
 }
 // 自动顺延: 固定任务设了 auto_roll 的, 截止日已经过了还没做完 → 截止日挪到今天, 记一条「系统自动顺延」
@@ -11529,7 +11537,8 @@ function _fuVerifyHours(partner, src) {
   const today = _fuToday();
   const pid = partner && partner.id ? partner.id : null, pname = partner ? partner.name : '';
   if (pid && _fuHidden().has(pid)) return null;   // admin 设成不显示的公司: 不生成
-  const open = db.prepare(`SELECT * FROM followup_tasks WHERE category='verify_hours' AND status='open' AND COALESCE(partner_id,0)=? AND (? != 0 OR partner_name=?) ORDER BY id DESC`).get(pid || 0, pid || 0, pname);
+  // 只并进已经开始的那件 (提前生成的下周一那件还没到, 不并进去)
+  const open = db.prepare(`SELECT * FROM followup_tasks WHERE category='verify_hours' AND status='open' AND start_date <= ? AND COALESCE(partner_id,0)=? AND (? != 0 OR partner_name=?) ORDER BY id DESC`).get(today, pid || 0, pid || 0, pname);
   if (open) {
     // 已经有一件在核对: 把这次的来源和员工并进去, 不重复生成
     let emps = []; try { emps = JSON.parse(open.employees || '[]'); } catch (e) {}
@@ -11602,7 +11611,7 @@ function _fuScanInvoices() {
     // 这个客户还开着的「生成 invoice」: 开出来了 → 自动报完成 (等总监确认), 接着发邮件
     try {
       const pm = _fuMatchPartner(inv.company_name);
-      if (pm) for (const x of db.prepare("SELECT * FROM followup_tasks WHERE category='invoice' AND status='open' AND partner_id=?").all(pm.id)) {
+      if (pm) for (const x of db.prepare("SELECT * FROM followup_tasks WHERE category='invoice' AND status='open' AND partner_id=? AND start_date <= ?").all(pm.id, _fuToday())) {
         db.prepare("UPDATE followup_tasks SET status='done', done_at=?, done_by='系统' WHERE id=?").run(new Date().toISOString(), x.id);
         _fuLog(x.id, 'done', `系统看到开出了 invoice #${inv.invoice_number}`, null);
         _fuOnInvoiceDone(x, '系统');
@@ -11890,7 +11899,7 @@ setInterval(() => {
     // 新的一天先生成固定任务 (每天第一次跑到这里时; 打开页面时也会补生成)
     if (!db.prepare('SELECT 1 FROM app_settings WHERE key=?').get('followup_gen_' + date)) {
       db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, '1')").run('followup_gen_' + date);
-      const n = _fuGenerate(date); if (n) console.log(`[followup] ${date} 生成固定任务 ${n} 件`);
+      const n = _fuGenerate(date) + _fuGenerateAhead(date); if (n) console.log(`[followup] ${date} 生成固定任务 ${n} 件`);
     }
     // 晚上 20 点 (芝加哥) 提前生成第二天「每天问哪些公司」那一批, 第二天一早就有
     if (hour >= FOLLOWUP_NEXTDAY_HOUR && !db.prepare('SELECT 1 FROM app_settings WHERE key=?').get('followup_gen_next_' + date)) {
