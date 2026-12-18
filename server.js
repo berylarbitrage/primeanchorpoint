@@ -10964,6 +10964,8 @@ try {
 } catch (e) { console.log('[followup] seq v5:', e.message); }
 // 总监 (admin + 所有修改需要审批) 和真正的 admin / staff 能布置、改、确认; 其他能进这页的 (客服等运营) 只能跟进记录、报完成
 const _fuBoss = req => _calDirector(req) || ['admin', 'staff'].includes(req.userRole);
+// 删除: 只有总监 (director) 和 admin; staff 不能删
+const _fuCanDelete = req => _calDirector(req) || req.userRole === 'admin';
 const _fuCanUse = req => ['admin', 'staff', 'cs'].includes(req.userRole);
 const _fuToday = () => _chicagoParts().date;
 const _FU_KINDS = { nudge: '已催促', check: '已检查', note: '备注', done: '报完成', close: '确认完成', reopen: '退回继续跟', edit: '修改', create: '布置', cancel: '取消',
@@ -11102,7 +11104,7 @@ app.get('/api/followup', requireAdmin, (req, res) => {
   res.json({ tasks, today: _fuToday(), boss, me: req.userId, role: req.userRole, cash_stages: _FU_CASH,
     users: _fuUsers().map(u => ({ id: u.id, name: u.name, role: u.role, director: u.director, has_email: !!u.email })),
     partners: _fuPartners(), categories: _FU_CATS, rules: _fuRules(), auto: _fuAuto(),
-    hidden_partners: [..._fuHidden()], can_hide: req.userRole === 'admin', owners: _fuOwners(), nudge_hours: _fuNudgeHours(), partner_req: _fuPartnerReq(),
+    hidden_partners: [..._fuHidden()], can_hide: req.userRole === 'admin', can_delete: _fuCanDelete(req), owners: _fuOwners(), nudge_hours: _fuNudgeHours(), partner_req: _fuPartnerReq(),
     recipients: boss ? _fuReportRecipients() : [], cc: boss ? _fuCc() : '',
     report_hour: FOLLOWUP_REPORT_HOUR, remind_hour: FOLLOWUP_REMIND_HOUR });
 });
@@ -11376,7 +11378,7 @@ app.post('/api/followup/rules/:id/partners', requireAdmin, (req, res) => {
   res.json({ success: true, partner_ids: ids, cancelled, made });
 });
 app.delete('/api/followup/rules/:id', requireAdmin, (req, res) => {
-  if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能删固定任务' });
+  if (!_fuCanDelete(req)) return res.status(403).json({ error: '只有总监 / admin 能删固定任务' });
   db.prepare('DELETE FROM followup_rules WHERE id=?').run(req.params.id);   // 已经生成的任务留着
   res.json({ success: true });
 });
@@ -11418,7 +11420,7 @@ app.put('/api/followup/:id', requireAdmin, (req, res) => {
   res.json({ success: true });
 });
 app.delete('/api/followup/:id', requireAdmin, (req, res) => {
-  if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能删除' });
+  if (!_fuCanDelete(req)) return res.status(403).json({ error: '只有总监 / admin 能删除' });
   // 删「给 X 招人」: 在客户那一行留一条记录, 那一行才知道是谁删的
   const gone = db.prepare('SELECT id, parent_id, category, title FROM followup_tasks WHERE id=?').get(req.params.id);
   if (gone && gone.category === 'recruit' && gone.parent_id) {

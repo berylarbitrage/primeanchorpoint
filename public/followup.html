@@ -710,7 +710,7 @@ function wkActs(t) {
     `<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ ${D.boss ? '完成' : '报完成'}</button>`];
   // 不放顺延: 这几步没做完第二天自动顺延。没有工时异议的那格留空, 按钮上下对齐
   b.push(DSP_FROM.includes(t.category) ? `<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5" onclick="openDsp(${t.id})">⚠ 工时异议</button>` : '<span class="ph"></span>');
-  b.push(`<button class="btn btn-outline btn-sm" title="${D.boss ? '修改、取消、去掉这家、删除' : '详细'}" onclick="openWk(${t.id})">⋯</button>`);
+  b.push(`<button class="btn btn-outline btn-sm" title="${D.boss ? '修改、取消' + (D.can_hide ? '、去掉这家' : '') + (D.can_delete ? '、删除' : '') : '详细'}" onclick="openWk(${t.id})">⋯</button>`);
   return `<span class="wka">${b.join('')}</span>`;
 }
 function weeklyBox(list, day) {
@@ -737,7 +737,9 @@ let WK_ID = 0;
 function openWk(id) { WK_ID = id; wkFill(); document.getElementById('wkModal').classList.add('show'); }
 function wkFill() {
   const t = D.tasks.find(x => x.id === WK_ID);
-  document.getElementById('wkBody').innerHTML = t ? taskCard(t) : '<div class="empty">这件已经没有了</div>';
+  // 这一行现在这一步 (外面已经有按钮的那件): 不重复显示那几个按钮
+  const slim = !!t && t.status === 'open' && WEEKLY.some(w => w[0] === t.category);
+  document.getElementById('wkBody').innerHTML = t ? taskCard(t, slim) : '<div class="empty">这件已经没有了</div>';
 }
 // 还没做完的: 从开始那天到截止那天每天都显示 (例如周一开始、周二截止的催工时表, 周一也看得到)
 const spanOn = (t, ds) => t.category !== 'client_needs' && t.status === 'open' && t.start_date <= ds && ds < t.due_date;
@@ -1323,7 +1325,8 @@ function statusTag(t) {
   return `<span class="tag" style="background:#e0f2fe;color:#075985">还有 ${daysBetween(D.today, t.due_date)} 天</span>`;
 }
 function catTag(t) { const [c, b] = CAT_COLOR[t.category] || CAT_COLOR.other; return t.category && t.category !== 'other' ? `<span class="tag" style="background:${b};color:${c}">${esc(D.categories[t.category] || '')}</span>` : ''; }
-function taskCard(t) {
+// slim: 从每周工时那一行点「⋯」打开的, 那一行外面已经有 催了 / 备注 / 完成 / 工时异议, 这里不再重复
+function taskCard(t, slim = false) {
   const cls = isLate(t) ? 'late' : t.status;
   const pri = PRI[t.priority];
   const touched = t.status === 'open' && started(t) ? (t.touched_today ? '<span class="tag" style="background:#dcfce7;color:#166534">✓ 今天已跟进</span>' : '<span class="tag" style="background:#ffedd5;color:#9a3412">今天还没跟进</span>') : '';
@@ -1356,11 +1359,11 @@ function taskCard(t) {
     // 其他类型也一样: 「催了」一键记时间,「备注」打开备注 + 历史记录
     const n = t.logs.filter(x => x.kind === 'nudge').length, nn = t.logs.filter(x => x.kind !== 'create').length;
     const nNote = t.category === 'recruit' ? `催客服${t.owner ? ' ' + esc(t.owner) : ''}招人` : '催了';
-    if (t.status === 'open') acts.push(`<button class="btn btn-amber btn-sm" title="催了（自动记时间）" onclick="quickNudge(${t.id}, this, '${nNote}')">📣 催了${n ? ' ' + n : ''}</button>`);
-    acts.push(`<button class="btn btn-outline btn-sm" title="备注 / 历史记录" onclick="openNote(${t.id})">📝 备注${nn ? ' ' + nn : ''}</button>`);
+    if (t.status === 'open' && !slim) acts.push(`<button class="btn btn-amber btn-sm" title="催了（自动记时间）" onclick="quickNudge(${t.id}, this, '${nNote}')">📣 催了${n ? ' ' + n : ''}</button>`);
+    if (!slim) acts.push(`<button class="btn btn-outline btn-sm" title="备注 / 历史记录" onclick="openNote(${t.id})">📝 备注${nn ? ' ' + nn : ''}</button>`);
   }
-  if (t.status === 'open' && t.category !== 'client_needs' && !cash) acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ ${D.boss ? '完成' : '报完成'}</button>`);
-  if (DSP_FROM.includes(t.category) && ['open', 'done', 'closed'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5" onclick="openDsp(${t.id})">⚠ 工时异议</button>`);
+  if (t.status === 'open' && t.category !== 'client_needs' && !cash && !slim) acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ ${D.boss ? '完成' : '报完成'}</button>`);
+  if (DSP_FROM.includes(t.category) && ['open', 'done', 'closed'].includes(t.status) && !slim) acts.push(`<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5" onclick="openDsp(${t.id})">⚠ 工时异议</button>`);
   // 设了自动顺延的 (每周工时 / invoice 那几步): 没做完第二天自动顺延, 不放顺延按钮
   if (t.status === 'open' && !t.auto_roll && (D.boss || t.assignee_id === D.me)) acts.push(`<button class="btn btn-amber btn-sm" onclick="openLog(${t.id},'rollover')">⏭ 顺延</button>`);
   if (D.boss && t.status === 'done') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'close')">✅ 确认完成</button>`, `<button class="btn btn-red btn-sm" onclick="openLog(${t.id},'reopen')">↩ 退回继续跟</button>`);
@@ -1369,7 +1372,7 @@ function taskCard(t) {
     acts.push(`<button class="btn btn-outline btn-sm" onclick="openEdit(${t.id})">✏ 修改</button>`);
     if (['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openLog(${t.id},'cancel')">✗ 取消</button>`);
     if (D.can_hide && t.rule_id && t.partner_id && ['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openRemove([${t.id}])">➖ 去掉这家</button>`);
-    acts.push(`<button class="btn btn-red btn-sm" onclick="delTask(${t.id})">🗑 删除</button>`);
+    if (D.can_delete) acts.push(`<button class="btn btn-red btn-sm" onclick="delTask(${t.id})">🗑 删除</button>`);   // 删除只有总监 / admin
   }
   }
   const logs = t.logs.slice().reverse();
@@ -1614,7 +1617,7 @@ function openRule(id) {
   document.getElementById('rReplace').checked = !!r.replace_open;
   document.getElementById('rAutoRoll').checked = !!r.auto_roll;
   document.getElementById('rActive').checked = !!r.active;
-  document.getElementById('rDel').style.display = id ? '' : 'none';
+  document.getElementById('rDel').style.display = id && D.can_delete ? '' : 'none';
   rPerChanged();
   document.getElementById('ruleEdit').classList.add('show');
 }
