@@ -395,6 +395,7 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
       </div>
     </div>
     <label style="display:flex;gap:.35rem;align-items:center"><input type="checkbox" id="rReplace" style="width:auto"> 下一轮生成时，上一轮还没做的记为「没做到」（适合每天问一次的事）</label>
+    <label style="display:flex;gap:.35rem;align-items:center"><input type="checkbox" id="rAutoRoll" style="width:auto"> 截止那天没做完，第二天自动顺延（不用再问要不要顺延）</label>
     <label style="display:flex;gap:.35rem;align-items:center"><input type="checkbox" id="rActive" style="width:auto" checked> 启用</label>
     <div class="row" style="justify-content:space-between;margin-top:.8rem">
       <button class="btn btn-red" id="rDel" onclick="delRule()">删除</button>
@@ -485,11 +486,13 @@ let EDIT_ID = null, LOG = null, ANS = null, RULE_ID = null, CAT = 'other', TITLE
 const KIND = { nudge: '📣 已催促', check: '🔍 已检查', note: '📝 备注', done: '✔ 报完成', close: '✅ 确认完成', reopen: '↩ 退回继续跟', edit: '✏ 修改', create: '📌 布置', cancel: '✗ 取消',
   rollover: '⏭ 顺延', keep: '⏸ 不顺延', answer: '🙋 客户回复', missed: '✗ 没做到', cash: '💵 取现金' };
 const PRI = { high: ['🔴 紧急', '#991b1b', '#fee2e2'], normal: null, low: ['不急', '#4b5563', '#f3f4f6'] };
-const CAT_COLOR = { timesheet: ['#1e40af', '#dbeafe'], verify_hours: ['#6b21a8', '#f3e8ff'], payroll: ['#166534', '#dcfce7'], cash: ['#854d0e', '#fef9c3'], client_needs: ['#0f766e', '#ccfbf1'], recruit: ['#9a3412', '#ffedd5'], other: ['#374151', '#f3f4f6'] };
+const CAT_COLOR = { timesheet: ['#1e40af', '#dbeafe'], verify_hours: ['#6b21a8', '#f3e8ff'], invoice: ['#155e75', '#cffafe'], invoice_email: ['#3730a3', '#e0e7ff'], payroll: ['#166534', '#dcfce7'], cash: ['#854d0e', '#fef9c3'], client_needs: ['#0f766e', '#ccfbf1'], recruit: ['#9a3412', '#ffedd5'], other: ['#374151', '#f3f4f6'] };
 // 布置时选类型, 自动填标题 / 说明 / 截止
 const CAT_TPL = {
   timesheet: { title: p => `催 ${p || '客户'} 交上周工时表 + 卸柜表格`, detail: '周一开始催，周二之前所有工时表格、卸柜柜子表格都要交齐。', due: () => nextDow(2) },
   verify_hours: { title: p => `和员工核对${p ? ' ' + p + ' ' : ''}上周工时`, detail: '跟员工一个一个核对上周打卡 / 工时，有出入的记下来改好。', due: () => D.today },
+  invoice: { title: p => `生成 ${p || '客户'} 的 invoice`, detail: '', due: () => D.today },
+  invoice_email: { title: p => `发 ${p || '客户'} 的 invoice 邮件`, detail: '', due: () => D.today },
   payroll: { title: p => `给${p ? ' ' + p + ' ' : ''}员工发工资`, detail: '确认工资都发到员工手上（Gusto / 现金），有问题的记下来。', due: () => nextDow(5) },
   cash: { title: p => `取现金发工资${p ? '（' + p + '）' : ''}`, detail: '', due: () => nextDow(5) },
   client_needs: { title: p => `问 ${p || '客户'} 还要人吗？要什么人？`, detail: '问客户这几天还要不要人、要什么人（岗位 / 人数 / 哪天到）。要人就交给客服去招。', due: () => D.today },
@@ -603,7 +606,7 @@ function renderCal() {
     const chips = gl.slice(0, 3).map(g => {
       const top = g.slice().sort((a, b) => rank(a) - rank(b))[0];
       const cls = isLate(top) ? 'late' : top.status;
-      const label = g.length > 1 ? `${(D.categories[top.category] || '').split(' ')[1] || top.title} ×${g.length}` : top.title;
+      const label = g.length > 1 ? `${(D.categories[top.category] || '').split(' ').slice(1).join(' ') || top.title} ×${g.length}` : top.title;
       return `<span class="chip ${cls}" title="${esc(g.map(t => t.title).join('\n'))}">${isLate(top) ? '⚠' : ''}${esc(label)}</span>`;
     }).join('') + (gl.length > 3 ? `<span class="muted" style="font-size:.66rem">+${gl.length - 3}</span>` : '');
     const cls = ['day', d.getMonth() !== m ? 'other' : '', ds === D.today ? 'today' : '', ds === (SEL || D.today) ? 'sel' : ''].join(' ');
@@ -1298,7 +1301,7 @@ function openRules() {
       <div style="min-width:0"><b>${esc(r.title)}</b> ${r.active ? '' : '<span class="tag" style="background:var(--g100);color:var(--g500)">已停用</span>'}</div>
       <button class="btn btn-outline btn-sm" onclick="openRule(${r.id})">✏ 修改</button>
     </div>
-    <div class="muted" style="margin-top:2px">${esc(D.categories[r.category] || '')} · 每周${r.weekdays.length === 7 ? '每天' : r.weekdays.map(w => WD[w]).join('、')} 生成 · ${r.due_days ? r.due_days + ' 天内完成' : '当天完成'}
+    <div class="muted" style="margin-top:2px">${esc(D.categories[r.category] || '')} · 每周${r.weekdays.length === 7 ? '每天' : r.weekdays.map(w => WD[w]).join('、')} 生成 · ${r.due_days ? r.due_days + ' 天内完成' : '当天完成'}${r.auto_roll ? '（没做完自动顺延）' : ''}
       · ${r.per_partner ? (r.partner_ids.length ? r.partner_ids.length + ' 个客户各一件' : '所有客户各一件（除已作废）') + (r.exclude_ids && r.exclude_ids.length ? `，去掉了 ${r.exclude_ids.length} 家` : '') : '一件'}
       · 跟进：${r.assignee_id ? esc(userName(r.assignee_id)) : '<b style="color:var(--red)">未指定</b>'}</div>
   </div>`).join('') : '<div class="empty">还没有固定任务</div>';
@@ -1335,6 +1338,7 @@ function openRule(id) {
   document.getElementById('rPartners').innerHTML = D.partners.map(p => `<label><input type="checkbox" value="${p.id}" data-st="${p.status}" ${r.partner_ids.includes(p.id) ? 'checked' : ''}> ${esc(p.name)} ${P_ST[p.status] ? `<span class="tag" style="background:${P_ST[p.status][2]};color:${P_ST[p.status][1]}">${P_ST[p.status][0]}</span>` : ''}</label>`).join('') || '<div class="muted" style="padding:.4rem">没有客户</div>';
   REX = new Set(r.exclude_ids || []); renderRex();
   document.getElementById('rReplace').checked = !!r.replace_open;
+  document.getElementById('rAutoRoll').checked = !!r.auto_roll;
   document.getElementById('rActive').checked = !!r.active;
   document.getElementById('rDel').style.display = id ? '' : 'none';
   rPerChanged();
@@ -1349,7 +1353,7 @@ function rPerChanged() { document.getElementById('rPartnersWrap').style.display 
 async function saveRule(btn) {
   const body = { title: rTitle.value, category: rCat.value, detail: rDetail.value, assignee_id: rAssignee.value, priority: rPri.value, due_days: +rDue.value,
     weekdays: [...document.querySelectorAll('#rDays input:checked')].map(x => +x.value), per_partner: rPer.checked,
-    partner_ids: rPer.checked ? [...document.querySelectorAll('#rPartners input:checked')].map(x => +x.value) : [], replace_open: rReplace.checked, active: rActive.checked, exclude_ids: [...REX] };
+    partner_ids: rPer.checked ? [...document.querySelectorAll('#rPartners input:checked')].map(x => +x.value) : [], replace_open: rReplace.checked, auto_roll: rAutoRoll.checked, active: rActive.checked, exclude_ids: [...REX] };
   btn.disabled = true;
   try {
     const j = await api(RULE_ID ? '/api/followup/rules/' + RULE_ID : '/api/followup/rules', { method: RULE_ID ? 'PUT' : 'POST', body });
