@@ -10944,6 +10944,24 @@ try {
     db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_rules_seq_v4', '1')").run();
   }
 } catch (e) { console.log('[followup] seq v4:', e.message); }
+// 顺序改成先开 invoice 再发工资: 工时表 → 核对工时 → 生成 invoice → 发邮件 → 发工资。
+// 已经走到「发工资」、还没开 invoice 的: 等模块都加载完, 按新顺序补上「生成 invoice」(发工资那件留着)
+try {
+  if (!db.prepare("SELECT 1 FROM app_settings WHERE key='followup_rules_seq_v5'").get()) {
+    const setAfter = db.prepare("UPDATE followup_rules SET after_cat=? WHERE category=? AND created_by_name='系统默认'");
+    setAfter.run('timesheet', 'verify_hours'); setAfter.run('verify_hours', 'invoice'); setAfter.run('invoice', 'invoice_email'); setAfter.run('invoice_email', 'payroll');
+    db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_rules_seq_v5', '1')").run();
+    setImmediate(() => {
+      try {
+        for (const p of db.prepare(`SELECT p.parent_id FROM followup_tasks p JOIN followup_tasks v ON v.id=p.parent_id
+            WHERE p.category='payroll' AND v.category='verify_hours' AND p.rule_id IS NOT NULL`).all()) {
+          const v = db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(p.parent_id);
+          if (v && !db.prepare("SELECT 1 FROM followup_tasks WHERE parent_id=? AND category='invoice'").get(v.id)) _fuOnInvoiceDone(v, '系统');
+        }
+      } catch (e) { console.log('[followup] seq v5 fill:', e.message); }
+    });
+  }
+} catch (e) { console.log('[followup] seq v5:', e.message); }
 // 总监 (admin + 所有修改需要审批) 和真正的 admin / staff 能布置、改、确认; 其他能进这页的 (客服等运营) 只能跟进记录、报完成
 const _fuBoss = req => _calDirector(req) || ['admin', 'staff'].includes(req.userRole);
 const _fuCanUse = req => ['admin', 'staff', 'cs'].includes(req.userRole);
