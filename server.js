@@ -12127,6 +12127,26 @@ async function sendFollowupMorning() {
   console.log(`[followup] 早上提醒: ${sent}/${byA.size}`);
   return { sent, total: byA.size };
 }
+// 晚上 18:00 (芝加哥, 跟日报同一时间): 每个跟进人一封「今天还没做完」—— 今天截止 / 已逾期、还没报完成的
+// (这些第二天还会在日程里; 做完了的第二天就不出现了)
+async function sendFollowupUndone() {
+  const day = _fuToday();
+  const open = _fuTaskRows("WHERE status='open' AND start_date <= ? AND due_date <= ?", day, day);
+  const base = (process.env.BASE_URL || '').replace(/\/$/, '');
+  const byA = new Map();
+  for (const t of open) if (t.assignee_email) { if (!byA.has(t.assignee_email)) byA.set(t.assignee_email, []); byA.get(t.assignee_email).push(t); }
+  let sent = 0;
+  for (const [email, list] of byA) {
+    const nOver = list.filter(t => t.overdue).length;
+    const subject = `⏰ 今天还没做完 ${day}：${list.length} 件${nOver ? '（' + nOver + ' 件已逾期）' : ''}`;
+    const text = [subject, '', `现在是芝加哥 ${FOLLOWUP_REPORT_HOUR}:00，下面这些今天该做完、还没报完成，页面上已经标红，明天还会在日程里：`, '',
+      ...list.map(t => `• ${t.overdue ? '⚠逾期 ' + t.due_date + ' ' : ''}${t.priority === 'high' ? '[紧急] ' : ''}${t.title}${t.partner_name && !t.title.includes(t.partner_name) ? '（' + t.partner_name + '）' : ''}${t.last_follow ? '\n    上次跟进 ' + t.last_follow.day + '：' + t.last_follow.note : '\n    今天还没跟进'}`),
+      '', `做完了去这里点「完成」：${base}/followup`].join('\n');
+    if (await sendEmail(email, subject, text).catch(() => false)) sent++;
+  }
+  console.log(`[followup] 没做完提醒: ${sent}/${byA.size}`);
+  return { sent, total: byA.size };
+}
 app.post('/api/followup/send-report', requireAdmin, async (req, res) => {
   if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能立刻发汇报' });
   try { res.json({ success: true, ...(await sendFollowupReport()) }); } catch (e) { res.status(500).json({ error: e.message }); }
@@ -12152,7 +12172,7 @@ setInterval(() => {
       if (n) console.log(`[followup] 提前生成 ${nd} 问客户要不要人 ${n} 家`);
     }
     _fuScanInvoices();   // 新开出的 invoice → 核对工时
-    for (const [h, key, fn] of [[FOLLOWUP_REPORT_HOUR, 'followup_report_', sendFollowupReport], [FOLLOWUP_REMIND_HOUR, 'followup_morning_', sendFollowupMorning]]) {
+    for (const [h, key, fn] of [[FOLLOWUP_REPORT_HOUR, 'followup_report_', sendFollowupReport], [FOLLOWUP_REPORT_HOUR, 'followup_undone_', sendFollowupUndone], [FOLLOWUP_REMIND_HOUR, 'followup_morning_', sendFollowupMorning]]) {
       if (hour !== h) continue;
       if (db.prepare('SELECT 1 FROM app_settings WHERE key=?').get(key + date)) continue;
       db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, '1')").run(key + date);
