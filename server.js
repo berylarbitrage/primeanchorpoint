@@ -10878,11 +10878,22 @@ try {
 db.exec(`CREATE TABLE IF NOT EXISTS followup_partner_req (
   partner_id INTEGER PRIMARY KEY, timesheet INTEGER DEFAULT 1, unload INTEGER DEFAULT 1, updated_by TEXT DEFAULT '', updated_at TEXT DEFAULT (datetime('now'))
 )`);
+// 工时表怎么来: ask = 要去要 (催对方交), send = 对方自己发来, make = 我们自己生成
+try { db.exec(`ALTER TABLE followup_partner_req ADD COLUMN ts_src TEXT DEFAULT 'ask'`); } catch (e) {}
+const _FU_TS_SRC = ['ask', 'send', 'make'];
 function _fuPartnerReq() {
-  const m = {}; for (const r of db.prepare('SELECT partner_id, timesheet, unload FROM followup_partner_req').all()) m[r.partner_id] = { timesheet: !!r.timesheet, unload: !!r.unload };
+  const m = {}; for (const r of db.prepare('SELECT partner_id, timesheet, unload, ts_src FROM followup_partner_req').all())
+    m[r.partner_id] = { timesheet: !!r.timesheet, unload: !!r.unload, ts_src: _FU_TS_SRC.includes(r.ts_src) ? r.ts_src : 'ask' };
   return m;
 }
-const _fuReqOf = (req, pid) => req[pid] || { timesheet: true, unload: true };
+const _fuReqOf = (req, pid) => req[pid] || { timesheet: true, unload: true, ts_src: 'ask' };
+// 周一那件的标题: 按工时表怎么来写 (规则标题里有 {要交} 才换; 自己改过的标题原样用)
+function _fuTsTitle(rt, pname, q) {
+  const plain = String(rt).replace(/\{公司\}/g, pname || '').replace(/\{要交\}/g, _fuReqText(q)).trim();
+  if (!/\{要交\}/.test(rt) || !q || !q.timesheet || !q.ts_src || q.ts_src === 'ask') return plain;
+  const base = q.ts_src === 'make' ? `我们生成 ${pname} 上周工时表` : `等 ${pname} 发来上周工时表`;
+  return q.unload ? `${base}，催交卸柜数据` : base;
+}
 const _fuReqText = q => [q.timesheet ? '工时表' : '', q.unload ? '卸柜数据' : ''].filter(Boolean).join(' + ');
 // 系统默认的催工时表: 标题里用 {要交}, 生成时按这家公司要交的换掉
 try {
@@ -11197,7 +11208,7 @@ function _fuGenerate(day = _fuToday(), only = '', ahead = false) {
       const key = `r${r.id}-${day}-${p ? p.id : 0}`;
       if (db.prepare('SELECT 1 FROM followup_tasks WHERE gen_key=?').get(key)) continue;
       try {
-        const id = _fuInsert({ title: String(r.title).replace(/\{公司\}/g, p ? p.name : '').replace(/\{要交\}/g, _fuReqText(q)).trim(), detail: r.detail, owner: r.owner, aid: (p && owners[p.id]) || r.assignee_id || null,
+        const id = _fuInsert({ title: r.category === 'timesheet' ? _fuTsTitle(r.title, p ? p.name : '', q) : String(r.title).replace(/\{公司\}/g, p ? p.name : '').replace(/\{要交\}/g, _fuReqText(q)).trim(), detail: r.detail, owner: r.owner, aid: (p && owners[p.id]) || r.assignee_id || null,
           priority: r.priority || 'normal', start: day, due: _fuAddDays(day, Math.max(0, r.due_days | 0)), category: r.category, pid: p ? p.id : null, pname: p ? p.name : '', employees: '[]' },
           { name: '固定任务' }, { rule_id: r.id, gen_key: key });
         _fuLog(id, 'create', '固定任务自动生成', null);
@@ -11681,17 +11692,17 @@ app.post('/api/followup/partner-req', requireAdmin, (req, res) => {
   for (const it of list) {
     const pid = parseInt(it && it.partner_id, 10);
     if (!valid.has(pid)) continue;
-    const q = { timesheet: !!it.timesheet, unload: !!it.unload };
-    db.prepare(`INSERT INTO followup_partner_req (partner_id, timesheet, unload, updated_by, updated_at) VALUES (?,?,?,?,datetime('now'))
-      ON CONFLICT(partner_id) DO UPDATE SET timesheet=excluded.timesheet, unload=excluded.unload, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).run(pid, q.timesheet ? 1 : 0, q.unload ? 1 : 0, name);
+    const q = { timesheet: !!it.timesheet, unload: !!it.unload, ts_src: _FU_TS_SRC.includes(it.ts_src) ? it.ts_src : 'ask' };
+    db.prepare(`INSERT INTO followup_partner_req (partner_id, timesheet, unload, ts_src, updated_by, updated_at) VALUES (?,?,?,?,?,datetime('now'))
+      ON CONFLICT(partner_id) DO UPDATE SET timesheet=excluded.timesheet, unload=excluded.unload, ts_src=excluded.ts_src, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).run(pid, q.timesheet ? 1 : 0, q.unload ? 1 : 0, q.ts_src, name);
     for (const t of db.prepare(`SELECT t.id, t.title, r.title AS rt, t.partner_name FROM followup_tasks t JOIN followup_rules r ON r.id=t.rule_id
         WHERE t.category='timesheet' AND t.status='open' AND t.partner_id=?`).all(pid)) {
       if (!q.timesheet && !q.unload) {
         db.prepare("UPDATE followup_tasks SET status='cancelled', closed_at=?, closed_by=? WHERE id=?").run(now, name, t.id);
         _fuLog(t.id, 'cancel', '这家公司设成不用交工时表也不用交卸柜数据', req); cancelled++;
       } else if (/\{要交\}/.test(t.rt)) {
-        const nt = String(t.rt).replace(/\{公司\}/g, t.partner_name || '').replace(/\{要交\}/g, _fuReqText(q)).trim();
-        if (nt !== t.title) { db.prepare('UPDATE followup_tasks SET title=? WHERE id=?').run(nt, t.id); _fuLog(t.id, 'edit', `改成催：${_fuReqText(q)}`, req); changed++; }
+        const nt = _fuTsTitle(t.rt, t.partner_name || '', q);
+        if (nt !== t.title) { db.prepare('UPDATE followup_tasks SET title=? WHERE id=?').run(nt, t.id); _fuLog(t.id, 'edit', `改成：${nt}`, req); changed++; }
       }
     }
   }
