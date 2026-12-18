@@ -11460,7 +11460,68 @@ app.delete('/api/followup/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM followup_tasks WHERE id=?').run(req.params.id);
   res.json({ success: true });
 });
-// 工时有异议: 核对工时、生成 invoice 之后 (发邮件、发工资) 都能提。单独生成一件「工时异议」交给客服处理,
+// 每周工时那一行 (一家公司一步一步来): admin / 总监 一键「撤回一步」或「重置」
+// 撤回: 最后那一步还开着 → 删掉它, 上一步重新打开; 最后那一步已经做完 (例如发完工资) → 重新打开它
+// 重置: 第一步以后生成的全部删掉, 第一步重新打开 (工时异议那条线不动, 挂回第一步)
+const _FU_CHAIN = ['timesheet', 'verify_hours', 'invoice', 'invoice_email', 'payroll'];
+function _fuChainOf(t) {
+  let root = t;
+  for (let i = 0; i < 10 && root.parent_id; i++) {
+    const p = db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(root.parent_id);
+    if (!p || !_FU_CHAIN.includes(p.category) || p.status === 'cancelled') break;
+    root = p;
+  }
+  const list = [root];
+  for (let i = 0; i < list.length && i < 20; i++) {
+    for (const c of db.prepare("SELECT * FROM followup_tasks WHERE parent_id=? AND status != 'cancelled' ORDER BY id").all(list[i].id))
+      if (_FU_CHAIN.includes(c.category)) list.push(c);
+  }
+  return list;
+}
+function _fuDropTask(id, toParent) {
+  db.prepare('UPDATE followup_tasks SET parent_id=? WHERE parent_id=?').run(toParent, id);   // 挂在它下面的 (工时异议) 挂回去
+  db.prepare('DELETE FROM followup_logs WHERE task_id=?').run(id);
+  db.prepare('DELETE FROM followup_delay WHERE task_id=?').run(id);
+  db.prepare('DELETE FROM followup_tasks WHERE id=?').run(id);
+}
+function _fuReopen(t, note, req) {
+  db.prepare("UPDATE followup_tasks SET status='open', done_at='', done_by='', closed_at='', closed_by='' WHERE id=?").run(t.id);
+  _fuLog(t.id, 'reopen', note, req);
+}
+app.post('/api/followup/:id/chain', requireAdmin, (req, res) => {
+  if (!_fuCanDelete(req)) return res.status(403).json({ error: '只有总监 / admin 能撤回、重置' });
+  const t = db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(req.params.id);
+  if (!t || !_FU_CHAIN.includes(t.category)) return res.status(404).json({ error: '找不到这一步' });
+  const action = (req.body || {}).action, name = _calName(req);
+  const chain = _fuChainOf(t), root = chain[0], last = chain[chain.length - 1];
+  const step = x => (_FU_CATS[x.category] || '').replace(/^\S+\s/, '');
+  try { db.transaction(() => {
+    if (action === 'undo') {
+      if (last.status !== 'open') { _fuReopen(last, `${name} 撤回：「${step(last)}」重新打开`, req); return; }
+      if (last.id === root.id) throw Object.assign(new Error('已经是第一步了，没有可以撤回的'), { code: 400 });
+      const parent = chain.find(x => x.id === last.parent_id) || root;
+      _fuDropTask(last.id, parent.id);
+      _fuReopen(parent, `${name} 撤回：去掉「${step(last)}」，「${step(parent)}」重新打开`, req);
+    } else if (action === 'reset') {
+      if (chain.length === 1 && root.status === 'open') throw Object.assign(new Error('还在第一步，不用重置'), { code: 400 });
+      for (const x of chain.slice(1).reverse()) _fuDropTask(x.id, root.id);
+      _fuReopen(root, `${name} 重置：后面 ${chain.length - 1} 步都去掉，从「${step(root)}」重新开始`, req);
+    } else throw Object.assign(new Error('action 只能是 undo / reset'), { code: 400 });
+  })(); } catch (e) { return res.status(e.code || 500).json({ error: e.message }); }
+  res.json({ success: true });
+});
+// 取现金: 每周三自动出现一件「取现金发工资」(周五前), 跟进人用最近一次取现金的那个人
+try {
+  if (!db.prepare("SELECT 1 FROM app_settings WHERE key='followup_cash_rule_v1'").get()) {
+    db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_cash_rule_v1', '1')").run();
+    if (!db.prepare("SELECT 1 FROM followup_rules WHERE category='cash' AND active=1").get()) {
+      const last = db.prepare("SELECT assignee_id FROM followup_tasks WHERE category='cash' AND assignee_id IS NOT NULL ORDER BY id DESC").get();
+      db.prepare(`INSERT INTO followup_rules (title, category, detail, assignee_id, weekdays, due_days, per_partner, replace_open, created_by_name) VALUES (?,?,?,?,?,?,0,0,'系统默认')`)
+        .run('取现金发工资', 'cash', '每周三：问能不能取现金 → 会计定金额 → 约时间 → 取现金 → 发工资，发完才算结束。', last ? last.assignee_id : null, '3', 2);
+    }
+  }
+} catch (e) { console.log('[followup] cash rule:', e.message); }
+// 工时有异议:核对工时、生成 invoice 之后 (发邮件、发工资) 都能提。单独生成一件「工时异议」交给客服处理,
 // 不挡住后面的步骤 —— 异议没处理完, 工资也照常按时发
 app.post('/api/followup/:id/dispute', requireAdmin, (req, res) => {
   if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
