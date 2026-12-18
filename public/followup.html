@@ -898,7 +898,7 @@ function renderPanel() {
   let html = TAB === 'todo' ? askBox() : '';
   if (TAB === 'todo') {
     // 问客户要不要人: 今天这一批全部列出来 (回答过的也留着, 整行按状态变色)
-    const needs = filt(D.tasks.filter(t => t.category === 'client_needs' && !['cancelled', 'missed'].includes(t.status) && t.start_date <= D.today && (t.status === 'open' || t.start_date === D.today)))
+    const needs = filt(D.tasks.filter(t => t.category === 'client_needs' && !['cancelled', 'missed'].includes(t.status) && t.start_date === D.today))
       .sort((a, b) => String(a.partner_name).localeCompare(String(b.partner_name)));
     // 每周工时 / invoice: 同一家公司的放在一行
     const wk = filt(D.tasks.filter(t => isWk(t) && started(t) && (['open', 'done'].includes(t.status) || (t.status === 'closed' && closedDay(t) === D.today))));
@@ -936,12 +936,14 @@ function needState(t) {
     return { st: ns.length ? 'chase' : 'wait', nudges: ns, rc };
   }
   if (t.need === 'no') return { st: 'no', rc };
+  // 那天没问到 / 没回 (第二天记为没做到): 空着, 不算不要人
+  if (!t.need && ['missed', 'cancelled'].includes(t.status)) return { st: 'blank', rc: null };
   if (rc && rc.status === 'open') return { st: 'hiring', rc };
   if (rc) return { st: 'hired', rc };
   // 客户说要人, 但「给 X 招人」那件被删掉 / 取消了 → 提示, 可以重新要人
-  return { st: t.need === 'yes' ? 'lost' : 'no', rc };
+  return { st: t.need === 'yes' ? 'lost' : 'blank', rc };
 }
-const NEED_ST = { wait: ['还没问', '#fff', '#64748b'], chase: ['没回复 · 催着', '#fffbeb', '#b45309'], no: ['不要人', '#f1f5f9', '#475569'], hiring: ['要人 · 招聘中', '#fff7ed', '#c2410c'], hired: ['招聘完成', '#ecfdf5', '#047857'], lost: ['要人 · 招人那件没了', '#fef2f2', '#b91c1c'] };
+const NEED_ST = { wait: ['还没问', '#fff', '#64748b'], chase: ['没回复 · 催着', '#fffbeb', '#b45309'], no: ['不要人', '#f1f5f9', '#475569'], hiring: ['要人 · 招聘中', '#fff7ed', '#c2410c'], hired: ['招聘完成', '#ecfdf5', '#047857'], lost: ['要人 · 招人那件没了', '#fef2f2', '#b91c1c'], blank: ['', '#fff', '#94a3b8'] };
 async function restoreRecruit(id) {
   const j = await api(`/api/followup/${id}/log`, { method: 'POST', body: { kind: 'reopen', note: '恢复招人（之前被取消了）' } });
   if (j.error) return toast(j.error, true);

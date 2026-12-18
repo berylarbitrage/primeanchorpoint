@@ -11293,6 +11293,14 @@ function _fuGenerate(day = _fuToday(), only = '', ahead = false) {
   const dow = new Date(day + 'T12:00:00Z').getUTCDay();
   let made = 0;
   if (day === _fuToday()) _fuAutoRoll(day);
+  // 每天问的那种 (问客户要不要人): 不顺延 —— 过了那天还没问 / 没回的, 第二天一到就记为「没做到」(空着, 不算不要人),
+  // 今天没有新一轮 (例如周日) 也一样, 不留到第二天
+  if (day === _fuToday() && !only) {
+    for (const x of db.prepare(`SELECT t.id FROM followup_tasks t JOIN followup_rules r ON r.id=t.rule_id WHERE COALESCE(r.replace_open,0)=1 AND t.status='open' AND t.start_date < ?`).all(day)) {
+      db.prepare("UPDATE followup_tasks SET status='missed', closed_at=?, closed_by='系统' WHERE id=?").run(new Date().toISOString(), x.id);
+      _fuLog(x.id, 'missed', '过了那天还没问到，不顺延，记为没做到', null);
+    }
+  }
   for (const r of _fuRules()) {
     if (!r.active || !r.weekdays.includes(dow)) continue;
     if (only && r.category !== only) continue;
