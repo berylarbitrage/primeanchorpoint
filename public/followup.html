@@ -597,6 +597,8 @@ function renderStats() {
 
 // ── 日历: 截止日显示工作; 同一类型的固定任务 (每个客户一件) 合成一条「× N」, 颜色按最急的那件 ──
 // 取现金: 从开始那天到今天 (或约好的那天) 每天都显示在日历上
+// 还没做完的: 从开始那天到截止那天每天都显示 (例如周一开始、周二截止的催工时表, 周一也看得到)
+const spanOn = (t, ds) => t.category !== 'client_needs' && t.status === 'open' && t.start_date <= ds && ds < t.due_date;
 // 发完了的也一样: 从开始那天一直显示到发工资结束那天
 const cashOn = (t, ds) => {
   if (t.category !== 'cash' || ['cancelled', 'missed'].includes(t.status) || t.start_date > ds) return false;
@@ -615,7 +617,7 @@ function renderCal() {
   for (let i = 0; i < 42; i++) {
     const d = new Date(start); d.setDate(start.getDate() + i);
     const ds = ymd(d);
-    let list = D.tasks.filter(t => t.due_date === ds || cashOn(t, ds));
+    let list = D.tasks.filter(t => t.due_date === ds || cashOn(t, ds) || spanOn(t, ds));
     if (ds === D.today) list = [...D.tasks.filter(t => isLate(t)), ...list];
     const groups = new Map();
     for (const t of list) {
@@ -676,7 +678,7 @@ function renderPanel() {
     tabsEl.innerHTML = `<button class="tab" onclick="pickDay('${D.today}')">‹ 回到今天的工作清单</button>`;
     const dayLogs = [];
     for (const t of filt(D.tasks)) for (const l of t.logs) if (l.day === SEL && l.kind !== 'edit') dayLogs.push({ t, l });
-    const due = filt(D.tasks.filter(t => (t.due_date === SEL || cashOn(t, SEL)) && t.category !== 'client_needs'));
+    const due = filt(D.tasks.filter(t => (t.due_date === SEL || cashOn(t, SEL) || spanOn(t, SEL)) && t.category !== 'client_needs'));
     const dayNeeds = filt(D.tasks.filter(t => t.category === 'client_needs' && t.start_date === SEL && !['cancelled'].includes(t.status))).sort((a, b) => String(a.partner_name).localeCompare(String(b.partner_name)));
     document.getElementById('panelTitle').textContent = `${SEL}（${WD[new Date(SEL + 'T12:00:00').getDay()]}）${SEL < D.today ? ' · 回看' : SEL > D.today ? ' · 以后' : ''}`;
     panel.innerHTML = (dayNeeds.length ? needsBox(dayNeeds, SEL) : '') + `<div style="font-weight:700;font-size:.86rem;margin:.2rem 0 .4rem">当天的工作（${due.length}）</div>${due.length ? due.map(taskCard).join('') : '<div class="empty">没有</div>'}
