@@ -207,6 +207,7 @@ async function login() {
   }).then(x=>x.json()).catch(()=>({}));
   if (r.mfa_required) { location.href = '/mfa?token=' + encodeURIComponent(r.mfa_token || '') + '&next=' + encodeURIComponent(location.pathname + location.search); return; }
   if (!r.success) { document.getElementById('gateErr').textContent = r.error || '登录失败'; return; }
+  if (r.role === 'manager' && r.all_partners) r.role = 'cs';   // 运营经理: 这页按客服用
   if (!['admin', 'cs', 'accounting'].includes(r.role)) { document.getElementById('gateErr').textContent = '银行数据只有管理员、客服和会计能看'; return; }
   ROLE = r.role;
   TOKEN = r.token; localStorage.setItem('adminToken', TOKEN);
@@ -507,6 +508,7 @@ async function syncNow() {
 if (TOKEN) {
   fetch('/api/admin/me', { headers: { 'Authorization': 'Bearer ' + TOKEN } })
     .then(r => r.json()).then(r => {
+      if (r && r.role === 'manager' && r.all_partners) r.role = 'cs';   // 运营经理: 这页按客服用
       if (r && r.username && ['admin', 'cs', 'accounting'].includes(r.role)) { ROLE = r.role; start(); }
       else showGate(r && r.username ? '银行数据只有管理员、客服和会计能看' : '');
     }).catch(() => showGate(''));

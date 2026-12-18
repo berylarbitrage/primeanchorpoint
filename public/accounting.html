@@ -1695,6 +1695,7 @@ async function acctActivate() {
   finishLogin(r);
 }
 function finishLogin(r) {
+  if (r.role === 'manager' && r.all_partners) r.role = 'cs';   // 运营经理: 这页按客服用
   if (!['accounting', 'cs', 'admin', 'staff'].includes(r.role)) {
     document.getElementById('gateErr').textContent = '此页面仅限会计 / 客服 / 管理员账号登录';
     return;
@@ -12876,6 +12877,7 @@ function _zipStore(files) {
 (async () => {
   if (TOKEN) {
     const me = await fetch('/api/admin/me', { headers: { 'Authorization': 'Bearer ' + TOKEN } }).then(x => x.ok ? x.json() : null).catch(() => null);
+    if (me && me.role === 'manager' && me.all_partners) me.role = 'cs';   // 运营经理: 这页按客服用
     if (me && ['accounting', 'cs', 'admin', 'staff'].includes(me.role)) {
       USER = { username: me.username || '', role: me.role, display_name: me.display_name || '', bank_ann_reviewer: !!me.bank_ann_reviewer };
       ROLE = me.role;
