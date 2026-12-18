@@ -48867,7 +48867,8 @@ app.get('/api/acct/referral-options', requireAdmin, requireAcctView, (req, res) 
 // 🔎 查一个人的全部面试记录: 按姓名或电话 (4 位以上数字按包含) 跨所有面试来源汇总,
 // 时间倒序。来源: 介绍记录 / 面试登记 (701 初试 + 仓库面试) / 线上预约面试 (含历史存档) /
 // 短信约的面试 / 面试结果 (技能评估)。只回页面要显示的字段。
-app.get('/api/acct/interview-lookup', requireAdmin, requireRole('accounting', 'admin', 'cs'), (req, res) => {
+// 运营经理 (manager + 所有客户公司) 也能查: 只回这张面试记录表 (没有介绍费、付款这些明细), 好知道每个人是谁招的
+app.get('/api/acct/interview-lookup', requireAdmin, (req, res, next) => (['accounting', 'admin', 'cs'].includes(req.userRole) || req.opsManager) ? next() : res.status(403).json({ error: 'Permission denied' }), (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
     const ql = q.toLowerCase();
@@ -48876,24 +48877,27 @@ app.get('/api/acct/interview-lookup', requireAdmin, requireRole('accounting', 'a
     const dg = v => String(v || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
     const hit = (name, phone) => (ql && String(name || '').toLowerCase().includes(ql)) || (dq.length >= 4 && dg(phone).includes(dq));
     const items = [];
-    const push = o => items.push(Object.assign({ source: '', date: '', name: '', phone: '', place: '', result: '', detail: '' }, o));
+    const push = o => items.push(Object.assign({ source: '', date: '', name: '', phone: '', place: '', result: '', detail: '', by: '' }, o));
+    // 谁招的 / 谁录的: 记录上存的是账号名, 换成显示名
+    const _nm = { zhangni: '张倪' }; try { db.prepare('SELECT username, display_name FROM admin_users').all().forEach(u => { const k = String(u.username || '').toLowerCase(); if (k && !_nm[k]) _nm[k] = String(u.display_name || '').trim() || u.username; }); } catch (e) {}
+    const who = v => { const k = String(v || '').trim(); return k ? (_nm[k.toLowerCase()] || k) : ''; };
     const safe = fn => { try { fn(); } catch (e) {} };
     // 介绍记录
     safe(() => db.prepare(`SELECT id, worker_name, worker_phone, interview_at, interview_status, interview_attended_at, interview_fail_reason, warehouse_name, warehouse_address,
-        job_title, foreman_name, COALESCE(hr_self,0) AS hr_self, work_start_date, worker_wage FROM referrals`).all().forEach(r => {
+        job_title, foreman_name, COALESCE(hr_self,0) AS hr_self, work_start_date, worker_wage, created_by, hr_name FROM referrals`).all().forEach(r => {
       if (!hit(r.worker_name, r.worker_phone)) return;
-      push({ source: 'referral', ref_id: r.id, date: String(r.interview_at || '').replace('T', ' '), name: r.worker_name, phone: r.worker_phone,
+      push({ source: 'referral', ref_id: r.id, by: (r.hr_self && r.hr_name) ? r.hr_name : who(r.created_by), date: String(r.interview_at || '').replace('T', ' '), name: r.worker_name, phone: r.worker_phone,
         place: [r.warehouse_name, r.warehouse_address].filter(Boolean).join(' · '),
         result: r.interview_status === 'attended' ? '去了' : r.interview_status === 'no_show' ? '没去' : r.interview_status === 'failed' ? '没通过' + (r.interview_fail_reason ? '：' + r.interview_fail_reason : '') : '待标记',
-        detail: [r.job_title, r.hr_self ? 'HR 自己招的' : (r.foreman_name ? '工头 ' + r.foreman_name : ''), r.worker_wage ? '工资 ' + r.worker_wage : '',
+        detail: [r.job_title, r.hr_self ? 'HR 自己招的' : (r.foreman_name ? '工头 ' + r.foreman_name : ''), (r.worker_wage && !req.opsManager) ? '工资 ' + r.worker_wage : '',
           r.work_start_date ? r.work_start_date + ' 开始上班' : '', r.interview_attended_at ? '到场 ' + r.interview_attended_at : ''].filter(Boolean).join(' · ') });
     }));
     // 面试登记: 701 初试 + 仓库面试 各算一条
     safe(() => db.prepare(`SELECT * FROM interview_registry`).all().forEach(r => {
       if (!hit(r.name, r.phone)) return;
-      if (r.s701_at || r.s701_result) push({ source: 'registry701', date: r.s701_at || '', name: r.name, phone: r.phone, place: r.s701_place || '701 初试',
+      if (r.s701_at || r.s701_result) push({ source: 'registry701', by: who(r.created_by), date: r.s701_at || '', name: r.name, phone: r.phone, place: r.s701_place || '701 初试',
         result: r.s701_result || '', detail: [r.position, r.notes].filter(Boolean).join(' · ') });
-      if (r.wh_at || r.wh_result || r.wh_partner_name) push({ source: 'registryWh', date: r.wh_at || '', name: r.name, phone: r.phone,
+      if (r.wh_at || r.wh_result || r.wh_partner_name) push({ source: 'registryWh', by: who(r.created_by), date: r.wh_at || '', name: r.name, phone: r.phone,
         place: [r.wh_partner_name, r.wh_address].filter(Boolean).join(' · '), result: r.wh_result || '', detail: [r.position, r.notes].filter(Boolean).join(' · ') });
     }));
     // 线上预约面试: 历史存档 + 当前的
@@ -48909,15 +48913,15 @@ app.get('/api/acct/interview-lookup', requireAdmin, requireRole('accounting', 'a
       push({ source: 'booking', date: r.slot_datetime, name: r.name, phone: r.phone, place: r.location, result: r.status, detail: [r.interview_type, r.admin_notes].filter(Boolean).join(' · ') });
     }));
     // 短信约的面试
-    safe(() => db.prepare(`SELECT i.interview_at, i.address, i.note, i.status, c.name, c.phone_e164 FROM sms_interviews i JOIN sms_contacts c ON c.id=i.contact_id`).all().forEach(r => {
+    safe(() => db.prepare(`SELECT i.interview_at, i.address, i.note, i.status, i.created_by, c.name, c.phone_e164 FROM sms_interviews i JOIN sms_contacts c ON c.id=i.contact_id`).all().forEach(r => {
       if (!hit(r.name, r.phone_e164)) return;
-      push({ source: 'sms', date: String(r.interview_at || '').replace('T', ' '), name: r.name, phone: r.phone_e164, place: r.address, result: r.status, detail: r.note });
+      push({ source: 'sms', by: who(r.created_by), date: String(r.interview_at || '').replace('T', ' '), name: r.name, phone: r.phone_e164, place: r.address, result: r.status, detail: r.note });
     }));
     // 面试结果 (技能评估)
     safe(() => db.prepare(`SELECT * FROM interview_results`).all().forEach(r => {
       if (!hit(r.person_name, r.phone)) return;
       const yn = (v, t) => v == null ? '' : (v ? '✓' : '✗') + t;
-      push({ source: 'result', date: r.created_at, name: r.person_name, phone: r.phone, place: '',
+      push({ source: 'result', by: who(r.created_by), date: r.created_at, name: r.person_name, phone: r.phone, place: '',
         result: [yn(r.forklift, '叉车'), yn(r.cherry_picker, '高位叉车'), yn(r.container_unload, '卸柜'), yn(r.lang_en, '英语'), yn(r.lang_es, '西语'), yn(r.lang_zh, '中文')].filter(Boolean).join(' '),
         detail: [r.note, r.created_by ? '记录人 ' + r.created_by : ''].filter(Boolean).join(' · ') });
     }));
