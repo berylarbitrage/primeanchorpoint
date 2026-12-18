@@ -134,6 +134,7 @@ i.req{color:#dc2626;font-style:normal;margin-left:1px}
 .day-chip{width:38px;height:38px;border-radius:50%;border:1.5px solid var(--gray-200);background:#fff;font-weight:800;font-size:.86rem;color:var(--gray-600);cursor:pointer;font-family:inherit;transition:all .12s}
 .day-chip:hover{border-color:var(--accent)}
 .day-chip.on{background:var(--sky);border-color:var(--sky);color:#fff}
+.day-chip.sm{width:30px;height:30px;font-size:.76rem}
 .quick-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px}
 .qlink{border:none;background:none;color:var(--sky);font-weight:700;font-size:.76rem;cursor:pointer;padding:0;font-family:inherit}
 .qlink.mute{color:var(--gray-400);font-weight:500}
@@ -220,7 +221,7 @@ i.req{color:#dc2626;font-style:normal;margin-left:1px}
 
         <div class="fgroup" data-step="3">
           <div class="fgroup-title"><span class="step">3</span>上班时间 &amp; 工资</div>
-          <label>一周哪几天上班 <i class="req">*</i></label>
+          <label>一周哪几天上班 <i class="req">*</i> <span class="sub">各班次天数不一样的，在下面班次里单独选</span></label>
           <div id="dayChips" class="day-row">
             <button type="button" class="day-chip" data-d="一" onclick="toggleDay(this)">一</button><button type="button" class="day-chip" data-d="二" onclick="toggleDay(this)">二</button><button type="button" class="day-chip" data-d="三" onclick="toggleDay(this)">三</button><button type="button" class="day-chip" data-d="四" onclick="toggleDay(this)">四</button><button type="button" class="day-chip" data-d="五" onclick="toggleDay(this)">五</button><button type="button" class="day-chip" data-d="六" onclick="toggleDay(this)">六</button><button type="button" class="day-chip" data-d="日" onclick="toggleDay(this)">日</button>
           </div>
@@ -252,6 +253,14 @@ i.req{color:#dc2626;font-style:normal;margin-left:1px}
             </div>
             <div class="shift-line">
               <input type="time" id="sfStart" style="flex:1"><span class="plus">–</span><input type="time" id="sfEnd" style="flex:1">
+            </div>
+            <div class="shift-line" style="flex-wrap:wrap;gap:5px">
+              <span class="mini-lbl">该班次上班日</span>
+              <span id="sfDayChips" class="day-row" style="gap:4px"><button type="button" class="day-chip sm" data-d="一" onclick="toggleSfDay(this)">一</button><button type="button" class="day-chip sm" data-d="二" onclick="toggleSfDay(this)">二</button><button type="button" class="day-chip sm" data-d="三" onclick="toggleSfDay(this)">三</button><button type="button" class="day-chip sm" data-d="四" onclick="toggleSfDay(this)">四</button><button type="button" class="day-chip sm" data-d="五" onclick="toggleSfDay(this)">五</button><button type="button" class="day-chip sm" data-d="六" onclick="toggleSfDay(this)">六</button><button type="button" class="day-chip sm" data-d="日" onclick="toggleSfDay(this)">日</button></span>
+              <button type="button" class="qlink" onclick="setSfDays('一二三四五', true)">周一至五</button>
+              <button type="button" class="qlink" onclick="setSfDays('六日', true)">周末</button>
+              <button type="button" class="qlink" onclick="setSfDays('一二三四五六日', true)">每天</button>
+              <span class="mini-lbl" style="font-weight:400">不选 = 按上面「一周哪几天上班」</span>
             </div>
             <div class="shift-line" style="flex-wrap:wrap;gap:5px">
               <span class="mini-lbl">该班次语言</span>
@@ -553,7 +562,7 @@ function payChips(j) {
   if (j.foreman_cap) g += '<span class="pay-chip cap">🦺 工头上限 ' + esc(j.foreman_cap) + '</span>';
   if (g) h += '<div class="pay-line">' + g + '</div>';
   if (j.gender_req && j.gender_req !== '不限') h += '<div class="pay-line"><span class="pay-chip" style="background:#fdf2f8;border-color:#fbcfe8;color:#be185d">' + (j.gender_req === '女' ? '🚺' : '🚹') + ' 限' + esc(j.gender_req) + '</span></div>';
-  if (j.work_days) h += '<div class="pay-line"><span class="pay-chip" style="background:#eef2ff;border-color:#c7d2fe;color:#4338ca">📅 ' + esc(daysLabel(j.work_days)) + '</span></div>';
+  if (j.work_days && !_allShiftsHaveDays(shifts)) h += '<div class="pay-line"><span class="pay-chip" style="background:#eef2ff;border-color:#c7d2fe;color:#4338ca">📅 ' + esc(daysLabel(j.work_days)) + '</span></div>';
   const req = [];
   if (j.language_req) req.push('<span class="pay-chip" style="background:#f0f9ff;border-color:#bae6fd;color:#0369a1">🗨️ ' + esc(j.language_req) + '</span>');
   if (j.ead_required) req.push('<span class="pay-chip" style="background:#fff7ed;border-color:#fed7aa;color:#c2410c">🪪 需要真 EAD</span>');
@@ -599,12 +608,23 @@ function daysLabel(d) {
   if (d.length >= 3 && i >= 0) return '周' + d[0] + '至周' + d[d.length - 1];  // 连续的几天
   return d.split('').map(c => '周' + c).join('、');
 }
-function _daysValue() { return [...document.querySelectorAll('.day-chip.on')].map(b => b.getAttribute('data-d')).join(''); }
+function _daysValue() { return [...document.querySelectorAll('#dayChips .day-chip.on')].map(b => b.getAttribute('data-d')).join(''); }
 function setDays(d) {
-  document.querySelectorAll('.day-chip').forEach(b => b.classList.toggle('on', String(d || '').includes(b.getAttribute('data-d'))));
+  document.querySelectorAll('#dayChips .day-chip').forEach(b => b.classList.toggle('on', String(d || '').includes(b.getAttribute('data-d'))));
   document.getElementById('dayLabel').textContent = daysLabel(_daysValue());
 }
 function toggleDay(btn) { btn.classList.toggle('on'); setDays(_daysValue()); }
+// ─── 班次自己的上班日 (可选): 不选就按上面整体的「一周哪几天上班」 ───
+function _sfDaysValue() { return [...document.querySelectorAll('#sfDayChips .day-chip.on')].map(b => b.getAttribute('data-d')).join(''); }
+function setSfDays(d, quick) {
+  if (quick && d && _sfDaysValue() === d) d = '';  // 再点一次同一个快捷 = 取消
+  document.querySelectorAll('#sfDayChips .day-chip').forEach(b => b.classList.toggle('on', String(d || '').includes(b.getAttribute('data-d'))));
+  if (typeof rfCheck === 'function' && document.getElementById('rfMissing')) rfCheck();
+}
+function toggleSfDay(btn) { btn.classList.toggle('on'); setSfDays(_sfDaysValue()); }
+// 每个班次都单独选了上班日 → 整体的「一周哪几天上班」可以不填, 卡片上也不再重复显示
+function _allShiftsHaveDays(rows) { return rows.length > 0 && rows.every(r => r && r.days); }
+function _unionDays(rows) { return DAY_ORDER.split('').filter(c => rows.some(r => String((r && r.days) || '').includes(c))).join(''); }
 function _radio(name) { const r = document.querySelector('input[name="' + name + '"]:checked'); return r ? r.value : ''; }
 function _setRadio(name, v) { document.querySelectorAll('input[name="' + name + '"]').forEach(r => { r.checked = v !== '' && r.value === String(v); }); }
 function onIvChange() {
@@ -623,9 +643,10 @@ function rfCheck() {
   // 编辑老招工: 人数已经写进工种 (「× 5人」) 的不用再填
   need($('fHeadcount').value.trim() || / × /.test($('fPosition').value), '要几个人', $('fHeadcount'));
   need(_radio('fGender'), '性别', $('segGender'));
-  need(_daysValue(), '一周哪几天上班', $('dayChips'));
   // 编辑区填了还没点「+ 加班次」的也算 (发布时自动加进去)
   const pending = $('sfStart').value && $('sfEnd').value;
+  const allRows = pending ? _shiftRows.concat([{ days: _sfDaysValue() }]) : _shiftRows;
+  need(_daysValue() || _allShiftsHaveDays(allRows), '一周哪几天上班（或每个班次单独选）', $('dayChips'));
   need(_shiftRows.length || pending, '班次（时间）', document.querySelector('.shift-box'));
   const unified = $('fWorkerPay').value.trim();
   const rowsPaid = _shiftRows.every(r => r.worker_pay) && (!pending || $('sfWorkerPay').value.trim());
@@ -652,16 +673,20 @@ function addShiftRow() {
   let shift = name + (name2 && name2 !== name ? '+' + name2 : '');
   if (st && en) shift += ' ' + st + '–' + en;
   else if (st) shift += ' ' + st + ' 开始';
+  // 班次单独的上班日写进班次名 (如「早班 07:30–18:00 · 周四至周日」), 面试/介绍/文案里都能直接看到
+  const days = _sfDaysValue();
+  if (days) shift += ' · ' + daysLabel(days);
   const wp = document.getElementById('sfWorkerPay').value.trim();
   const fc = document.getElementById('sfForemanCap').value.trim();
   if (_shiftRows.some(r => r.shift === shift)) { toast('这个班次已经加过了'); return; }
-  _shiftRows.push({ shift, worker_pay: wp, foreman_cap: fc, lang: _sfLangValue() });
+  _shiftRows.push({ shift, worker_pay: wp, foreman_cap: fc, lang: _sfLangValue(), days });
   document.getElementById('sfName2').value = '';
   document.getElementById('sfStart').value = '';
   document.getElementById('sfEnd').value = '';
   document.getElementById('sfWorkerPay').value = '';
   document.getElementById('sfForemanCap').value = '';
   document.querySelectorAll('.sf-lang.on').forEach(b => b.classList.remove('on'));
+  setSfDays('');
   renderShiftRows();
 }
 function removeShiftRow(i) { _shiftRows.splice(i, 1); renderShiftRows(); }
@@ -681,6 +706,7 @@ function editShiftRow(i) {
   document.getElementById('sfForemanCap').value = r.foreman_cap || '';
   const parts = String(r.lang || '').split(',').map(x => x.trim()).filter(Boolean);
   document.querySelectorAll('.sf-lang').forEach(b => b.classList.toggle('on', parts.includes(b.getAttribute('data-lv'))));
+  setSfDays(r.days || '');
   _shiftRows.splice(i, 1);
   renderShiftRows();
   toast('已放回上面编辑，改完点「+ 加班次」');
@@ -1232,6 +1258,7 @@ function cancelEdit() {
   ['fPosition', 'fDetails', 'fWorkerPay', 'fForemanCap', 'fHeadcount', 'fWarehouseOther', 'fIvNotes', 'sfWorkerPay', 'sfForemanCap', 'fAddress'].forEach(id => document.getElementById(id).value = '');
   document.getElementById('fAddress')._auto = '';
   _shiftRows = [];
+  setSfDays('');
   renderShiftRows();
   _setRadio('fIv', '');
   onIvChange();
@@ -1272,7 +1299,7 @@ async function saveJob() {
       ead_required: _radio('fEad') === '1' ? 1 : 0,
       gender_req: _radio('fGender'),
       address: document.getElementById('fAddress').value.trim(),
-      work_days: _daysValue()
+      work_days: _daysValue() || (_allShiftsHaveDays(_shiftRows) ? _unionDays(_shiftRows) : '')
     };
     const editId = document.getElementById('editId').value;
     const r = editId

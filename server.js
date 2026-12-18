@@ -34043,6 +34043,10 @@ function _recruitDaysLabel(v) {
   if (d.length >= 3 && _RECRUIT_DAYS.includes(d)) return '周' + d[0] + '至周' + d[d.length - 1];
   return d.split('').map(c => '周' + c).join('、');
 }
+// 每个班次都单独选了上班日: 整体「一周哪几天上班」可不填, 文案里也不再重复写
+const _recruitAllShiftDays = shifts => Array.isArray(shifts) && shifts.length > 0 && shifts.every(x => x && _recruitDays(x.days));
+// 整体上班日只在有班次没单独选天时才写进文案
+const _recruitJobDays = (job, shifts) => (_recruitAllShiftDays(shifts) ? '' : _recruitDays(job.work_days));
 function _recruitToday() { return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }); }
 function _recruitCleanShifts(v) {
   try {
@@ -34052,7 +34056,8 @@ function _recruitCleanShifts(v) {
       shift: String((s && s.shift) || '').trim().slice(0, 80),
       worker_pay: String((s && s.worker_pay) || '').trim().slice(0, 40),
       foreman_cap: String((s && s.foreman_cap) || '').trim().slice(0, 40),
-      lang: String((s && s.lang) || '').trim().slice(0, 80)
+      lang: String((s && s.lang) || '').trim().slice(0, 80),
+      days: _recruitDays(s && s.days)   // 这个班次自己的上班日; 空 = 按整体 work_days
     })).filter(s => s.shift);
     return clean.length ? JSON.stringify(clean) : '';
   } catch (_) { return ''; }
@@ -34143,7 +34148,7 @@ function _recruitMissing(j) {
   if (!t(j.address)) return '请填写仓库地址';
   if (!t(j.position)) return '请填写工种';
   if (!_recruitGender(j.gender_req)) return '请选择性别要求（不限也要选）';
-  if (!_recruitDays(j.work_days)) return '请选择一周哪几天上班';
+  if (!_recruitDays(j.work_days) && !_recruitAllShiftDays(shifts)) return '请选择一周哪几天上班（或每个班次单独选）';
   if (!shifts.length) return '请加至少一个班次（含上班时间）';
   if (!t(j.worker_pay) && !shifts.every(x => x && t(x.worker_pay))) return '请填写给工人的工资（班次里写或填统一工资）';
   if (!t(j.details)) return '请填写具体工作内容';
@@ -34276,7 +34281,7 @@ app.post('/api/admin/recruit-jobs/:id/share-text-foreman', requireAdmin, async (
         '🏭 仓库：' + job.warehouse,
         job.address ? '📍 地址：' + job.address : '',
         '👷 工种：' + job.position,
-        job.work_days ? '📅 上班：' + _recruitDaysLabel(job.work_days) : '',
+        _recruitJobDays(job, shifts) ? '📅 上班：' + _recruitDaysLabel(job.work_days) : '',
         job.gender_req && job.gender_req !== '不限' ? '👤 性别：' + job.gender_req : ''
       ].filter(Boolean).join('\n'),
       lines.join('\n'),
@@ -34312,6 +34317,15 @@ function _recruitDaysEn(v) {
   return d.split('').map(c => _RC_DAY_EN[c]).join(', ');
 }
 const _recruitShiftEn = sh => String(sh || '').replace(/早班|中班|晚班|夜班|白班|周末班|临时/g, m => _RC_SHIFT_EN[m]).replace(/\+/g, ' + ').replace(/(Morning|Mid|Evening|Night|Day|Weekend|Temporary)(?![\w ]*\+)/, '$1 shift').replace(/ 开始/, ' start');
+// 班次名里带了「 · 周四至周日」这种上班日后缀的, 英文版把后缀换成英文天数
+function _recruitShiftEnFull(x) {
+  let sh = String((x && x.shift) || '');
+  const d = _recruitDays(x && x.days);
+  if (!d) return _recruitShiftEn(sh);
+  const suf = ' · ' + _recruitDaysLabel(d);
+  if (sh.endsWith(suf)) sh = sh.slice(0, -suf.length);
+  return _recruitShiftEn(sh) + ' · ' + _recruitDaysEn(d);
+}
 const _recruitLangEn = v => String(v || '').split(/[,，]\s*/).filter(Boolean).map(x => _RC_LANG_EN[x.trim()] || x.trim()).join(', ');
 // 大致工作内容: 最多 4 行 / 160 字
 function _recruitBrief(t) {
@@ -34336,8 +34350,8 @@ async function _recruitWorkerText(job, lang) {
       ['👷 Position: ' + pos,
         g ? '👤 Gender: ' + (g === '男' ? 'Male' : g === '女' ? 'Female' : 'Any') : '',
         job.address ? '📍 Location: ' + job.address : ''].filter(Boolean).join('\n'),
-      [job.work_days ? '📅 Days: ' + _recruitDaysEn(job.work_days) : '',
-        ...shifts.map(x => '⏰ ' + _recruitShiftEn(x.shift) + (x.worker_pay ? ' · 💰 ' + x.worker_pay : '') + (x.lang ? ' · 🗨️ ' + _recruitLangEn(x.lang) : '')),
+      [_recruitJobDays(job, shifts) ? '📅 Days: ' + _recruitDaysEn(job.work_days) : '',
+        ...shifts.map(x => '⏰ ' + _recruitShiftEnFull(x) + (x.worker_pay ? ' · 💰 ' + x.worker_pay : '') + (x.lang ? ' · 🗨️ ' + _recruitLangEn(x.lang) : '')),
         job.worker_pay ? '💰 Pay: ' + job.worker_pay : ''].filter(Boolean).join('\n'),
       [job.language_req ? '🗨️ Language: ' + _recruitLangEn(job.language_req) : '',
         job.ead_required ? '🪪 Valid EAD (work permit) required' : '',
@@ -34351,7 +34365,7 @@ async function _recruitWorkerText(job, lang) {
     ['👷 工种：' + job.position,
       g ? '👤 性别：' + (g === '不限' ? '男女不限' : g) : '',
       job.address ? '📍 地址：' + job.address : ''].filter(Boolean).join('\n'),
-    [job.work_days ? '📅 上班：' + _recruitDaysLabel(job.work_days) : '',
+    [_recruitJobDays(job, shifts) ? '📅 上班：' + _recruitDaysLabel(job.work_days) : '',
       ...shifts.map(x => '⏰ ' + x.shift + (x.worker_pay ? ' · 💰 ' + x.worker_pay : '') + (x.lang ? ' · 🗨️ ' + x.lang : '')),
       job.worker_pay ? '💰 工资：' + job.worker_pay : ''].filter(Boolean).join('\n'),
     [job.language_req ? '🗨️ 语言要求：' + job.language_req : '',
