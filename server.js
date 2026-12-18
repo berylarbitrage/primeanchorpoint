@@ -10964,7 +10964,7 @@ try {
 } catch (e) { console.log('[followup] seq v5:', e.message); }
 // 总监 (admin + 所有修改需要审批) 和真正的 admin / staff 能布置、改、确认; 其他能进这页的 (客服等运营) 只能跟进记录、报完成
 const _fuBoss = req => _calDirector(req) || ['admin', 'staff'].includes(req.userRole);
-// 删除: 只有总监 (director) 和 admin; staff 不能删
+// 修改、取消、去掉这家、删除: 只有总监 (director) 和 admin; staff 不能
 const _fuCanDelete = req => _calDirector(req) || req.userRole === 'admin';
 const _fuCanUse = req => ['admin', 'staff', 'cs'].includes(req.userRole);
 const _fuToday = () => _chicagoParts().date;
@@ -11403,7 +11403,7 @@ app.post('/api/followup', requireAdmin, (req, res) => {
   res.json({ success: true, id });
 });
 app.put('/api/followup/:id', requireAdmin, (req, res) => {
-  if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能修改' });
+  if (!_fuCanDelete(req)) return res.status(403).json({ error: '只有总监 / admin 能修改' });
   const t = db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(req.params.id);
   if (!t) return res.status(404).json({ error: '找不到这件事' });
   const v = _fuBody(req); if (v.error) return res.status(400).json(v);
@@ -11637,6 +11637,7 @@ app.post('/api/followup/:id/log', requireAdmin, (req, res) => {
     else db.prepare("UPDATE followup_tasks SET status='done', done_at=?, done_by=? WHERE id=?").run(now, name, t.id);
   } else {
     if (!boss) return res.status(403).json({ error: '只有总监 / admin 能确认、退回或取消' });
+    if (kind === 'cancel' && !_fuCanDelete(req)) return res.status(403).json({ error: '只有总监 / admin 能取消' });
     if (kind === 'close') {
       if (!['open', 'done'].includes(t.status)) return res.status(400).json({ error: '这件事已经结束了' });
       db.prepare("UPDATE followup_tasks SET status='closed', closed_at=?, closed_by=?, done_at=COALESCE(NULLIF(done_at,''),?), done_by=COALESCE(NULLIF(done_by,''),?) WHERE id=?").run(now, name, now, name, t.id);
