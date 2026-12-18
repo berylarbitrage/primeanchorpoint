@@ -146,14 +146,15 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
   .step .nc{font-size:.68rem;background:#fff7ed;color:#c2410c;border-radius:8px;padding:0 .25rem;margin-left:.15rem}
   .cashnow{font-size:.8rem;margin-top:4px;color:#92400e}
   .wklist{border:1px solid var(--g200);border-radius:8px;overflow:hidden}
-  .wkrow{display:grid;grid-template-columns:minmax(160px,230px) 1fr;gap:.6rem;align-items:center;padding:.45rem .6rem;border-bottom:1px solid var(--g100);border-left:4px solid var(--g200)}
+  .wkrow{display:grid;grid-template-columns:minmax(160px,230px) 1fr auto;gap:.6rem;align-items:center;padding:.45rem .6rem;border-bottom:1px solid var(--g100);border-left:4px solid var(--g200)}
   .wkrow:last-child{border-bottom:0}
   .wkrow.late{border-left-color:#dc2626;background:#fef2f2}
   .wkrow.ok{border-left-color:#16a34a;background:#f0fdf4}
   .wkrow .nm{font-weight:700}
   .wps{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center}
-  .wka{display:inline-flex;flex-wrap:wrap;gap:.25rem;margin-left:.2rem;padding-left:.45rem;border-left:2px solid var(--g200)}
-  .wka .btn{font-size:.74rem;padding:.15rem .5rem}
+  .wka{display:grid;grid-template-columns:5em 5em 5.2em 6.4em 2.4em;gap:.3rem;justify-content:end}
+  .wka .btn{font-size:.74rem;padding:.2rem 0;justify-content:center;text-align:center;width:100%;white-space:nowrap}
+  .wka .ph{visibility:hidden}
   .wp{font:inherit;font-size:.8rem;border-radius:999px;padding:.2rem .6rem;border:1px solid var(--g200);background:#fff;cursor:pointer;white-space:nowrap}
   .wp-open{background:#fff;color:#1f2937}
   .wp-late{background:#fee2e2;color:#991b1b;border-color:#fecaca}
@@ -165,7 +166,7 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
   .src{display:inline-block;font-size:.7rem;font-weight:700;border-radius:4px;padding:0 .3rem;margin:0 .15rem;line-height:1.35}
   .src-ask{background:#fef3c7;color:#92400e}.src-send{background:#dbeafe;color:#1e40af}.src-make{background:#ede9fe;color:#5b21b6}
   .wp-closed .src{background:rgba(255,255,255,.25);color:#fff}
-  @media (max-width:700px){.wkrow{grid-template-columns:1fr}}
+  @media (max-width:700px){.wkrow{grid-template-columns:1fr}.wka{justify-content:start}}
   .reqhead,.reqrow{display:grid;grid-template-columns:1fr 56px 150px 66px 150px;align-items:center;gap:.4rem;padding:.3rem .5rem}
   .reqhead{font-size:.78rem;font-weight:700;color:var(--g500);margin-top:.5rem}
   .reqrow{border-bottom:1px solid var(--g100);font-size:.88rem}
@@ -700,15 +701,15 @@ function wkPill(t, cat) {
   if (t.status !== 'open') return `<button class="wp wp-${st[0]} wp-mini" title="${esc(t.title)} · ${st[1]}" onclick="openWk(${t.id})">✓ ${esc(lbl)}</button>`;
   return `<button class="wp wp-${st[0]}" title="${esc(t.title)}${t.assignee_name ? ' · 跟进：' + esc(t.assignee_name) : ''}" onclick="openWk(${t.id})">${ic} ${what} · ${st[1]}</button>`;
 }
-// 现在这一步的按钮直接放在这一行: 催了、备注、完成、顺延、工时异议; 修改 / 取消 / 删除 在「⋯」里
+// 现在这一步的按钮直接放在这一行 (右边一列, 上下对齐): 催了、备注、完成、工时异议; 修改 / 取消 / 删除 在「⋯」里
 function wkActs(t) {
-  if (!t || D.acct) return '';
+  if (!t || D.acct) return '<span></span>';
   const n = t.logs.filter(x => x.kind === 'nudge').length, nn = t.logs.filter(x => x.kind !== 'create').length;
   const b = [`<button class="btn btn-amber btn-sm" title="催了（自动记时间）" onclick="quickNudge(${t.id}, this, '催了')">📣 催了${n ? ' ' + n : ''}</button>`,
     `<button class="btn btn-outline btn-sm" title="备注 / 历史记录" onclick="openNote(${t.id})">📝 备注${nn ? ' ' + nn : ''}</button>`,
     `<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ ${D.boss ? '完成' : '报完成'}</button>`];
-  if (D.boss || t.assignee_id === D.me) b.push(`<button class="btn btn-amber btn-sm" onclick="openLog(${t.id},'rollover')">⏭ 顺延</button>`);
-  if (DSP_FROM.includes(t.category)) b.push(`<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5" onclick="openDsp(${t.id})">⚠ 工时异议</button>`);
+  // 不放顺延: 这几步没做完第二天自动顺延。没有工时异议的那格留空, 按钮上下对齐
+  b.push(DSP_FROM.includes(t.category) ? `<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5" onclick="openDsp(${t.id})">⚠ 工时异议</button>` : '<span class="ph"></span>');
   b.push(`<button class="btn btn-outline btn-sm" title="${D.boss ? '修改、取消、去掉这家、删除' : '详细'}" onclick="openWk(${t.id})">⋯</button>`);
   return `<span class="wka">${b.join('')}</span>`;
 }
@@ -721,14 +722,15 @@ function weeklyBox(list, day) {
   return `<div class="task" style="border-left-color:#1e40af">
     <div class="row" style="justify-content:space-between"><div class="t">📋 ${day && day !== D.today ? md(day) + ' ' : '本周'}工时 / invoice（${rows.length} 家）</div>
       <div class="row" style="gap:.25rem">${WEEKLY.filter(([c]) => cnt(c)).map(([c, ic, l]) => `<span class="tag" style="background:#eef2ff;color:#3730a3">${ic} ${l} ${cnt(c)}</span>`).join('')}</div></div>
-    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行，一步一步来：工时表 → 核对工时 → 生成 invoice → 发邮件 → 发工资。只显示现在这一步，后面直接点 催了 / 备注 / 完成 / 顺延；修改、取消、删除在「⋯」里。做完了变成小绿勾，下一步才出现。核对工时以后有工时异议，点「⚠ 工时异议」安排客服处理，不挡后面的步骤，工资照常按时发。</div>
+    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行，一步一步来：工时表 → 核对工时 → 生成 invoice → 发邮件 → 发工资。只显示现在这一步，右边直接点 催了 / 备注 / 完成；修改、取消、删除在「⋯」里；没做完第二天自动顺延。做完了变成小绿勾，下一步才出现。核对工时以后有工时异议，点「⚠ 工时异议」安排客服处理，不挡后面的步骤，工资照常按时发。</div>
     <div class="wklist">${rows.map(ts => {
       const late = ts.some(t => isLate(t)), done = ts.every(t => t.status !== 'open');
       const who = [...new Set(ts.map(t => t.assignee_name).filter(Boolean))].join('、');
       return `<div class="wkrow ${late ? 'late' : done ? 'ok' : ''}"><div class="nmw"><div class="nm">${esc(ts[0].partner_name)}</div><span class="muted" style="font-size:.74rem">${who ? '跟进：' + esc(who) : '未指定跟进人'}</span></div>
-        <div class="wps">${WEEKLY.map(([c]) => wkPill(pick(ts, c), c)).join('')}${wkActs(WEEKLY.map(([c]) => pick(ts, c)).find(t => t && t.status === 'open'))}${ts.filter(t => t.category === 'hours_dispute').map(t => t.status === 'open'
+        <div class="wps">${WEEKLY.map(([c]) => wkPill(pick(ts, c), c)).join('')}${ts.filter(t => t.category === 'hours_dispute').map(t => t.status === 'open'
           ? `<button class="wp wp-dsp" title="${esc(t.title)}${t.assignee_name ? ' · 处理：' + esc(t.assignee_name) : ''}" onclick="openWk(${t.id})">⚠ 工时异议${t.employees.length ? '（' + esc(t.employees.map(e => e.name).join('、')) + '）' : ''} · ${esc(t.assignee_name || '处理中')}</button>`
-          : `<button class="wp wp-done wp-mini" title="${esc(t.title)}" onclick="openWk(${t.id})">✓ 异议处理了</button>`).join('')}</div></div>`;
+          : `<button class="wp wp-done wp-mini" title="${esc(t.title)}" onclick="openWk(${t.id})">✓ 异议处理了</button>`).join('')}</div>
+        ${wkActs(WEEKLY.map(([c]) => pick(ts, c)).find(t => t && t.status === 'open'))}</div>`;
     }).join('')}</div></div>`;
 }
 let WK_ID = 0;
@@ -1359,7 +1361,8 @@ function taskCard(t) {
   }
   if (t.status === 'open' && t.category !== 'client_needs' && !cash) acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ ${D.boss ? '完成' : '报完成'}</button>`);
   if (DSP_FROM.includes(t.category) && ['open', 'done', 'closed'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5" onclick="openDsp(${t.id})">⚠ 工时异议</button>`);
-  if (t.status === 'open' && (D.boss || t.assignee_id === D.me)) acts.push(`<button class="btn btn-amber btn-sm" onclick="openLog(${t.id},'rollover')">⏭ 顺延</button>`);
+  // 设了自动顺延的 (每周工时 / invoice 那几步): 没做完第二天自动顺延, 不放顺延按钮
+  if (t.status === 'open' && !t.auto_roll && (D.boss || t.assignee_id === D.me)) acts.push(`<button class="btn btn-amber btn-sm" onclick="openLog(${t.id},'rollover')">⏭ 顺延</button>`);
   if (D.boss && t.status === 'done') acts.push(`<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'close')">✅ 确认完成</button>`, `<button class="btn btn-red btn-sm" onclick="openLog(${t.id},'reopen')">↩ 退回继续跟</button>`);
   if (D.boss && ['closed', 'cancelled', 'missed'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openLog(${t.id},'reopen')">↩ 重新打开</button>`);
   if (D.boss) {
