@@ -11105,7 +11105,8 @@ function _fuTaskRows(where = '', ...args) {
     // 今天 (或以前) 截止还没完成、今天还没回答过「要不要顺延」的 → 页面上问
     // (每天问客户的那种不问: 第二天会生成新一轮)
     // (设了自动顺延的固定任务也不问: 没做完第二天自动顺延)
-    t.ask_rollover = t.status === 'open' && t.due_date <= today && t.category !== 'client_needs' && !t.auto_roll && !t.logs.some(l => l.day === today && ['rollover', 'keep'].includes(l.kind));
+    // (纠正工时也不问: 没有顺延, 过了期就一直标逾期、亟待解决)
+    t.ask_rollover = t.status === 'open' && t.due_date <= today && !['client_needs', 'hours_dispute'].includes(t.category) && !t.auto_roll && !t.logs.some(l => l.day === today && ['rollover', 'keep'].includes(l.kind));
     const fl = t.logs.filter(l => _FU_FOLLOW.includes(l.kind)).pop();
     t.last_follow = fl ? { kind: fl.kind, note: fl.note, by: fl.by_name, day: fl.day, at: fl.created_at, next_date: fl.next_date } : null;
   }
@@ -11598,6 +11599,7 @@ app.post('/api/followup/:id/log', requireAdmin, (req, res) => {
   } else if (kind === 'rollover' || kind === 'keep') {
     // 当天没做完: 顺延到第二天 (或指定日期), 还是不顺延、继续算逾期
     if (t.status !== 'open') return res.status(400).json({ error: '这件事不在跟进中' });
+    if (kind === 'rollover' && t.category === 'hours_dispute') return res.status(400).json({ error: '纠正工时不能顺延，要尽快解决' });
     if (kind === 'rollover') {
       const today = _fuToday();
       const to = _calDate(b.to_date) || _fuAddDays(today, 1);
