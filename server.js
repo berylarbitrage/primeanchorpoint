@@ -10861,6 +10861,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS followup_rules (
 )`);
 // admin 在批量生成的列表里「去掉」的公司: 这条固定任务以后不给它们生成
 try { db.exec(`ALTER TABLE followup_rules ADD COLUMN exclude_ids TEXT DEFAULT ''`); } catch (e) {}
+// auto_roll = 1: 截止那天没做完, 第二天系统自动顺延到当天 (不用再问要不要顺延)
+try { db.exec(`ALTER TABLE followup_rules ADD COLUMN auto_roll INTEGER DEFAULT 0`); } catch (e) {}
 // 第一次上线时放好两条固定任务: 每周一催工时表 + 卸柜表格 (周二前交齐); 每天问每个客户还要不要人
 try {
   if (!db.prepare("SELECT 1 FROM app_settings WHERE key='followup_rules_seeded'").get()) {
@@ -10870,6 +10872,18 @@ try {
     db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_rules_seeded', '1')").run();
   }
 } catch (e) { console.log('[followup] seed rules:', e.message); }
+// 每周一: 要时间表 + 核对工时 + 生成 invoice + 发 invoice 邮件, 每个客户各一件; 核对工时和 invoice 并行;
+// 当天没做完第二天自动顺延 (auto_roll)
+try {
+  if (!db.prepare("SELECT 1 FROM app_settings WHERE key='followup_rules_seeded_v2'").get()) {
+    const ins = db.prepare(`INSERT INTO followup_rules (title, category, detail, weekdays, due_days, per_partner, replace_open, auto_roll, created_by_name) VALUES (?,?,?,'1',0,1,0,1,'系统默认')`);
+    ins.run('和 {公司} 员工核对工时', 'verify_hours', '');
+    ins.run('生成 {公司} 的 invoice', 'invoice', '');
+    ins.run('发 {公司} 的 invoice 邮件', 'invoice_email', '');
+    db.prepare("UPDATE followup_rules SET auto_roll=1 WHERE category='timesheet' AND created_by_name='系统默认'").run();
+    db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_rules_seeded_v2', '1')").run();
+  }
+} catch (e) { console.log('[followup] seed rules v2:', e.message); }
 // 总监 (admin + 所有修改需要审批) 和真正的 admin / staff 能布置、改、确认; 其他能进这页的 (客服等运营) 只能跟进记录、报完成
 const _fuBoss = req => _calDirector(req) || ['admin', 'staff'].includes(req.userRole);
 const _fuCanUse = req => ['admin', 'staff', 'cs'].includes(req.userRole);
@@ -10878,7 +10892,7 @@ const _FU_KINDS = { nudge: '已催促', check: '已检查', note: '备注', done
   rollover: '顺延', keep: '不顺延', answer: '客户回复', missed: '没做到', cash: '取现金' };
 const _FU_PRI = { high: '紧急', normal: '普通', low: '不急' };
 const _FU_FOLLOW = ['nudge', 'check', 'note', 'done', 'answer', 'cash'];
-const _FU_CATS = { timesheet: '📋 催工时表 / 卸柜表', verify_hours: '🔍 和员工核对工时', payroll: '💰 给员工发工资', cash: '💵 取现金', client_needs: '🙋 问客户要不要人', recruit: '📢 客服招人', other: '📌 其他' };
+const _FU_CATS = { timesheet: '📋 催工时表 / 卸柜表', verify_hours: '🔍 和员工核对工时', invoice: '🧾 生成 invoice', invoice_email: '📧 发 invoice 邮件', payroll: '💰 给员工发工资', cash: '💵 取现金', client_needs: '🙋 问客户要不要人', recruit: '📢 客服招人', other: '📌 其他' };
 // 取现金: ① 先确定能不能取 → ② 能取了会计确定金额 → ③ 去取现金 → ④ 发工资, 发完才算结束
 const _FU_CASH = { check: '① 问能不能取现金', amount: '② 等会计确定金额', confirm: '③ 问能不能取这么多', schedule: '④ 约取现金时间', withdraw: '⑤ 去取现金', pay: '⑥ 跟发工资' };
 const _fuCashStage = t => (t.cash_stage && _FU_CASH[t.cash_stage]) ? t.cash_stage : 'check';
@@ -10945,9 +10959,10 @@ function _fuTaskRows(where = '', ...args) {
   if (!tasks.length) return tasks;
   const logs = db.prepare(`SELECT * FROM followup_logs WHERE task_id IN (${tasks.map(() => '?').join(',')}) ORDER BY id`).all(...tasks.map(t => t.id));
   const by = {}; for (const l of logs) (by[l.task_id] = by[l.task_id] || []).push(l);
-  const today = _fuToday();
+  const today = _fuToday(), autoRoll = _fuAutoRollRules();
   for (const t of tasks) {
     t.logs = by[t.id] || [];
+    t.auto_roll = !!(t.rule_id && autoRoll.has(t.rule_id));
     const u = users[t.assignee_id]; t.assignee_name = u ? u.name : ''; t.assignee_email = u ? u.email : '';
     t.overdue = t.status === 'open' && t.due_date < today;
     t.touched_today = t.logs.some(l => l.day === today && _FU_FOLLOW.includes(l.kind));
@@ -10963,7 +10978,8 @@ function _fuTaskRows(where = '', ...args) {
     t.rollovers = t.logs.filter(l => l.kind === 'rollover').length;
     // 今天 (或以前) 截止还没完成、今天还没回答过「要不要顺延」的 → 页面上问
     // (每天问客户的那种不问: 第二天会生成新一轮)
-    t.ask_rollover = t.status === 'open' && t.due_date <= today && t.category !== 'client_needs' && !t.logs.some(l => l.day === today && ['rollover', 'keep'].includes(l.kind));
+    // (设了自动顺延的固定任务也不问: 没做完第二天自动顺延)
+    t.ask_rollover = t.status === 'open' && t.due_date <= today && t.category !== 'client_needs' && !t.auto_roll && !t.logs.some(l => l.day === today && ['rollover', 'keep'].includes(l.kind));
     const fl = t.logs.filter(l => _FU_FOLLOW.includes(l.kind)).pop();
     t.last_follow = fl ? { kind: fl.kind, note: fl.note, by: fl.by_name, day: fl.day, at: fl.created_at, next_date: fl.next_date } : null;
   }
@@ -11135,6 +11151,7 @@ function _fuRules() {
 function _fuGenerate(day = _fuToday(), only = '') {
   const dow = new Date(day + 'T12:00:00Z').getUTCDay();
   let made = 0;
+  if (day === _fuToday()) _fuAutoRoll(day);
   for (const r of _fuRules()) {
     if (!r.active || !r.weekdays.includes(dow)) continue;
     if (only && r.category !== only) continue;
@@ -11160,6 +11177,17 @@ function _fuGenerate(day = _fuToday(), only = '') {
   }
   return made;
 }
+// 自动顺延: 固定任务设了 auto_roll 的, 截止日已经过了还没做完 → 截止日挪到今天, 记一条「系统自动顺延」
+function _fuAutoRoll(day = _fuToday()) {
+  const rows = db.prepare(`SELECT t.id, t.due_date FROM followup_tasks t JOIN followup_rules r ON r.id=t.rule_id
+    WHERE COALESCE(r.auto_roll,0)=1 AND t.status='open' AND t.due_date < ?`).all(day);
+  for (const t of rows) {
+    db.prepare('UPDATE followup_tasks SET due_date=? WHERE id=?').run(day, t.id);
+    _fuLog(t.id, 'rollover', `${String(t.due_date).slice(5)} 没做完，系统自动顺延到 ${day.slice(5)}`, null);
+  }
+  return rows.length;
+}
+const _fuAutoRollRules = () => new Set(db.prepare('SELECT id FROM followup_rules WHERE COALESCE(auto_roll,0)=1').all().map(r => r.id));
 function _fuRuleBody(req) {
   const b = req.body || {};
   const title = String(b.title || '').trim().slice(0, 200);
@@ -11172,13 +11200,13 @@ function _fuRuleBody(req) {
   return { title, category: _FU_CATS[b.category] ? b.category : 'other', detail: String(b.detail || '').trim().slice(0, 4000), owner: String(b.owner || '').trim().slice(0, 100),
     aid, priority: ['high', 'normal', 'low'].includes(b.priority) ? b.priority : 'normal', weekdays: weekdays.join(','),
     due_days: Math.min(30, Math.max(0, parseInt(b.due_days, 10) || 0)), per_partner: b.per_partner ? 1 : 0, partner_ids: pids.join(','),
-    replace_open: b.replace_open ? 1 : 0, active: b.active === false || b.active === 0 ? 0 : 1 };
+    replace_open: b.replace_open ? 1 : 0, auto_roll: b.auto_roll && !b.replace_open ? 1 : 0, active: b.active === false || b.active === 0 ? 0 : 1 };
 }
 app.post('/api/followup/rules', requireAdmin, (req, res) => {
   if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能设固定任务' });
   const v = _fuRuleBody(req); if (v.error) return res.status(400).json(v);
-  const r = db.prepare(`INSERT INTO followup_rules (title, category, detail, owner, assignee_id, priority, weekdays, due_days, per_partner, partner_ids, replace_open, active, created_by_name)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(v.title, v.category, v.detail, v.owner, v.aid, v.priority, v.weekdays, v.due_days, v.per_partner, v.partner_ids, v.replace_open, v.active, _calName(req));
+  const r = db.prepare(`INSERT INTO followup_rules (title, category, detail, owner, assignee_id, priority, weekdays, due_days, per_partner, partner_ids, replace_open, auto_roll, active, created_by_name)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(v.title, v.category, v.detail, v.owner, v.aid, v.priority, v.weekdays, v.due_days, v.per_partner, v.partner_ids, v.replace_open, v.auto_roll, v.active, _calName(req));
   _fuGenerate();
   res.json({ success: true, id: r.lastInsertRowid });
 });
@@ -11186,8 +11214,8 @@ app.put('/api/followup/rules/:id', requireAdmin, (req, res) => {
   if (!_fuBoss(req)) return res.status(403).json({ error: '只有总监 / admin 能改固定任务' });
   if (!db.prepare('SELECT 1 FROM followup_rules WHERE id=?').get(req.params.id)) return res.status(404).json({ error: '找不到这条固定任务' });
   const v = _fuRuleBody(req); if (v.error) return res.status(400).json(v);
-  db.prepare(`UPDATE followup_rules SET title=?, category=?, detail=?, owner=?, assignee_id=?, priority=?, weekdays=?, due_days=?, per_partner=?, partner_ids=?, replace_open=?, active=? WHERE id=?`)
-    .run(v.title, v.category, v.detail, v.owner, v.aid, v.priority, v.weekdays, v.due_days, v.per_partner, v.partner_ids, v.replace_open, v.active, req.params.id);
+  db.prepare(`UPDATE followup_rules SET title=?, category=?, detail=?, owner=?, assignee_id=?, priority=?, weekdays=?, due_days=?, per_partner=?, partner_ids=?, replace_open=?, auto_roll=?, active=? WHERE id=?`)
+    .run(v.title, v.category, v.detail, v.owner, v.aid, v.priority, v.weekdays, v.due_days, v.per_partner, v.partner_ids, v.replace_open, v.auto_roll, v.active, req.params.id);
   // 去掉的公司: 只有传了才改 (在固定任务里「恢复」)
   if (Array.isArray((req.body || {}).exclude_ids)) db.prepare('UPDATE followup_rules SET exclude_ids=? WHERE id=?').run([...new Set(req.body.exclude_ids.map(Number).filter(Boolean))].join(','), req.params.id);
   // 今天已经生成、还没人动过的, 跟着换跟进人
@@ -11535,6 +11563,14 @@ function _fuScanInvoices() {
         detail: names.length ? `invoice 上的工时：\n${names.map(n => `${n}：${Math.round(hours.get(n) * 100) / 100} 小时`).join('\n')}` : '',
         employees: _fuMatchEmployees(names) });
     }
+    // 这个客户还开着的「生成 invoice」: 开出来了 → 自动报完成 (等总监确认), 接着发邮件
+    try {
+      const pm = _fuMatchPartner(inv.company_name);
+      if (pm) for (const x of db.prepare("SELECT id FROM followup_tasks WHERE category='invoice' AND status='open' AND partner_id=?").all(pm.id)) {
+        db.prepare("UPDATE followup_tasks SET status='done', done_at=?, done_by='系统' WHERE id=?").run(new Date().toISOString(), x.id);
+        _fuLog(x.id, 'done', `系统看到开出了 invoice #${inv.invoice_number}`, null);
+      }
+    } catch (e) { console.log('[followup] invoice done:', e.message); }
     db.prepare('INSERT OR IGNORE INTO followup_invoice_seen (invoice_id, task_id) VALUES (?,?)').run(inv.id, taskId);
   }
   return rows.length;
