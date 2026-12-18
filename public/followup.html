@@ -151,7 +151,9 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
   .wkrow.late{border-left-color:#dc2626;background:#fef2f2}
   .wkrow.ok{border-left-color:#16a34a;background:#f0fdf4}
   .wkrow .nm{font-weight:700}
-  .wps{display:flex;flex-wrap:wrap;gap:.35rem}
+  .wps{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center}
+  .wka{display:inline-flex;flex-wrap:wrap;gap:.25rem;margin-left:.2rem;padding-left:.45rem;border-left:2px solid var(--g200)}
+  .wka .btn{font-size:.74rem;padding:.15rem .5rem}
   .wp{font:inherit;font-size:.8rem;border-radius:999px;padding:.2rem .6rem;border:1px solid var(--g200);background:#fff;cursor:pointer;white-space:nowrap}
   .wp-open{background:#fff;color:#1f2937}
   .wp-late{background:#fee2e2;color:#991b1b;border-color:#fecaca}
@@ -698,6 +700,18 @@ function wkPill(t, cat) {
   if (t.status !== 'open') return `<button class="wp wp-${st[0]} wp-mini" title="${esc(t.title)} · ${st[1]}" onclick="openWk(${t.id})">✓ ${esc(lbl)}</button>`;
   return `<button class="wp wp-${st[0]}" title="${esc(t.title)}${t.assignee_name ? ' · 跟进：' + esc(t.assignee_name) : ''}" onclick="openWk(${t.id})">${ic} ${what} · ${st[1]}</button>`;
 }
+// 现在这一步的按钮直接放在这一行: 催了、备注、完成、顺延、工时异议; 修改 / 取消 / 删除 在「⋯」里
+function wkActs(t) {
+  if (!t || D.acct) return '';
+  const n = t.logs.filter(x => x.kind === 'nudge').length, nn = t.logs.filter(x => x.kind !== 'create').length;
+  const b = [`<button class="btn btn-amber btn-sm" title="催了（自动记时间）" onclick="quickNudge(${t.id}, this, '催了')">📣 催了${n ? ' ' + n : ''}</button>`,
+    `<button class="btn btn-outline btn-sm" title="备注 / 历史记录" onclick="openNote(${t.id})">📝 备注${nn ? ' ' + nn : ''}</button>`,
+    `<button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ ${D.boss ? '完成' : '报完成'}</button>`];
+  if (D.boss || t.assignee_id === D.me) b.push(`<button class="btn btn-amber btn-sm" onclick="openLog(${t.id},'rollover')">⏭ 顺延</button>`);
+  if (DSP_FROM.includes(t.category)) b.push(`<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5" onclick="openDsp(${t.id})">⚠ 工时异议</button>`);
+  b.push(`<button class="btn btn-outline btn-sm" title="${D.boss ? '修改、取消、去掉这家、删除' : '详细'}" onclick="openWk(${t.id})">⋯</button>`);
+  return `<span class="wka">${b.join('')}</span>`;
+}
 function weeklyBox(list, day) {
   const g = new Map();
   for (const t of list) { const k = wkKey(t); if (!g.has(k)) g.set(k, []); g.get(k).push(t); }
@@ -707,12 +721,12 @@ function weeklyBox(list, day) {
   return `<div class="task" style="border-left-color:#1e40af">
     <div class="row" style="justify-content:space-between"><div class="t">📋 ${day && day !== D.today ? md(day) + ' ' : '本周'}工时 / invoice（${rows.length} 家）</div>
       <div class="row" style="gap:.25rem">${WEEKLY.filter(([c]) => cnt(c)).map(([c, ic, l]) => `<span class="tag" style="background:#eef2ff;color:#3730a3">${ic} ${l} ${cnt(c)}</span>`).join('')}</div></div>
-    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行，一步一步来：工时表 → 核对工时 → 生成 invoice → 发邮件 → 发工资。只显示现在这一步，点它可以催了、报完成、写备注；做完了变成小绿勾，下一步才出现。核对工时以后有工时异议，点那一步里的「⚠ 工时异议」安排客服处理，不挡后面的步骤，工资照常按时发。</div>
+    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行，一步一步来：工时表 → 核对工时 → 生成 invoice → 发邮件 → 发工资。只显示现在这一步，后面直接点 催了 / 备注 / 完成 / 顺延；修改、取消、删除在「⋯」里。做完了变成小绿勾，下一步才出现。核对工时以后有工时异议，点「⚠ 工时异议」安排客服处理，不挡后面的步骤，工资照常按时发。</div>
     <div class="wklist">${rows.map(ts => {
       const late = ts.some(t => isLate(t)), done = ts.every(t => t.status !== 'open');
       const who = [...new Set(ts.map(t => t.assignee_name).filter(Boolean))].join('、');
       return `<div class="wkrow ${late ? 'late' : done ? 'ok' : ''}"><div class="nmw"><div class="nm">${esc(ts[0].partner_name)}</div><span class="muted" style="font-size:.74rem">${who ? '跟进：' + esc(who) : '未指定跟进人'}</span></div>
-        <div class="wps">${WEEKLY.map(([c]) => wkPill(pick(ts, c), c)).join('')}${ts.filter(t => t.category === 'hours_dispute').map(t => t.status === 'open'
+        <div class="wps">${WEEKLY.map(([c]) => wkPill(pick(ts, c), c)).join('')}${wkActs(WEEKLY.map(([c]) => pick(ts, c)).find(t => t && t.status === 'open'))}${ts.filter(t => t.category === 'hours_dispute').map(t => t.status === 'open'
           ? `<button class="wp wp-dsp" title="${esc(t.title)}${t.assignee_name ? ' · 处理：' + esc(t.assignee_name) : ''}" onclick="openWk(${t.id})">⚠ 工时异议${t.employees.length ? '（' + esc(t.employees.map(e => e.name).join('、')) + '）' : ''} · ${esc(t.assignee_name || '处理中')}</button>`
           : `<button class="wp wp-done wp-mini" title="${esc(t.title)}" onclick="openWk(${t.id})">✓ 异议处理了</button>`).join('')}</div></div>`;
     }).join('')}</div></div>`;
