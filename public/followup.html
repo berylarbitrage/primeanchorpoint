@@ -772,7 +772,8 @@ function openWk(id) { WK_ID = id; wkFill(); document.getElementById('wkModal').c
 function wkFill() {
   const t = D.tasks.find(x => x.id === WK_ID);
   // 这一行现在这一步 (外面已经有按钮的那件): 不重复显示那几个按钮
-  const slim = !!t && t.status === 'open' && WEEKLY.some(w => w[0] === t.category);
+  // 纠正工时那一行外面也已经有 催了 / 备注 / 纠正好了
+  const slim = !!t && t.status === 'open' && (WEEKLY.some(w => w[0] === t.category) || t.category === 'hours_dispute');
   document.getElementById('wkBody').innerHTML = t ? taskCard(t, slim) : '<div class="empty">这件已经没有了</div>';
 }
 // 还没做完的: 从开始那天到截止那天每天都显示 (例如周一开始、周二截止的催工时表, 周一也看得到)
