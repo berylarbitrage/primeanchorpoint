@@ -622,7 +622,7 @@ function tabList(k) {
     case 'untouched': return open.filter(t => started(t) && t.due_date <= D.today && !t.touched_today).sort(byPri);
     case 'waiting': return D.tasks.filter(t => t.status === 'done');
     case 'closedToday': return D.tasks.filter(t => t.status === 'closed' && closedDay(t) === D.today);
-    case 'upcoming': return open.filter(t => t.due_date > D.today).sort((a, b) => a.due_date.localeCompare(b.due_date));
+    case 'upcoming': return open.filter(t => t.due_date > D.today && t.category !== 'client_needs').sort((a, b) => a.due_date.localeCompare(b.due_date));
     case 'history': return D.tasks.filter(t => ['closed', 'cancelled', 'missed'].includes(t.status)).sort((a, b) => closedDay(b).localeCompare(closedDay(a)));
   }
   return [];
@@ -646,9 +646,10 @@ function renderPanel() {
     tabsEl.innerHTML = `<button class="tab" onclick="pickDay('${D.today}')">‹ 回到今天的工作清单</button>`;
     const dayLogs = [];
     for (const t of filt(D.tasks)) for (const l of t.logs) if (l.day === SEL && l.kind !== 'edit') dayLogs.push({ t, l });
-    const due = filt(D.tasks.filter(t => t.due_date === SEL || cashOn(t, SEL)));
+    const due = filt(D.tasks.filter(t => (t.due_date === SEL || cashOn(t, SEL)) && t.category !== 'client_needs'));
+    const dayNeeds = filt(D.tasks.filter(t => t.category === 'client_needs' && t.start_date === SEL && !['cancelled'].includes(t.status))).sort((a, b) => String(a.partner_name).localeCompare(String(b.partner_name)));
     document.getElementById('panelTitle').textContent = `${SEL}（${WD[new Date(SEL + 'T12:00:00').getDay()]}）${SEL < D.today ? ' · 回看' : SEL > D.today ? ' · 以后' : ''}`;
-    panel.innerHTML = `<div style="font-weight:700;font-size:.86rem;margin:.2rem 0 .4rem">当天的工作（${due.length}）</div>${due.length ? due.map(taskCard).join('') : '<div class="empty">没有</div>'}
+    panel.innerHTML = (dayNeeds.length ? needsBox(dayNeeds, SEL) : '') + `<div style="font-weight:700;font-size:.86rem;margin:.2rem 0 .4rem">当天的工作（${due.length}）</div>${due.length ? due.map(taskCard).join('') : '<div class="empty">没有</div>'}
       <div style="font-weight:700;font-size:.86rem;margin:.8rem 0 .4rem">当天的跟进记录（${dayLogs.length}）</div>
       ${dayLogs.length ? dayLogs.map(({ t, l }) => `<div class="log"><b>${esc(KIND[l.kind] || l.kind)}</b>「${esc(t.title)}」 · ${esc(l.by_name)} ${esc(timeOf(l))}${l.note ? '：' + esc(l.note) : ''}${l.next_date ? ` <span class="muted">（下次跟进 ${md(l.next_date)}）</span>` : ''}</div>`).join('') : '<div class="empty">这天没有跟进记录</div>'}
 `;
@@ -661,7 +662,7 @@ function renderPanel() {
   let html = TAB === 'todo' ? askBox() : '';
   if (TAB === 'todo') {
     // 问客户要不要人: 今天这一批全部列出来 (回答过的也留着, 整行按状态变色)
-    const needs = filt(D.tasks.filter(t => t.category === 'client_needs' && !['cancelled', 'missed'].includes(t.status) && (t.status === 'open' || t.start_date === D.today)))
+    const needs = filt(D.tasks.filter(t => t.category === 'client_needs' && !['cancelled', 'missed'].includes(t.status) && t.start_date <= D.today && (t.status === 'open' || t.start_date === D.today)))
       .sort((a, b) => String(a.partner_name).localeCompare(String(b.partner_name)));
     const rest = list.filter(t => t.category !== 'client_needs');
     if (needs.length) html += needsBox(needs);
@@ -720,7 +721,7 @@ async function setRecruiter(id, cs) {
 }
 // 选中准备去掉的 (admin)
 const NSEL = new Set();
-function needsBox(list) {
+function needsBox(list, day) {
   const adm = D.can_hide, hrs = D.nudge_hours || 2;
   const S = list.map(t => ({ t, ...needState(t) }));
   const cnt = k => S.filter(x => x.st === k).length;
@@ -764,7 +765,7 @@ function needsBox(list) {
       <div class="ops">${ops.join('')}</div></div>`;
   }).join('');
   return `<div class="task" style="border-left-color:var(--teal)">
-    <div class="row" style="justify-content:space-between"><div class="t">🙋 今天问客户还要不要人（${list.length} 家）</div>
+    <div class="row" style="justify-content:space-between"><div class="t">🙋 ${day && day !== D.today ? md(day) + ' ' : '今天'}问客户还要不要人（${list.length} 家）</div>
       <div class="row" style="gap:.35rem;font-size:.76rem">${['wait', 'chase', 'hiring', 'hired', 'no'].map(k => `<span class="tag" style="background:${NEED_ST[k][1]};color:${NEED_ST[k][2]};border:1px solid ${NEED_ST[k][2]}33">${NEED_ST[k][0]} ${cnt(k)}</span>`).join('')}</div></div>
     <div class="ndHead">
       ${adm ? `<label><input type="checkbox" ${allOn ? 'checked' : ''} onchange="nSelAll(this.checked)"> 全选</label>
