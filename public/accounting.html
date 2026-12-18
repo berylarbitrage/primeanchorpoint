@@ -3586,7 +3586,7 @@ async function refHistLoad() {
     <div style="display:flex;align-items:center;gap:.5rem;margin-bottom:.4rem"><b style="color:#0f4c6b">🔎 「${esc(q)}」的面试记录</b>
       <span style="font-size:.76rem;color:var(--g500)">共 ${items.length} 条 · 所有来源（介绍 / 701 初试 / 仓库面试 / 线上预约 / 短信约 / 面试结果），新的在上</span></div>
     ${items.length ? `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:820px"><thead><tr>
-      <th style="${th}">面试时间</th><th style="${th}">来源</th><th style="${th}">姓名 · 电话</th><th style="${th}">地点 / 仓库</th><th style="${th}">结果</th><th style="${th}">详情</th></tr></thead><tbody>
+      <th style="${th}">面试时间</th><th style="${th}">来源</th><th style="${th}">姓名 · 电话</th><th style="${th}">谁招的</th><th style="${th}">地点 / 仓库</th><th style="${th}">结果</th><th style="${th}">详情</th></tr></thead><tbody>
       ${items.map(it => {
         const sc = SRC[it.source] || [it.source, '#f8fafc', '#475569'];
         const jump = it.source === 'referral' && it.ref_id ? ` onclick="refJumpTo(${it.ref_id})" style="cursor:pointer" data-tip="点一下跳到这条介绍"` : '';
@@ -3594,6 +3594,7 @@ async function refHistLoad() {
           <td style="${td};white-space:nowrap;font-weight:700">${esc(it.date || '—')}</td>
           <td style="${td};white-space:nowrap"><span style="background:${sc[1]};color:${sc[2]};border-radius:6px;padding:1px 7px;font-size:.72rem;font-weight:700">${sc[0]}</span></td>
           <td style="${td};white-space:nowrap">${esc(it.name || '—')}${it.phone ? `<div style="color:var(--g500);font-size:.74rem">${esc(it.phone)}</div>` : ''}</td>
+          <td style="${td};white-space:nowrap;font-weight:700;color:#0f4c6b">${esc(it.by || '—')}</td>
           <td style="${td}">${esc(it.place || '—')}</td>
           <td style="${td};white-space:nowrap;${resCls(it.result || '')}">${esc(it.result || '—')}</td>
           <td style="${td};color:var(--g500)">${esc(it.detail || '')}</td></tr>`;
