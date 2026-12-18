@@ -157,6 +157,7 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
   .wklist{border:1px solid var(--g200);border-radius:8px;overflow:hidden}
   .wkrow{display:grid;grid-template-columns:minmax(160px,230px) 1fr auto;gap:.6rem;align-items:center;padding:.45rem .6rem;border-bottom:1px solid var(--g100);border-left:4px solid var(--g200)}
   .wkrow:last-child{border-bottom:0}
+  .chainctl{display:flex;gap:.5rem;margin-top:2px;font-size:.72rem}.chainctl a{color:#64748b;cursor:pointer;text-decoration:underline dotted}.chainctl a:hover{color:#b91c1c}
   .wkrow.late{border-left-color:#dc2626;background:#fef2f2}
   .wkrow.ok{border-left-color:#16a34a;background:#f0fdf4}
   .wkrow .nm{font-weight:700}
@@ -766,11 +767,29 @@ function weeklyBox(list, day) {
       const who = [...new Set(ts.filter(t => t.category !== 'hours_dispute').map(t => t.assignee_name).filter(Boolean))].join('、');
       // 有工时异议: 两条线一起显示 —— ① 纠正工时 (标红, 亟待解决) ② 照常做 (生成 invoice → 发邮件 → 发工资), 互不耽误
       const hasD = ts.some(t => t.category === 'hours_dispute' && t.status !== 'cancelled'), dOpen = dspOpen(ts);
-      return `<div class="wkrow ${dOpen ? 'dspon' : late ? 'late' : done ? 'ok' : ''}"><div class="nmw" ${hasD ? 'style="grid-row:span 2;align-self:start"' : ''}><div class="nm">${esc(ts[0].partner_name)}</div><span class="muted" style="font-size:.74rem">${who ? '跟进：' + esc(who) : '未指定跟进人'}</span>${dOpen ? '<div><span class="tag" style="background:#dc2626;color:#fff;margin-top:3px">⚠ 工时异议 · 亟待解决</span></div>' : ''}</div>
+      return `<div class="wkrow ${dOpen ? 'dspon' : late ? 'late' : done ? 'ok' : ''}"><div class="nmw" ${hasD ? 'style="grid-row:span 2;align-self:start"' : ''}><div class="nm">${esc(ts[0].partner_name)}</div><span class="muted" style="font-size:.74rem">${who ? '跟进：' + esc(who) : '未指定跟进人'}</span>${chainCtl(ts)}${dOpen ? '<div><span class="tag" style="background:#dc2626;color:#fff;margin-top:3px">⚠ 工时异议 · 亟待解决</span></div>' : ''}</div>
         ${dspLines(ts)}
         <div class="wps">${hasD ? '<span class="trk">② 照常做</span>' : ''}${WEEKLY.map(([c]) => wkPill(pick(ts, c), c)).join('')}</div>
         ${wkActs(WEEKLY.map(([c]) => pick(ts, c)).find(t => t && t.status === 'open'))}</div>`;
     }).join('')}</div></div>`;
+}
+// admin / 总监: 这一行一键「撤回一步」「重置」(从第一步重新开始)
+function chainCtl(ts) {
+  if (!D.can_delete || D.acct) return '';
+  const cs = ts.filter(t => WEEKLY.some(w => w[0] === t.category) && t.status !== 'cancelled');
+  if (!cs.length || (cs.length === 1 && cs[0].status === 'open' && !cs[0].parent_id)) return '';   // 还在第一步: 没有可撤回的
+  const id = cs[cs.length - 1].id;
+  return `<div class="chainctl"><a onclick="chainDo(${id},'undo')" title="去掉最后一步，上一步重新打开">↶ 撤回一步</a><a onclick="chainDo(${id},'reset')" title="后面几步都去掉，从第一步重新开始">⟲ 重置</a></div>`;
+}
+async function chainDo(id, action) {
+  const t = D.tasks.find(x => x.id === id), nm = t ? t.partner_name : '';
+  const r = action === 'undo'
+    ? await ask('↶ 撤回一步', `${nm}：去掉最后一步（还没做完的那步），上一步重新打开。\n最后一步已经做完的，就把它重新打开。`, '撤回', 'btn-amber', true)
+    : await ask('⟲ 重置', `${nm}：这一周后面几步都去掉，从第一步重新开始。\n工时异议那条线不动。`, '重置', 'btn-red', true);
+  if (!r) return;
+  const j = await api(`/api/followup/${id}/chain`, { method: 'POST', body: { action } });
+  if (j.error) return toast(j.error, true);
+  toast(action === 'undo' ? '已撤回一步' : '已重置，从第一步重新开始'); await load();
 }
 let WK_ID = 0;
 function openWk(id) { WK_ID = id; wkFill(); document.getElementById('wkModal').classList.add('show'); }
