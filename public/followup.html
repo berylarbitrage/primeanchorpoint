@@ -572,8 +572,14 @@ function renderStats() {
 }
 
 // ── 日历: 截止日显示工作; 同一类型的固定任务 (每个客户一件) 合成一条「× N」, 颜色按最急的那件 ──
-// 取现金: 发工资结束之前, 从开始那天到今天 (或约好的那天) 每天都显示在日历上
-const cashOn = (t, ds) => t.category === 'cash' && t.status === 'open' && t.start_date <= ds && (ds <= D.today || ds <= t.due_date);
+// 取现金: 从开始那天到今天 (或约好的那天) 每天都显示在日历上
+// 发完了的也一样: 从开始那天一直显示到发工资结束那天
+const cashOn = (t, ds) => {
+  if (t.category !== 'cash' || ['cancelled', 'missed'].includes(t.status) || t.start_date > ds) return false;
+  if (t.status === 'open') return ds <= D.today || ds <= t.due_date;
+  const end = (t.logs.filter(l => l.kind === 'done' || l.kind === 'close').shift() || {}).day || closedDay(t) || t.due_date;
+  return ds <= end;
+};
 function renderCal() {
   const y = CUR.getFullYear(), m = CUR.getMonth();
   document.getElementById('monthLbl').textContent = `${y} 年 ${m + 1} 月`;
