@@ -323,6 +323,10 @@ tr:hover td{background:#eef6fd !important}
       <a data-section="tsreview" onclick="showSection('tsreview',this)">
         <span class="nav-icon">📝</span>在审核工时
       </a>
+      <!-- 运营经理: 每日督办 (新窗口) -->
+      <a id="navFollowup" href="/followup" target="_blank" style="display:none">
+        <span class="nav-icon">📌</span>每日督办
+      </a>
       <!-- 运营经理: 电话 / 人名登记查询 (新窗口) -->
       <a id="navPhoneCheck" href="/phone-check.html" target="_blank" style="display:none">
         <span class="nav-icon">📱</span>电话 / 人名查询
@@ -767,7 +771,7 @@ async function showApp() {
   _myRole = me.role || 'manager';
   const displayName = me.display_name || me.username || 'Manager';
   document.getElementById('mgrName').textContent = displayName + ' · ' + (me.role === 'manager' && me.all_partners ? '运营经理' : (me.role||'Manager').toUpperCase());
-  if (me.role === 'manager' && me.all_partners) document.getElementById('navPhoneCheck').style.display = '';
+  if (me.role === 'manager' && me.all_partners) { document.getElementById('navPhoneCheck').style.display = ''; document.getElementById('navFollowup').style.display = ''; }
   await Promise.all([loadAssignments(), loadTimeClock(), loadWorkers()]);
 }
 
