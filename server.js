@@ -10901,6 +10901,7 @@ const _fuPartners = () => {
 // 日报默认收件: 所有总监 + 老板邮箱 (APPLICATION_NOTIFY_EMAIL); 页面上可以加抄送; 也可用 FOLLOWUP_REPORT_EMAILS 加
 const FOLLOWUP_REPORT_HOUR = Number(process.env.FOLLOWUP_REPORT_HOUR || 18);
 const FOLLOWUP_REMIND_HOUR = Number(process.env.FOLLOWUP_REMIND_HOUR || 9);
+const FOLLOWUP_NEXTDAY_HOUR = Number(process.env.FOLLOWUP_NEXTDAY_HOUR || 20);   // 几点提前生成第二天「问客户要不要人」
 const _fuEmailOk = e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e);
 function _fuUsers() {
   return db.prepare(`SELECT id, username, display_name, email, role, COALESCE(needs_approval,0) AS needs_approval FROM admin_users
@@ -11129,23 +11130,25 @@ function _fuRules() {
     partner_ids: String(r.partner_ids || '').split(',').map(Number).filter(Boolean), exclude_ids: String(r.exclude_ids || '').split(',').map(Number).filter(Boolean), weekdays: String(r.weekdays || '').split(',').map(Number).filter(n => n >= 0 && n <= 6) }));
 }
 // 生成某天的固定任务; 用 gen_key 去重, 重复调用不会多生成。没完成的上一轮: 每天问的那种 (replace_open) 记为「没做到」, 其他的照常留着继续催
-function _fuGenerate(day = _fuToday()) {
+// only: 只生成这一类 (晚上 20 点提前生成第二天「问客户要不要人」用)。
+// 提前生成的时候不动上一轮; 到了那天 (day <= 今天) 才把上一轮没做的记为「没做到」
+function _fuGenerate(day = _fuToday(), only = '') {
   const dow = new Date(day + 'T12:00:00Z').getUTCDay();
   let made = 0;
   for (const r of _fuRules()) {
     if (!r.active || !r.weekdays.includes(dow)) continue;
+    if (only && r.category !== only) continue;
+    if (r.replace_open && day <= _fuToday()) {
+      for (const x of db.prepare(`SELECT id FROM followup_tasks WHERE rule_id=? AND status='open' AND start_date < ?`).all(r.id, day)) {
+        db.prepare("UPDATE followup_tasks SET status='missed', closed_at=?, closed_by='系统' WHERE id=?").run(new Date().toISOString(), x.id);
+        _fuLog(x.id, 'missed', '到了下一轮还没做，记为没做到', null);
+      }
+    }
     const hidden = _fuHidden(), owners = _fuOwners();
     const targets = r.per_partner ? _fuPartners().filter(p => !hidden.has(p.id) && !r.exclude_ids.includes(p.id) && (!r.partner_ids.length || r.partner_ids.includes(p.id))) : [null];
     for (const p of targets) {
       const key = `r${r.id}-${day}-${p ? p.id : 0}`;
       if (db.prepare('SELECT 1 FROM followup_tasks WHERE gen_key=?').get(key)) continue;
-      if (r.replace_open) {
-        const prev = db.prepare(`SELECT id FROM followup_tasks WHERE rule_id=? AND COALESCE(partner_id,0)=? AND status='open' AND start_date < ?`).all(r.id, p ? p.id : 0, day);
-        for (const x of prev) {
-          db.prepare("UPDATE followup_tasks SET status='missed', closed_at=?, closed_by='系统' WHERE id=?").run(new Date().toISOString(), x.id);
-          _fuLog(x.id, 'missed', '到了下一轮还没做，记为没做到', null);
-        }
-      }
       try {
         const id = _fuInsert({ title: String(r.title).replace(/\{公司\}/g, p ? p.name : '').trim(), detail: r.detail, owner: r.owner, aid: (p && owners[p.id]) || r.assignee_id || null,
           priority: r.priority || 'normal', start: day, due: _fuAddDays(day, Math.max(0, r.due_days | 0)), category: r.category, pid: p ? p.id : null, pname: p ? p.name : '', employees: '[]' },
@@ -11790,6 +11793,12 @@ setInterval(() => {
     if (!db.prepare('SELECT 1 FROM app_settings WHERE key=?').get('followup_gen_' + date)) {
       db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, '1')").run('followup_gen_' + date);
       const n = _fuGenerate(date); if (n) console.log(`[followup] ${date} 生成固定任务 ${n} 件`);
+    }
+    // 晚上 20 点 (芝加哥) 提前生成第二天「每天问哪些公司」那一批, 第二天一早就有
+    if (hour >= FOLLOWUP_NEXTDAY_HOUR && !db.prepare('SELECT 1 FROM app_settings WHERE key=?').get('followup_gen_next_' + date)) {
+      db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, '1')").run('followup_gen_next_' + date);
+      const nd = _fuAddDays(date, 1), n = _fuGenerate(nd, 'client_needs');
+      if (n) console.log(`[followup] 提前生成 ${nd} 问客户要不要人 ${n} 家`);
     }
     _fuScanInvoices();   // 新开出的 invoice → 核对工时
     for (const [h, key, fn] of [[FOLLOWUP_REPORT_HOUR, 'followup_report_', sendFollowupReport], [FOLLOWUP_REMIND_HOUR, 'followup_morning_', sendFollowupMorning]]) {
