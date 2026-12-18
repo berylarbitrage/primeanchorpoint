@@ -10972,6 +10972,23 @@ try {
     db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_next_start_v6', '1')").run();
   }
 } catch (e) { console.log('[followup] next start v6:', e.message); }
+// 补上漏掉的下一步: 以前「这家还有一件开着的同类」连上一周的也算, 例如 12/14 那周还开着生成 invoice,
+// 12/21 的核对工时做完了生成 invoice 就没出来。一步一步来是 12/21 那周开始的, 只补那周以后的
+try {
+  if (!db.prepare("SELECT 1 FROM app_settings WHERE key='followup_fill_next_v7'").get()) {
+    db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_fill_next_v7', '1')").run();
+    setImmediate(() => {
+      try {
+        const rows = db.prepare(`SELECT t.* FROM followup_tasks t WHERE t.status IN ('done','closed') AND t.rule_id IS NOT NULL AND t.partner_id IS NOT NULL
+            AND t.start_date >= '2026-12-21' AND t.category IN ('timesheet','verify_hours','invoice','invoice_email')
+            AND EXISTS (SELECT 1 FROM followup_rules r WHERE r.after_cat=t.category AND r.active=1)
+            AND NOT EXISTS (SELECT 1 FROM followup_tasks c WHERE c.parent_id=t.id) ORDER BY t.id`).all();
+        for (const t of rows) _fuOnInvoiceDone(t, '系统');
+        if (rows.length) console.log('[followup] fill next v7:', rows.length);
+      } catch (e) { console.log('[followup] fill next v7:', e.message); }
+    });
+  }
+} catch (e) { console.log('[followup] fill next v7:', e.message); }
 // 总监 (admin + 所有修改需要审批) 和真正的 admin / staff 能布置、改、确认; 其他能进这页的 (客服等运营) 只能跟进记录、报完成
 const _fuBoss = req => _calDirector(req) || ['admin', 'staff'].includes(req.userRole);
 // 修改、取消、去掉这家、删除: 只有总监 (director) 和 admin; staff 不能
@@ -11743,10 +11760,12 @@ function _fuOnInvoiceDone(t, byName) {
       && !String(r.partner_ids).split(',').map(Number).includes(t.partner_id)) continue;
     if (t.partner_id && String(r.exclude_ids || '').split(',').map(Number).includes(t.partner_id)) continue;
     // 这家已经有一件开着的同类 (例如开 invoice 时自动生成的核对工时): 不重复生成
-    if (t.partner_id && db.prepare("SELECT 1 FROM followup_tasks WHERE category=? AND partner_id=? AND status='open' AND start_date <= ?").get(r.category, t.partner_id, _fuToday())) continue;
     const today = _fuToday(), pname = t.partner_name || '';
     // 提前做完了 (例如下周一那件今天就做完): 下一步也从那天开始, 留在那一周里
     const start = t.start_date && t.start_date > today ? t.start_date : today;
+    // 只看同一周的 (上一周还开着的那件不算, 不然下一周的这一步就出不来)
+    if (t.partner_id && db.prepare("SELECT 1 FROM followup_tasks WHERE category=? AND partner_id=? AND status='open' AND start_date <= ? AND start_date > ?")
+      .get(r.category, t.partner_id, start, _fuAddDays(start, -6))) continue;
     const aid = t.assignee_id || r.assignee_id || null;
     const id = _fuInsert({ title: String(r.title).replace(/\{公司\}/g, pname || '客户').trim(), detail: r.detail || '', owner: r.owner || '', aid, priority: r.priority || 'normal', start,
       due: _fuAddDays(start, Math.max(0, r.due_days | 0)), category: r.category, pid: t.partner_id, pname, employees: t.category === 'verify_hours' ? (t.employees || '[]') : '[]' },
