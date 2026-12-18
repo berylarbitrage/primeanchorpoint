@@ -110,7 +110,11 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 #cfmModal{z-index:60}
 #wkModal{z-index:45}
 .wp-dsp{background:#fee2e2;color:#b91c1c;border-color:#fca5a5;font-weight:600}
-.dsps{grid-column:1/-1;display:flex;flex-direction:column;gap:.3rem}
+.dsps{grid-column:2/-1;display:flex;flex-direction:column;gap:.3rem}
+.wkrow.dspon{border-left-color:#dc2626;background:#fff5f5}
+.trk{display:inline-block;font-size:.72rem;font-weight:800;border-radius:4px;padding:.05rem .4rem;background:#e0e7ff;color:#3730a3;align-self:flex-start}
+.trk.red{background:#dc2626;color:#fff}.trk.ok{background:#16a34a;color:#fff}
+@media (max-width:700px){.dsps{grid-column:1}}
 .dsp{display:grid;grid-template-columns:1fr auto;gap:.15rem .6rem;align-items:center;border:1px solid #fecaca;background:#fef2f2;border-radius:8px;padding:.35rem .6rem;font-size:.82rem}
 .dsp .q{color:#991b1b}.dsp .m{grid-column:1;color:#4b5563;font-size:.78rem}.dsp .a{grid-column:2;grid-row:1/span 2;display:flex;gap:.25rem}
 .dsp .a .btn{font-size:.74rem;padding:.15rem .5rem}
@@ -720,16 +724,17 @@ function wkActs(t) {
 }
 // 这家的工时异议: 每件一行, 写清楚 什么问题、哪些工人、谁处理、几号前; 处理的按钮就在这一行
 const dspText = t => String(t.detail || '').split('\n\n（')[0].trim();
+const dspOpen = ts => ts.some(t => t.category === 'hours_dispute' && t.status === 'open');
 function dspLines(ts) {
   const ds = ts.filter(t => t.category === 'hours_dispute' && t.status !== 'cancelled');
   if (!ds.length) return '';
-  return `<div class="dsps">${ds.map(t => {
+  return `<div class="dsps"><span class="trk ${dspOpen(ts) ? 'red' : 'ok'}">① 纠正工时${dspOpen(ts) ? ' · 亟待解决' : ' · 已纠正'}</span>${ds.map(t => {
     const open = t.status === 'open', n = t.logs.filter(x => x.kind === 'nudge').length, nn = t.logs.filter(x => x.kind !== 'create').length;
     const st = open ? (isLate(t) ? '<span class="tag" style="background:#fee2e2;color:#991b1b">⚠ 逾期</span>' : `<span class="muted">${md(t.due_date)} 前处理完</span>`)
-      : t.status === 'done' ? '<span class="tag" style="background:#dcfce7;color:#166534">✓ 处理完了 · 等确认</span>' : '<span class="tag" style="background:#16a34a;color:#fff">✓ 处理完了</span>';
-    const acts = open && !D.acct ? `<button class="btn btn-amber btn-sm" onclick="quickNudge(${t.id}, this, '催了')">📣 催了${n ? ' ' + n : ''}</button><button class="btn btn-outline btn-sm" onclick="openNote(${t.id})">📝 备注${nn ? ' ' + nn : ''}</button><button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ 处理完了</button>`
+      : t.status === 'done' ? '<span class="tag" style="background:#dcfce7;color:#166534">✓ 纠正好了 · 等确认</span>' : '<span class="tag" style="background:#16a34a;color:#fff">✓ 纠正好了</span>';
+    const acts = open && !D.acct ? `<button class="btn btn-amber btn-sm" onclick="quickNudge(${t.id}, this, '催了')">📣 催了${n ? ' ' + n : ''}</button><button class="btn btn-outline btn-sm" onclick="openNote(${t.id})">📝 备注${nn ? ' ' + nn : ''}</button><button class="btn btn-green btn-sm" onclick="openLog(${t.id},'done')">✔ 纠正好了</button>`
       : `<button class="btn btn-outline btn-sm" onclick="openWk(${t.id})">⋯</button>`;
-    return `<div class="dsp ${open ? '' : 'fin'}"><div class="q"><b>⚠ 工时异议</b>：${esc(dspText(t)) || '<span class="muted">（没写）</span>'}</div>
+    return `<div class="dsp ${open ? '' : 'fin'}"><div class="q"><b>${open ? '⚠ 工时有异议' : '✓ 工时已纠正'}</b>：${esc(dspText(t)) || '<span class="muted">（没写）</span>'}</div>
       <div class="m">${t.employees.length ? '👤 ' + esc(t.employees.map(e => e.name).join('、')) + ' · ' : ''}处理：<b>${esc(t.assignee_name || '未指定')}</b> · ${st}</div>
       <div class="a">${acts}${open && D.can_delete ? `<button class="btn btn-outline btn-sm" onclick="openWk(${t.id})">⋯</button>` : ''}</div></div>`;
   }).join('')}</div>`;
@@ -737,19 +742,23 @@ function dspLines(ts) {
 function weeklyBox(list, day) {
   const g = new Map();
   for (const t of list) { const k = wkKey(t); if (!g.has(k)) g.set(k, []); g.get(k).push(t); }
-  const rows = [...g.values()].sort((a, b) => String(a[0].partner_name).localeCompare(String(b[0].partner_name)));
+  // 有工时异议没解决的排在最前面
+  const rows = [...g.values()].sort((a, b) => dspOpen(b) - dspOpen(a) || String(a[0].partner_name).localeCompare(String(b[0].partner_name)));
   const pick = (ts, c) => ts.filter(t => t.category === c).sort((a, b) => (a.status === 'open') - (b.status === 'open') || b.id - a.id).pop() || null;
   const cnt = c => { const xs = rows.map(ts => pick(ts, c)).filter(Boolean); return xs.length ? `${xs.filter(t => t.status !== 'open').length}/${xs.length}` : ''; };
   return `<div class="task" style="border-left-color:#1e40af">
     <div class="row" style="justify-content:space-between"><div class="t">📋 ${day && day !== D.today ? md(day) + ' ' : '本周'}工时 / invoice（${rows.length} 家）</div>
       <div class="row" style="gap:.25rem">${WEEKLY.filter(([c]) => cnt(c)).map(([c, ic, l]) => `<span class="tag" style="background:#eef2ff;color:#3730a3">${ic} ${l} ${cnt(c)}</span>`).join('')}</div></div>
-    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行，一步一步来：工时表 → 核对工时 → 生成 invoice → 发邮件 → 发工资。只显示现在这一步，右边直接点 催了 / 备注 / 完成；修改、取消、删除在「⋯」里；没做完第二天自动顺延。做完了变成小绿勾，下一步才出现。哪一步有工时异议，点「⚠ 工时异议」安排客服处理，不挡后面的步骤，工资照常按时发。</div>
+    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行，一步一步来：工时表 → 核对工时 → 生成 invoice → 发邮件 → 发工资。只显示现在这一步，右边直接点 催了 / 备注 / 完成；修改、取消、删除在「⋯」里；没做完第二天自动顺延。做完了变成小绿勾，下一步才出现。哪一步有工时异议，点「⚠ 工时异议」安排客服纠正工时：这家标红排到最前面，两条线一起走 —— ① 纠正工时 ② 照常做（生成 invoice、发工资），互不耽误。</div>
     <div class="wklist">${rows.map(ts => {
       const late = ts.some(t => isLate(t)), done = ts.every(t => t.status !== 'open');
       const who = [...new Set(ts.filter(t => t.category !== 'hours_dispute').map(t => t.assignee_name).filter(Boolean))].join('、');
-      return `<div class="wkrow ${late ? 'late' : done ? 'ok' : ''}"><div class="nmw"><div class="nm">${esc(ts[0].partner_name)}</div><span class="muted" style="font-size:.74rem">${who ? '跟进：' + esc(who) : '未指定跟进人'}</span></div>
-        <div class="wps">${WEEKLY.map(([c]) => wkPill(pick(ts, c), c)).join('')}</div>
-        ${wkActs(WEEKLY.map(([c]) => pick(ts, c)).find(t => t && t.status === 'open'))}${dspLines(ts)}</div>`;
+      // 有工时异议: 两条线一起显示 —— ① 纠正工时 (标红, 亟待解决) ② 照常做 (生成 invoice → 发邮件 → 发工资), 互不耽误
+      const hasD = ts.some(t => t.category === 'hours_dispute' && t.status !== 'cancelled'), dOpen = dspOpen(ts);
+      return `<div class="wkrow ${dOpen ? 'dspon' : late ? 'late' : done ? 'ok' : ''}"><div class="nmw" ${hasD ? 'style="grid-row:span 2;align-self:start"' : ''}><div class="nm">${esc(ts[0].partner_name)}</div><span class="muted" style="font-size:.74rem">${who ? '跟进：' + esc(who) : '未指定跟进人'}</span>${dOpen ? '<div><span class="tag" style="background:#dc2626;color:#fff;margin-top:3px">⚠ 工时异议 · 亟待解决</span></div>' : ''}</div>
+        ${dspLines(ts)}
+        <div class="wps">${hasD ? '<span class="trk">② 照常做</span>' : ''}${WEEKLY.map(([c]) => wkPill(pick(ts, c), c)).join('')}</div>
+        ${wkActs(WEEKLY.map(([c]) => pick(ts, c)).find(t => t && t.status === 'open'))}</div>`;
     }).join('')}</div></div>`;
 }
 let WK_ID = 0;

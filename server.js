@@ -11479,7 +11479,7 @@ app.post('/api/followup/:id/dispute', requireAdmin, (req, res) => {
     .filter(n => !picked.some(e => e.name.toLowerCase() === n.toLowerCase())).map(n => ({ id: null, name: n.slice(0, 60) }));
   const all = [...picked, ...extra], who = all.map(e => e.name).join('、');
   const pname = t.partner_name || '', by = _calName(req);
-  const id = _fuInsert({ title: `处理 ${pname || '客户'} 工时异议${who ? '：' + who : ''}`.slice(0, 200),
+  const id = _fuInsert({ title: `纠正 ${pname || '客户'} 工时${who ? '：' + who : ''}`.slice(0, 200),
     detail: `${note}\n\n（${by} 在「${t.title}」提出）`.slice(0, 4000), owner: '', aid, priority: 'high', start: today, due,
     category: 'hours_dispute', pid: t.partner_id, pname, employees: JSON.stringify(all) }, { id: req.userId || null, name: by }, { parent_id: t.id });
   _fuLog(id, 'create', `${by} 提出工时异议，安排 ${u.name} 处理`, req);
