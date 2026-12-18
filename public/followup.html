@@ -742,6 +742,12 @@ function dspLines(ts) {
 function weeklyBox(list, day) {
   const g = new Map();
   for (const t of list) { const k = wkKey(t); if (!g.has(k)) g.set(k, []); g.get(k).push(t); }
+  // 工时异议不管哪天提的、截止哪天, 没纠正完 (或等确认) 就跟着这家一直显示; 从这一行哪一步提的也一样显示
+  for (const [k, ts] of g) {
+    const ids = new Set(ts.map(t => t.id));
+    for (const d of D.tasks) if (d.category === 'hours_dispute' && !ids.has(d.id) && d.status !== 'cancelled'
+      && wkKey(d) === k && (['open', 'done'].includes(d.status) || ids.has(d.parent_id))) { ts.push(d); ids.add(d.id); }
+  }
   // 有工时异议没解决的排在最前面
   const rows = [...g.values()].sort((a, b) => dspOpen(b) - dspOpen(a) || String(a[0].partner_name).localeCompare(String(b[0].partner_name)));
   const pick = (ts, c) => ts.filter(t => t.category === c).sort((a, b) => (a.status === 'open') - (b.status === 'open') || b.id - a.id).pop() || null;
