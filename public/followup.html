@@ -587,7 +587,7 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 </div>
 
 <script>
-let TOKEN = localStorage.getItem('adminToken') || localStorage.getItem('acct_token') || '';
+let TOKEN = localStorage.getItem('adminToken') || localStorage.getItem('acct_token') || localStorage.getItem('mgr_token') || '';   // 运营经理从 Manager Portal 点过来, 不用再登录
 let D = { tasks: [], users: [], partners: [], rules: [], categories: {}, boss: false, today: '' };
 let CUR = new Date(); CUR.setDate(1);
 let SEL = '';          // 右边显示哪天; 空 = 今天的工作清单
@@ -1475,7 +1475,7 @@ function taskCard(t, slim = false) {
 }
 
 // ── 布置 / 修改 ──
-const ROLE = { admin: '', staff: 'staff', cs: '客服' };
+const ROLE = { admin: '', staff: 'staff', cs: '客服', manager: '运营经理' };
 const userOpts = (empty = '— 选跟进人 —') => `<option value="">${empty}</option>` + D.users.map(u => `<option value="${u.id}">${esc(u.name)}${u.director ? '（总监）' : ROLE[u.role] ? '（' + ROLE[u.role] + '）' : ''}${u.has_email ? '' : ' · 没邮箱'}</option>`).join('');
 function renderCats() {
   document.getElementById('fCats').innerHTML = Object.entries(D.categories).map(([k, v]) => `<button type="button" class="cat ${CAT === k ? 'on' : ''}" onclick="pickCat('${k}')">${esc(v)}</button>`).join('');

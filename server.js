@@ -9756,6 +9756,7 @@ function requireAdmin(req, res, next) {
   const _u = db.prepare('SELECT assigned_partner_ids, assigned_employee_ids, assigned_job_ids, cs_lead, wob_approver, needs_approval, all_partners FROM admin_users WHERE id=?').get(session.userId);
   // 运营经理: 负责的客户公司 = 所有客户公司 (客户经理那套限制照旧, 只是不用一家家指定)
   if (_u && _u.all_partners && session.role === 'manager') _u.assigned_partner_ids = db.prepare('SELECT GROUP_CONCAT(id) ids FROM partners').get().ids || '';
+  req.opsManager = !!(_u && _u.all_partners && session.role === 'manager');   // 运营经理
   req.csLead = !!(_u && _u.cs_lead);
   req.wobApprover = !!(_u && _u.wob_approver);
   // 客服 (cs) 账号: 不管有没有勾「所有修改需要审批」, 所有改动都要 director 审核 (_FORCED_REVIEW_ROLES);
@@ -11012,10 +11013,11 @@ try {
   }
 } catch (e) { console.log('[followup] fill next v7:', e.message); }
 // 总监 (admin + 所有修改需要审批) 和真正的 admin / staff 能布置、改、确认; 其他能进这页的 (客服等运营) 只能跟进记录、报完成
-const _fuBoss = req => _calDirector(req) || ['admin', 'staff'].includes(req.userRole);
+// 运营经理 (客户经理 + 所有客户公司): 每日督办的主要使用者 —— 跟 staff 一样能布置工作、设固定任务、确认完成
+const _fuBoss = req => _calDirector(req) || ['admin', 'staff'].includes(req.userRole) || !!req.opsManager;
 // 修改、取消、去掉这家、删除: 只有总监 (director) 和 admin; staff 不能
 const _fuCanDelete = req => _calDirector(req) || req.userRole === 'admin';
-const _fuCanUse = req => ['admin', 'staff', 'cs'].includes(req.userRole);
+const _fuCanUse = req => ['admin', 'staff', 'cs'].includes(req.userRole) || !!req.opsManager;
 const _fuToday = () => _chicagoParts().date;
 const _FU_KINDS = { nudge: '已催促', check: '已检查', note: '备注', done: '报完成', close: '确认完成', reopen: '退回继续跟', edit: '修改', create: '布置', cancel: '取消',
   rollover: '顺延', keep: '不顺延', answer: '客户回复', missed: '没做到', cash: '取现金' };
@@ -11049,7 +11051,7 @@ const FOLLOWUP_NEXTDAY_HOUR = Number(process.env.FOLLOWUP_NEXTDAY_HOUR || 20);  
 const _fuEmailOk = e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e);
 function _fuUsers() {
   return db.prepare(`SELECT id, username, display_name, email, role, COALESCE(needs_approval,0) AS needs_approval FROM admin_users
-    WHERE role IN ('admin','staff','cs') AND COALESCE(active,1)=1 AND COALESCE(approval_status,'approved')='approved' ORDER BY role, username COLLATE NOCASE`).all()
+    WHERE (role IN ('admin','staff','cs') OR (role='manager' AND COALESCE(all_partners,0)=1)) AND COALESCE(active,1)=1 AND COALESCE(approval_status,'approved')='approved' ORDER BY role, username COLLATE NOCASE`).all()
     .map(u => ({ id: u.id, name: (u.display_name || u.username || '').trim(), email: (u.email || '').trim(), role: u.role, director: u.role === 'admin' && !!u.needs_approval }));
 }
 function _fuCc() {
