@@ -134,6 +134,11 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 @media (max-width:640px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.day{min-height:56px;padding:2px}.chip{font-size:0;height:5px;padding:0;margin-top:2px}.dn{font-size:.68rem}.dots{display:none}.cats{grid-template-columns:repeat(2,minmax(0,1fr))}}
   .step .nc{font-size:.68rem;background:#fff7ed;color:#c2410c;border-radius:8px;padding:0 .25rem;margin-left:.15rem}
   .cashnow{font-size:.8rem;margin-top:4px;color:#92400e}
+  .reqhead,.reqrow{display:grid;grid-template-columns:1fr 80px 80px;align-items:center;gap:.4rem;padding:.3rem .5rem}
+  .reqhead{font-size:.78rem;font-weight:700;color:var(--g500);margin-top:.5rem}
+  .reqrow{border-bottom:1px solid var(--g100);font-size:.88rem}
+  .reqrow input{width:auto;justify-self:start;margin-left:1.2rem}
+  .reqrow.none .nm{color:var(--g500);text-decoration:line-through}
 </style>
 </head>
 <body>
@@ -155,6 +160,7 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
     <div class="row">
       <button class="btn btn-outline" id="prevBtn">👁 预览今天汇报</button>
       <button class="btn btn-outline boss" onclick="openRules()">🔁 固定任务</button>
+      <button class="btn btn-outline boss" onclick="openReq()">📋 每家要交什么</button>
       <button class="btn btn-outline boss" onclick="openSettings()">✉ 汇报收件人</button>
       <button class="btn btn-outline" id="hideBtn" style="display:none" onclick="openHide()">🙈 不显示的公司</button>
       <button class="btn btn-purple boss" onclick="sendNow(this)">📨 立即发送汇报</button>
@@ -269,6 +275,21 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
     <div class="row" style="justify-content:flex-end;margin-top:.8rem">
       <button class="btn btn-outline" onclick="closeM('refModal')">关闭</button>
       <button class="btn btn-blue" onclick="saveRefs(this)">保存关联</button>
+    </div>
+  </div>
+</div>
+
+<!-- 每家公司每周要交什么: 工时表 / 卸柜数据 -->
+<div class="modal" id="reqModal" onclick="if(event.target===this)closeM('reqModal')">
+  <div class="card" style="max-width:560px">
+    <div style="font-weight:800;font-size:1.05rem">📋 每家公司每周要交什么</div>
+    <div class="muted" style="margin-top:.3rem">每周一系统自动生成「催 X 交上周工时表 + 卸柜数据」：只催勾上的那样；两样都不勾的公司不生成。这周已经生成、还开着的跟着改。</div>
+    <input id="reqQ" placeholder="🔍 搜公司" oninput="reqRender()" style="margin-top:.5rem">
+    <div class="reqhead"><span>公司</span><span>工时表</span><span>卸柜数据</span></div>
+    <div id="reqList" class="picker" style="max-height:52vh"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:.8rem">
+      <button class="btn btn-outline" onclick="closeM('reqModal')">取消</button>
+      <button class="btn btn-blue" onclick="saveReq(this)">保存</button>
     </div>
   </div>
 </div>
@@ -489,7 +510,7 @@ const PRI = { high: ['🔴 紧急', '#991b1b', '#fee2e2'], normal: null, low: ['
 const CAT_COLOR = { timesheet: ['#1e40af', '#dbeafe'], verify_hours: ['#6b21a8', '#f3e8ff'], invoice: ['#155e75', '#cffafe'], invoice_email: ['#3730a3', '#e0e7ff'], payroll: ['#166534', '#dcfce7'], cash: ['#854d0e', '#fef9c3'], client_needs: ['#0f766e', '#ccfbf1'], recruit: ['#9a3412', '#ffedd5'], other: ['#374151', '#f3f4f6'] };
 // 布置时选类型, 自动填标题 / 说明 / 截止
 const CAT_TPL = {
-  timesheet: { title: p => `催 ${p || '客户'} 交上周工时表 + 卸柜表格`, detail: '周一开始催，周二之前所有工时表格、卸柜柜子表格都要交齐。', due: () => nextDow(2) },
+  timesheet: { title: p => `催 ${p || '客户'} 交上周工时表 + 卸柜数据`, detail: '', due: () => nextDow(2) },
   verify_hours: { title: p => `和员工核对${p ? ' ' + p + ' ' : ''}上周工时`, detail: '跟员工一个一个核对上周打卡 / 工时，有出入的记下来改好。', due: () => D.today },
   invoice: { title: p => `生成 ${p || '客户'} 的 invoice`, detail: '', due: () => D.today },
   invoice_email: { title: p => `发 ${p || '客户'} 的 invoice 邮件`, detail: '', due: () => D.today },
@@ -940,6 +961,32 @@ async function saveRefs(btn) {
     const j = await api(`/api/followup/${REF_ID}/referrals`, { method: 'POST', body: { ids } });
     if (j.error) return toast(j.error, true);
     closeM('refModal'); toast(`已关联 ${j.refs.length} 个推荐人`); await load();
+  } finally { btn.disabled = false; }
+}
+// ── 每家公司要交什么 (工时表 / 卸柜数据) ──
+let REQ = {};
+function openReq() {
+  REQ = {};
+  for (const p of D.partners) { const q = (D.partner_req || {})[p.id]; REQ[p.id] = q ? { ...q } : { timesheet: true, unload: true }; }
+  reqQ.value = ''; reqRender();
+  document.getElementById('reqModal').classList.add('show');
+}
+function reqRender() {
+  const q = reqQ.value.trim().toLowerCase();
+  document.getElementById('reqList').innerHTML = D.partners.filter(p => !q || p.name.toLowerCase().includes(q)).map(p => {
+    const r = REQ[p.id];
+    return `<div class="reqrow ${r.timesheet || r.unload ? '' : 'none'}"><span class="nm" title="${r.timesheet || r.unload ? '' : '两样都不要：周一不生成'}">${esc(p.name)}</span>
+      <input type="checkbox" ${r.timesheet ? 'checked' : ''} onchange="REQ[${p.id}].timesheet=this.checked;reqRender()">
+      <input type="checkbox" ${r.unload ? 'checked' : ''} onchange="REQ[${p.id}].unload=this.checked;reqRender()"></div>`;
+  }).join('') || '<div class="empty">没有</div>';
+}
+async function saveReq(btn) {
+  btn.disabled = true;
+  try {
+    const items = Object.entries(REQ).map(([id, r]) => ({ partner_id: +id, ...r }));
+    const j = await api('/api/followup/partner-req', { method: 'POST', body: { items } });
+    if (j.error) return toast(j.error, true);
+    closeM('reqModal'); toast('已保存' + (j.changed ? `，这周 ${j.changed} 件跟着改了` : '') + (j.cancelled ? `，取消了 ${j.cancelled} 件` : '')); await load();
   } finally { btn.disabled = false; }
 }
 // 页面里的确认弹窗 (代替浏览器自带的 confirm)
