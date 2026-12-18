@@ -791,6 +791,16 @@ async function chainDo(id, action) {
   if (j.error) return toast(j.error, true);
   toast(action === 'undo' ? '已撤回一步' : '已重置，从第一步重新开始'); await load();
 }
+// admin / 总监: 撤回这件事最后一步操作
+const undoBtn = (t, short) => `<button class="btn btn-outline btn-sm" style="color:#7c3aed;border-color:#c4b5fd" title="撤回「${esc(t.undo)}」" onclick="undoLast(${t.id})">↶ ${short ? '撤回' : '撤回「' + esc(t.undo) + '」'}</button>`;
+async function undoLast(id) {
+  const t = D.tasks.find(x => x.id === id); if (!t) return;
+  const r = await ask('↶ 撤回', `${t.partner_name || t.title}：撤回最后一步「${t.undo}」，恢复到这一步之前的样子。\n这一步自动生成的下一步（例如招人那件、下一步工作）会一起去掉；已经发出的邮件收不回来。`, '撤回', 'btn-amber', true);
+  if (!r) return;
+  const j = await api(`/api/followup/${id}/undo`, { method: 'POST' });
+  if (j.error) return toast(j.error, true);
+  toast('已撤回「' + j.undone + '」'); await load();
+}
 let WK_ID = 0;
 function openWk(id) { WK_ID = id; wkFill(); document.getElementById('wkModal').classList.add('show'); }
 function wkFill() {
@@ -996,6 +1006,7 @@ function needsBox(list, day) {
     else if (D.boss && rc && rc.status === 'done') ops.push(`<button class="btn btn-green btn-sm b-hire" onclick="hireDone(${rc.id})">✅ 确认招聘完成</button>`);
     else ops.push('<span class="btn btn-sm b-hire ph"></span>');
     if (t.status === 'open' && rc && rc.status === 'open') ops.unshift(`<button class="btn btn-green btn-sm" onclick="hireDone(${rc.id})">✅ 招聘完成</button>`);   // 前几天要的人还没招完
+    if (D.can_delete && t.undo && t.status !== 'open') ops.push(undoBtn(t, true));
     ops.push(`<button class="btn btn-outline btn-sm b-note" title="备注 / 历史记录" onclick="openNote(${t.id})">📝${t.logs.filter(l => l.kind !== 'create').length ? ' ' + t.logs.filter(l => l.kind !== 'create').length : ''}</button>`);
     if (adm) ops.push(t.status === 'open' ? `<button class="btn btn-outline btn-sm b-x" title="去掉这家" onclick="openRemove([${t.id}])">✕</button>` : '<span class="btn btn-sm b-x ph"></span>');
     return `<div class="nd st-${st} ${adm ? 'adm' : ''} ${NSEL.has(t.id) ? 'sel' : ''} ${due(x) ? 'due' : ''}" style="--bg:${bg};--fg:${fg}">
@@ -1434,6 +1445,8 @@ function taskCard(t, slim = false) {
   if (D.boss && ['closed', 'cancelled', 'missed'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openLog(${t.id},'reopen')">↩ 重新打开</button>`);
   if (D.boss) {
     // 修改、取消、去掉这家、删除: 只有总监 / admin
+    // 一键撤回最后一步操作 (催了、完成、取现金的哪一步、顺延、客户回复…)
+    if (D.can_delete && t.undo) acts.push(undoBtn(t));
     if (D.can_delete) acts.push(`<button class="btn btn-outline btn-sm" onclick="openEdit(${t.id})">✏ 修改</button>`);
     if (D.can_delete && ['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openLog(${t.id},'cancel')">✗ 取消</button>`);
     if (D.can_hide && t.rule_id && t.partner_id && ['open', 'done'].includes(t.status)) acts.push(`<button class="btn btn-outline btn-sm" onclick="openRemove([${t.id}])">➖ 去掉这家</button>`);
