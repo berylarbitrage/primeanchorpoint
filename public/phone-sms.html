@@ -630,6 +630,7 @@ async function login() {
     return;
   }
   if (!r.success) { err.textContent = r.error || '登录失败'; return; }
+  if (r.role === 'manager' && r.all_partners) r.role = 'cs';   // 运营经理: 这页按客服用
   if (!['admin', 'cs'].includes(r.role)) { err.textContent = '这一页只有管理员和客服能看（私人短信）。'; return; }
   ROLE = r.role;
   TOKEN = r.token;
@@ -2541,6 +2542,7 @@ async function revoke(id) {
 
 if (TOKEN) {
   api('/admin/me').then(r => {
+    if (r && r.role === 'manager' && r.all_partners) r.role = 'cs';   // 运营经理: 这页按客服用
     if (r && r.username && ['admin', 'cs'].includes(r.role)) { ROLE = r.role; start(); }
     else showGate(r && r.username ? '这一页只有管理员和客服能看。' : '');
   }).catch(() => {});

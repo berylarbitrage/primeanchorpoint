@@ -454,6 +454,7 @@ let _filter = 'all', _openDetails = new Set();
 async function load() {
   try {
     USER = await api('/admin/me');
+    if (USER && USER.role === 'manager' && USER.all_partners) USER.role = 'cs';   // 运营经理: 这页按客服用
     document.getElementById('roleTag').textContent = '👤 ' + (USER.display_name || USER.username || '');
     // 仓库下拉: 服务端合并好的 名字+地址（工作地点 + 合作公司），客服账号也可访问
     try {

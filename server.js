@@ -9757,11 +9757,17 @@ function requireAdmin(req, res, next) {
   // 运营经理: 负责的客户公司 = 所有客户公司 (客户经理那套限制照旧, 只是不用一家家指定)
   if (_u && _u.all_partners && session.role === 'manager') _u.assigned_partner_ids = db.prepare('SELECT GROUP_CONCAT(id) ids FROM partners').get().ids || '';
   req.opsManager = !!(_u && _u.all_partners && session.role === 'manager');   // 运营经理
+  // 运营经理以前是客服账号: 客服那些功能 (短信 / 手机短信 / 会计·介绍 / 每日招工 / 银行) 照旧按客服身份用,
+  // 权限、只看自己提交的、改动要审核都跟客服一样; 每日督办、Manager Portal 这些还是运营经理
+  if (req.opsManager) {
+    const p = req.originalUrl.split('?')[0];
+    if (p.startsWith('/api/sms/') || p.startsWith('/api/acct/') || p.startsWith('/api/admin/recruit-') || p.startsWith('/api/plaid/') || p.startsWith('/api/device-sms/')) req.userRole = 'cs';
+  }
   req.csLead = !!(_u && _u.cs_lead);
   req.wobApprover = !!(_u && _u.wob_approver);
   // 客服 (cs) 账号: 不管有没有勾「所有修改需要审批」, 所有改动都要 director 审核 (_FORCED_REVIEW_ROLES);
   // 会计 (accounting) 直接生效, 除非账号上勾了「所有修改需要审批」
-  req.needsApproval = !!(_u && _u.needs_approval) || _FORCED_REVIEW_ROLES.includes(session.role);
+  req.needsApproval = !!(_u && _u.needs_approval) || _FORCED_REVIEW_ROLES.includes(req.userRole);
   // 「所有修改需要审批」的账号: 修改请求不执行, 存起来等 staff / admin 同意 (同意后按原样重放一次)
   req.isApprovalReplay = _approvalReplayTokens.has(token);   // staff / admin 同意后按原样重放的请求
   req.replayWobApprover = _approvalReplayWob.has(token);
@@ -10141,7 +10147,8 @@ app.post('/api/admin/login', loginRateLimit, (req, res) => {
   const token = createSession(user, req);
   auditLog('login', { userId: user.id, userName: user.username, ip: req.ip, connection: req.connection, headers: req.headers }, { details: user.mfa_exempt ? { role: user.role, mfa_exempt: true } : { role: user.role } });
   res.cookie('pa_token', token, { httpOnly: true, sameSite: 'Strict', secure: req.protocol === 'https' });
-  res.json({ success: true, token, user_id: user.id, role: user.role || 'staff', username: user.username, display_name: user.display_name || '' });
+  res.json({ success: true, token, user_id: user.id, role: user.role || 'staff', username: user.username, display_name: user.display_name || '',
+    all_partners: user.role === 'manager' && !!user.all_partners });   // 运营经理: 客服那些页面也能进
 });
 
 // Self-activation: user verifies identity with temp password and sets their own password

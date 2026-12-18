@@ -980,6 +980,7 @@ async function checkAuth() {
     const r = await api('/admin/me');
     // 共享 admin 账号不能进收件箱: 就算带着 admin 后台的登录状态打开本页, 也直接给登录页
     if (r && r.username && String(r.username).toLowerCase() === 'admin') { showLogin(); return; }
+    if (r && r.role === 'manager' && r.all_partners) r.role = 'cs';   // 运营经理: 这页按客服用
     if (r && r.username) { USER = r; showApp(); _applyAdminUi(); loadBriefings(true); setInterval(() => loadBriefings(true), 120000); return; }
   } catch(e) {}
   showLogin();
@@ -1129,7 +1130,7 @@ async function doLogin() {
       TOKEN = r.token;
       document.cookie = 'pa_token=' + TOKEN + ';path=/;max-age=2592000;SameSite=Strict';
       localStorage.setItem('adminToken', TOKEN);
-      USER = { username: r.username, role: r.role, id: r.user_id };
+      USER = { username: r.username, role: (r.role === 'manager' && r.all_partners) ? 'cs' : r.role, id: r.user_id };
       showApp();
       _applyAdminUi();
     } else {
