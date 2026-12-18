@@ -10930,6 +10930,20 @@ try {
     db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_rules_seeded_v3', '1')").run();
   }
 } catch (e) { console.log('[followup] seed rules v3:', e.message); }
+// 一步一步来: 工时表 → 核对工时 → 发工资 → 生成 invoice → 发邮件。前一步做完才出现下一步;
+// 这家不用交工时表 (前面那步不生成) 的, 从它后面第一步开始在周一出现。
+// 改成这样时: 已经提前生成、还没到那天的后面几步删掉 (到时候按顺序再出现)
+try {
+  if (!db.prepare("SELECT 1 FROM app_settings WHERE key='followup_rules_seq_v4'").get()) {
+    const setAfter = db.prepare("UPDATE followup_rules SET after_cat=? WHERE category=? AND created_by_name='系统默认'");
+    setAfter.run('timesheet', 'verify_hours'); setAfter.run('verify_hours', 'payroll'); setAfter.run('payroll', 'invoice'); setAfter.run('invoice', 'invoice_email');
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
+    const fut = db.prepare(`SELECT t.id FROM followup_tasks t JOIN followup_rules r ON r.id=t.rule_id
+      WHERE COALESCE(r.after_cat,'')!='' AND t.status='open' AND t.start_date > ? AND t.gen_key IS NOT NULL`).all(today);
+    for (const x of fut) { db.prepare('DELETE FROM followup_logs WHERE task_id=?').run(x.id); db.prepare('DELETE FROM followup_tasks WHERE id=?').run(x.id); }
+    db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('followup_rules_seq_v4', '1')").run();
+  }
+} catch (e) { console.log('[followup] seq v4:', e.message); }
 // 总监 (admin + 所有修改需要审批) 和真正的 admin / staff 能布置、改、确认; 其他能进这页的 (客服等运营) 只能跟进记录、报完成
 const _fuBoss = req => _calDirector(req) || ['admin', 'staff'].includes(req.userRole);
 const _fuCanUse = req => ['admin', 'staff', 'cs'].includes(req.userRole);
@@ -11195,6 +11209,19 @@ function _fuRules() {
 // only: 只生成这一类 (晚上 20 点提前生成第二天「问客户要不要人」用)。
 // 提前生成的时候不动上一轮; 到了那天 (day <= 今天) 才把上一轮没做的记为「没做到」
 // ahead: 提前生成 (未来 6 天), 只生成每周固定几天的 (周一催工时表、核对工时、生成 invoice…), 每天问的那种不提前
+// 往前找: 前面那几步里有没有哪一步这天会给这家公司生成 (有 = 这一步等它做完再出现)
+function _fuChainCovers(cat, p, dow, preq, seen = new Set()) {
+  if (!cat || seen.has(cat) || !p) return false;
+  seen.add(cat);
+  const hidden = _fuHidden();
+  for (const r of _fuRules().filter(x => x.category === cat && x.active && x.per_partner && x.weekdays.includes(dow))) {
+    const inT = !hidden.has(p.id) && !r.exclude_ids.includes(p.id) && (!r.partner_ids.length || r.partner_ids.includes(p.id));
+    const q = _fuReqOf(preq, p.id);
+    if (inT && !(cat === 'timesheet' && !q.timesheet && !q.unload)) return true;
+    if (r.after_cat && _fuChainCovers(r.after_cat, p, dow, preq, seen)) return true;
+  }
+  return false;
+}
 function _fuGenerate(day = _fuToday(), only = '', ahead = false) {
   const dow = new Date(day + 'T12:00:00Z').getUTCDay();
   let made = 0;
@@ -11203,7 +11230,9 @@ function _fuGenerate(day = _fuToday(), only = '', ahead = false) {
     if (!r.active || !r.weekdays.includes(dow)) continue;
     if (only && r.category !== only) continue;
     if (ahead && (r.replace_open || r.weekdays.length >= 7)) continue;
-    if (r.after_cat) continue;   // 发邮件 / 发工资: 不按天生成, 前一步做完才出现 (_fuOnInvoiceDone)
+    // 有前一步的 (核对工时、发工资、invoice、发邮件): 平时前一步做完才出现 (_fuOnInvoiceDone);
+    // 只有这家公司前面几步都不生成 (例如不用交工时表) 时, 这一步在这天直接出现
+    if (r.after_cat && !r.per_partner) continue;
     if (r.replace_open && day <= _fuToday()) {
       for (const x of db.prepare(`SELECT id FROM followup_tasks WHERE rule_id=? AND status='open' AND start_date < ?`).all(r.id, day)) {
         db.prepare("UPDATE followup_tasks SET status='missed', closed_at=?, closed_by='系统' WHERE id=?").run(new Date().toISOString(), x.id);
@@ -11216,6 +11245,7 @@ function _fuGenerate(day = _fuToday(), only = '', ahead = false) {
       // 催工时表: 这家既不要工时表也不要卸柜数据 → 不生成; 要什么就催什么
       const q = p ? _fuReqOf(preq, p.id) : { timesheet: true, unload: true };
       if (r.category === 'timesheet' && p && !q.timesheet && !q.unload) continue;
+      if (r.after_cat && _fuChainCovers(r.after_cat, p, dow, preq)) continue;
       const key = `r${r.id}-${day}-${p ? p.id : 0}`;
       if (db.prepare('SELECT 1 FROM followup_tasks WHERE gen_key=?').get(key)) continue;
       try {
@@ -11598,14 +11628,31 @@ function _fuOnInvoiceDone(t, byName) {
     if (db.prepare('SELECT 1 FROM followup_tasks WHERE parent_id=? AND category=?').get(t.id, r.category)) continue;   // 已经生成过
     if (r.per_partner && t.partner_id && String(r.partner_ids || '').split(',').map(Number).filter(Boolean).length
       && !String(r.partner_ids).split(',').map(Number).includes(t.partner_id)) continue;
+    if (t.partner_id && String(r.exclude_ids || '').split(',').map(Number).includes(t.partner_id)) continue;
+    // 这家已经有一件开着的同类 (例如开 invoice 时自动生成的核对工时): 不重复生成
+    if (t.partner_id && db.prepare("SELECT 1 FROM followup_tasks WHERE category=? AND partner_id=? AND status='open' AND start_date <= ?").get(r.category, t.partner_id, _fuToday())) continue;
     const today = _fuToday(), pname = t.partner_name || '';
     const aid = t.assignee_id || r.assignee_id || null;
     const id = _fuInsert({ title: String(r.title).replace(/\{公司\}/g, pname || '客户').trim(), detail: r.detail || '', owner: r.owner || '', aid, priority: r.priority || 'normal', start: today,
       due: _fuAddDays(today, Math.max(0, r.due_days | 0)), category: r.category, pid: t.partner_id, pname, employees: t.category === 'verify_hours' ? (t.employees || '[]') : '[]' },
       { name: byName || '系统' }, { rule_id: r.id, parent_id: t.id });
     _fuLog(id, 'create', `「${t.title}」完成了，接着${_FU_CATS[r.category] ? _FU_CATS[r.category].replace(/^\S+\s/, '') : '下一步'}`, null);
-    if (aid) _fuNotifyAssignee(id, ` ${t.title} 完成了，`, '系统');
     made.push(id);
+    // 轮到「生成 invoice」时, 这家这周的 invoice 其实已经开出来了 → 直接报完成, 接着下一步
+    if (r.category === 'invoice' && t.partner_id) {
+      let inv = null;
+      try {
+        inv = db.prepare(`SELECT i.invoice_number, i.company_name FROM followup_invoice_seen s JOIN invoices i ON i.id=s.invoice_id
+          WHERE s.seen_at >= datetime('now','-7 days') ORDER BY s.seen_at DESC`).all().find(x => { const m = _fuMatchPartner(x.company_name); return m && m.id === t.partner_id; });
+      } catch (e) {}
+      if (inv) {
+        db.prepare("UPDATE followup_tasks SET status='done', done_at=?, done_by='系统' WHERE id=?").run(new Date().toISOString(), id);
+        _fuLog(id, 'done', `系统看到已经开出了 invoice #${inv.invoice_number}`, null);
+        _fuOnInvoiceDone({ ...db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(id) }, '系统');
+        continue;
+      }
+    }
+    if (aid) _fuNotifyAssignee(id, ` ${t.title} 完成了，`, '系统');
   }
   return made[0] || null;
 }
@@ -11613,6 +11660,8 @@ function _fuOnInvoiceDone(t, byName) {
 function _fuOnTimesheetDone(t, req) {
   if (t.category !== 'timesheet' || !_fuAuto().verify_on_timesheet) return;
   if (db.prepare("SELECT 1 FROM followup_tasks WHERE parent_id=? AND category='verify_hours'").get(t.id)) return;   // 已经生成过
+  // 一步一步来 (核对工时那条固定任务设了「工时表做完后」): 交给 _fuOnInvoiceDone 按那条规则生成
+  if (t.partner_id && db.prepare("SELECT 1 FROM followup_rules WHERE category='verify_hours' AND after_cat='timesheet' AND active=1").get()) return;
   // 这周的核对工时已经做完了 (两件同时做, 核对先做完): 不再生成一件新的核对
   if (t.partner_id) {
     const today = _fuToday();
@@ -11648,7 +11697,11 @@ function _fuScanInvoices() {
       const names = [...hours.keys()];
       const period = inv.period_start ? `${inv.period_start}${inv.period_end ? ' ~ ' + inv.period_end : ''}` : '';
       const p = _fuMatchPartner(inv.company_name) || (inv.company_name ? { id: null, name: inv.company_name } : null);
-      taskId = _fuVerifyHours(p, { label: `开出了 invoice #${inv.invoice_number}${period ? '（' + period + '）' : ''}`,
+      // 一步一步来: 这家公司这周已经在走 工时表 → 核对工时 … 的, 只并进开着的核对, 不另外生成
+      const inChain = p && p.id && db.prepare("SELECT 1 FROM followup_rules WHERE category='verify_hours' AND COALESCE(after_cat,'')!='' AND active=1").get()
+        && db.prepare("SELECT 1 FROM followup_tasks WHERE category IN ('timesheet','verify_hours','payroll','invoice') AND partner_id=? AND rule_id IS NOT NULL AND start_date >= ?").get(p.id, _fuAddDays(_fuToday(), -7));
+      const openV = inChain && db.prepare("SELECT 1 FROM followup_tasks WHERE category='verify_hours' AND status='open' AND partner_id=? AND start_date <= ?").get(p.id, _fuToday());
+      if (!inChain || openV) taskId = _fuVerifyHours(p, { label: `开出了 invoice #${inv.invoice_number}${period ? '（' + period + '）' : ''}`,
         detail: names.length ? `invoice 上的工时：\n${names.map(n => `${n}：${Math.round(hours.get(n) * 100) / 100} 小时`).join('\n')}` : '',
         employees: _fuMatchEmployees(names) });
     }
@@ -11700,22 +11753,28 @@ app.post('/api/followup/partner-req', requireAdmin, (req, res) => {
   const list = Array.isArray((req.body || {}).items) ? req.body.items : [];
   const valid = new Set(_fuPartners().map(p => p.id)), name = _calName(req), now = new Date().toISOString();
   let changed = 0, cancelled = 0;
+  const regen = new Set();
   for (const it of list) {
     const pid = parseInt(it && it.partner_id, 10);
     if (!valid.has(pid)) continue;
     const q = { timesheet: !!it.timesheet, unload: !!it.unload, ts_src: _fuSrc(it.ts_src), unload_src: _fuSrc(it.unload_src) };
     db.prepare(`INSERT INTO followup_partner_req (partner_id, timesheet, unload, ts_src, unload_src, updated_by, updated_at) VALUES (?,?,?,?,?,?,datetime('now'))
       ON CONFLICT(partner_id) DO UPDATE SET timesheet=excluded.timesheet, unload=excluded.unload, ts_src=excluded.ts_src, unload_src=excluded.unload_src, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).run(pid, q.timesheet ? 1 : 0, q.unload ? 1 : 0, q.ts_src, q.unload_src, name);
-    for (const t of db.prepare(`SELECT t.id, t.title, r.title AS rt, t.partner_name FROM followup_tasks t JOIN followup_rules r ON r.id=t.rule_id
+    for (const t of db.prepare(`SELECT t.id, t.title, r.title AS rt, t.partner_name, t.start_date FROM followup_tasks t JOIN followup_rules r ON r.id=t.rule_id
         WHERE t.category='timesheet' AND t.status='open' AND t.partner_id=?`).all(pid)) {
       if (!q.timesheet && !q.unload) {
         db.prepare("UPDATE followup_tasks SET status='cancelled', closed_at=?, closed_by=? WHERE id=?").run(now, name, t.id);
         _fuLog(t.id, 'cancel', '这家公司设成不用交工时表也不用交卸柜数据', req); cancelled++;
+        regen.add(t.start_date);
       } else if (/\{要交\}/.test(t.rt)) {
         const nt = _fuTsTitle(t.rt, t.partner_name || '', q);
         if (nt !== t.title) { db.prepare('UPDATE followup_tasks SET title=? WHERE id=?').run(nt, t.id); _fuLog(t.id, 'edit', `改成：${nt}`, req); changed++; }
       }
     }
+  }
+  // 工时表那步取消了: 这家从下一步 (核对工时) 开始, 那天的补上
+  for (const d of regen) for (const c of ['verify_hours', 'payroll', 'invoice', 'invoice_email']) {
+    try { _fuGenerate(d, c, d > _fuToday()); } catch (e) { console.log('[followup] regen after req:', e.message); }
   }
   res.json({ success: true, partner_req: _fuPartnerReq(), changed, cancelled });
 });
