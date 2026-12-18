@@ -108,6 +108,7 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .warn{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:10px;padding:8px 12px;margin-top:12px;font-size:.84rem}
 .modal{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:50}
 #cfmModal{z-index:60}
+#wkModal{z-index:45}
 .modal.show{display:flex}
 .modal .card{max-width:520px;width:100%;max-height:92vh;overflow:auto}
 #ruleModal .card{max-width:640px}
@@ -134,6 +135,20 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 @media (max-width:640px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.day{min-height:56px;padding:2px}.chip{font-size:0;height:5px;padding:0;margin-top:2px}.dn{font-size:.68rem}.dots{display:none}.cats{grid-template-columns:repeat(2,minmax(0,1fr))}}
   .step .nc{font-size:.68rem;background:#fff7ed;color:#c2410c;border-radius:8px;padding:0 .25rem;margin-left:.15rem}
   .cashnow{font-size:.8rem;margin-top:4px;color:#92400e}
+  .wklist{border:1px solid var(--g200);border-radius:8px;overflow:hidden}
+  .wkrow{display:grid;grid-template-columns:minmax(160px,230px) 1fr;gap:.6rem;align-items:center;padding:.45rem .6rem;border-bottom:1px solid var(--g100);border-left:4px solid var(--g200)}
+  .wkrow:last-child{border-bottom:0}
+  .wkrow.late{border-left-color:#dc2626;background:#fef2f2}
+  .wkrow.ok{border-left-color:#16a34a;background:#f0fdf4}
+  .wkrow .nm{font-weight:700}
+  .wps{display:flex;flex-wrap:wrap;gap:.35rem}
+  .wp{font:inherit;font-size:.8rem;border-radius:999px;padding:.2rem .6rem;border:1px solid var(--g200);background:#fff;cursor:pointer;white-space:nowrap}
+  .wp-open{background:#fff;color:#1f2937}
+  .wp-late{background:#fee2e2;color:#991b1b;border-color:#fecaca}
+  .wp-done{background:#fef3c7;color:#92400e;border-color:#fde68a}
+  .wp-closed{background:#dcfce7;color:#166534;border-color:#bbf7d0}
+  .wp-na{color:var(--g500);background:var(--g100);border-style:dashed;cursor:default}
+  @media (max-width:700px){.wkrow{grid-template-columns:1fr}}
   .reqhead,.reqrow{display:grid;grid-template-columns:1fr 80px 80px;align-items:center;gap:.4rem;padding:.3rem .5rem}
   .reqhead{font-size:.78rem;font-weight:700;color:var(--g500);margin-top:.5rem}
   .reqrow{border-bottom:1px solid var(--g100);font-size:.88rem}
@@ -276,6 +291,14 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
       <button class="btn btn-outline" onclick="closeM('refModal')">关闭</button>
       <button class="btn btn-blue" onclick="saveRefs(this)">保存关联</button>
     </div>
+  </div>
+</div>
+
+<!-- 每周工时 / invoice 里点某一项: 这件的详情和按钮 -->
+<div class="modal" id="wkModal" onclick="if(event.target===this)closeM('wkModal')">
+  <div class="card" style="max-width:760px;padding:.6rem">
+    <div id="wkBody"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:.4rem"><button class="btn btn-outline" onclick="closeM('wkModal')">关闭</button></div>
   </div>
 </div>
 
@@ -581,7 +604,7 @@ async function load() {
     ? `<div class="warn">⚠ 有 ${noA.length} 条固定任务还没指定运营跟进人：${noA.map(r => '「' + esc(r.title.replace('{公司}', '…')) + '」').join('、')}。生成的工作没人负责，也不会有早上的提醒邮件。<button class="btn btn-sm btn-red" style="margin-left:.4rem" onclick="openRules()">去设置</button></div>` : '';
   render();
 }
-function render() { renderStats(); renderCal(); renderPanel(); }
+function render() { renderStats(); renderCal(); renderPanel(); if (document.getElementById('wkModal').classList.contains('show')) wkFill(); }
 
 function renderStats() {
   const open = D.tasks.filter(t => t.status === 'open' && started(t));
@@ -597,6 +620,44 @@ function renderStats() {
 
 // ── 日历: 截止日显示工作; 同一类型的固定任务 (每个客户一件) 合成一条「× N」, 颜色按最急的那件 ──
 // 取现金: 从开始那天到今天 (或约好的那天) 每天都显示在日历上
+// ── 每周工时 / invoice: 催工时表、核对工时、生成 invoice、发邮件 按公司放在一行 ──
+const WEEKLY = [['timesheet', '📋', '工时表 / 卸柜'], ['verify_hours', '🔍', '核对工时'], ['invoice', '🧾', '生成 invoice'], ['invoice_email', '📧', '发邮件']];
+const isWk = t => WEEKLY.some(w => w[0] === t.category) && !!(t.partner_id || t.partner_name);
+const wkKey = t => t.partner_id ? 'p' + t.partner_id : 'n' + t.partner_name;
+function wkPill(t, cat) {
+  const [, ic, lbl] = WEEKLY.find(w => w[0] === cat);
+  if (!t) {
+    if (cat === 'invoice_email') return `<span class="wp wp-na" title="生成完 invoice 才出现">${ic} ${lbl} · 等 invoice</span>`;
+    return `<span class="wp wp-na">${ic} ${lbl} · —</span>`;
+  }
+  const n = t.logs.filter(l => l.kind === 'nudge').length;
+  const st = t.status === 'closed' ? ['closed', '✓'] : t.status === 'done' ? ['done', '⏳ 等确认'] : isLate(t) ? ['late', '⚠ 逾期'] : n ? ['open', '已催 ' + n] : ['open', '待做'];
+  const what = cat === 'timesheet' ? (t.title.match(/交上周(.+)$/) || [, lbl])[1] : lbl;
+  return `<button class="wp wp-${st[0]}" title="${esc(t.title)}${t.assignee_name ? ' · 跟进：' + esc(t.assignee_name) : ''}" onclick="openWk(${t.id})">${ic} ${esc(what)} · ${st[1]}</button>`;
+}
+function weeklyBox(list, day) {
+  const g = new Map();
+  for (const t of list) { const k = wkKey(t); if (!g.has(k)) g.set(k, []); g.get(k).push(t); }
+  const rows = [...g.values()].sort((a, b) => String(a[0].partner_name).localeCompare(String(b[0].partner_name)));
+  const pick = (ts, c) => ts.filter(t => t.category === c).sort((a, b) => (a.status === 'open') - (b.status === 'open') || b.id - a.id).pop() || null;
+  const cnt = c => { const xs = rows.map(ts => pick(ts, c)).filter(Boolean); return `${xs.filter(t => t.status !== 'open').length}/${xs.length}`; };
+  return `<div class="task" style="border-left-color:#1e40af">
+    <div class="row" style="justify-content:space-between"><div class="t">📋 ${day && day !== D.today ? md(day) + ' ' : '本周'}工时 / invoice（${rows.length} 家）</div>
+      <div class="row" style="gap:.25rem">${WEEKLY.map(([c, ic, l]) => `<span class="tag" style="background:#eef2ff;color:#3730a3">${ic} ${l} ${cnt(c)}</span>`).join('')}</div></div>
+    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行；点每一项可以催了、报完成、写备注。核对工时和 invoice 同时做，生成完 invoice 才出现发邮件。</div>
+    <div class="wklist">${rows.map(ts => {
+      const late = ts.some(t => isLate(t)), done = ts.every(t => t.status !== 'open');
+      const who = [...new Set(ts.map(t => t.assignee_name).filter(Boolean))].join('、');
+      return `<div class="wkrow ${late ? 'late' : done ? 'ok' : ''}"><div class="nmw"><div class="nm">${esc(ts[0].partner_name)}</div><span class="muted" style="font-size:.74rem">${who ? '跟进：' + esc(who) : '未指定跟进人'}</span></div>
+        <div class="wps">${WEEKLY.map(([c]) => wkPill(pick(ts, c), c)).join('')}</div></div>`;
+    }).join('')}</div></div>`;
+}
+let WK_ID = 0;
+function openWk(id) { WK_ID = id; wkFill(); document.getElementById('wkModal').classList.add('show'); }
+function wkFill() {
+  const t = D.tasks.find(x => x.id === WK_ID);
+  document.getElementById('wkBody').innerHTML = t ? taskCard(t) : '<div class="empty">这件已经没有了</div>';
+}
 // 还没做完的: 从开始那天到截止那天每天都显示 (例如周一开始、周二截止的催工时表, 周一也看得到)
 const spanOn = (t, ds) => t.category !== 'client_needs' && t.status === 'open' && t.start_date <= ds && ds < t.due_date;
 // 发完了的也一样: 从开始那天一直显示到发工资结束那天
@@ -621,7 +682,7 @@ function renderCal() {
     if (ds === D.today) list = [...D.tasks.filter(t => isLate(t)), ...list];
     const groups = new Map();
     for (const t of list) {
-      const k = t.rule_id || t.category === 'client_needs' ? 'c-' + t.category : 't-' + t.id;
+      const k = isWk(t) ? 'c-weekly' : t.rule_id || t.category === 'client_needs' ? 'c-' + t.category : 't-' + t.id;
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(t);
     }
@@ -629,7 +690,7 @@ function renderCal() {
     const chips = gl.slice(0, 3).map(g => {
       const top = g.slice().sort((a, b) => rank(a) - rank(b))[0];
       const cls = isLate(top) ? 'late' : top.status;
-      const label = g.length > 1 ? `${(D.categories[top.category] || '').split(' ').slice(1).join(' ') || top.title} ×${g.length}` : top.title;
+      const label = isWk(top) ? `工时 / invoice ×${new Set(g.map(wkKey)).size} 家` : g.length > 1 ? `${(D.categories[top.category] || '').split(' ').slice(1).join(' ') || top.title} ×${g.length}` : top.title;
       return `<span class="chip ${cls}" title="${esc(g.map(t => t.title).join('\n'))}">${isLate(top) ? '⚠' : ''}${esc(label)}</span>`;
     }).join('') + (gl.length > 3 ? `<span class="muted" style="font-size:.66rem">+${gl.length - 3}</span>` : '');
     const cls = ['day', d.getMonth() !== m ? 'other' : '', ds === D.today ? 'today' : '', ds === (SEL || D.today) ? 'sel' : ''].join(' ');
@@ -681,7 +742,8 @@ function renderPanel() {
     const due = filt(D.tasks.filter(t => (t.due_date === SEL || cashOn(t, SEL) || spanOn(t, SEL)) && t.category !== 'client_needs'));
     const dayNeeds = filt(D.tasks.filter(t => t.category === 'client_needs' && t.start_date === SEL && !['cancelled'].includes(t.status))).sort((a, b) => String(a.partner_name).localeCompare(String(b.partner_name)));
     document.getElementById('panelTitle').textContent = `${SEL}（${WD[new Date(SEL + 'T12:00:00').getDay()]}）${SEL < D.today ? ' · 回看' : SEL > D.today ? ' · 以后' : ''}`;
-    panel.innerHTML = (dayNeeds.length ? needsBox(dayNeeds, SEL) : '') + `<div style="font-weight:700;font-size:.86rem;margin:.2rem 0 .4rem">当天的工作（${due.length}）</div>${due.length ? due.map(taskCard).join('') : '<div class="empty">没有</div>'}
+    const dayWk = due.filter(isWk), dayRest = due.filter(t => !isWk(t));
+    panel.innerHTML = (dayNeeds.length ? needsBox(dayNeeds, SEL) : '') + (dayWk.length ? weeklyBox(dayWk, SEL) : '') + `<div style="font-weight:700;font-size:.86rem;margin:.2rem 0 .4rem">当天的工作（${dayRest.length}）</div>${dayRest.length ? dayRest.map(taskCard).join('') : '<div class="empty">没有</div>'}
       <div style="font-weight:700;font-size:.86rem;margin:.8rem 0 .4rem">当天的跟进记录（${dayLogs.length}）</div>
       ${dayLogs.length ? dayLogs.map(({ t, l }) => `<div class="log"><b>${esc(KIND[l.kind] || l.kind)}</b>「${esc(t.title)}」 · ${esc(l.by_name)} ${esc(timeOf(l))}${l.note ? '：' + esc(l.note) : ''}${l.next_date ? ` <span class="muted">（下次跟进 ${md(l.next_date)}）</span>` : ''}</div>`).join('') : '<div class="empty">这天没有跟进记录</div>'}
 `;
@@ -696,10 +758,13 @@ function renderPanel() {
     // 问客户要不要人: 今天这一批全部列出来 (回答过的也留着, 整行按状态变色)
     const needs = filt(D.tasks.filter(t => t.category === 'client_needs' && !['cancelled', 'missed'].includes(t.status) && t.start_date <= D.today && (t.status === 'open' || t.start_date === D.today)))
       .sort((a, b) => String(a.partner_name).localeCompare(String(b.partner_name)));
-    const rest = list.filter(t => t.category !== 'client_needs');
+    // 每周工时 / invoice: 同一家公司的放在一行
+    const wk = filt(D.tasks.filter(t => isWk(t) && started(t) && (['open', 'done'].includes(t.status) || (t.status === 'closed' && closedDay(t) === D.today))));
+    const rest = list.filter(t => t.category !== 'client_needs' && !isWk(t));
     if (needs.length) html += needsBox(needs);
+    if (wk.length) html += weeklyBox(wk);
     html += rest.map(taskCard).join('');
-    if (!list.length && !needs.length) html += `<div class="empty">${D.boss ? '今天没有要盯的工作，点右上角「＋ 布置工作」添加' : '今天没有要你催的工作 🎉'}</div>`;
+    if (!list.length && !needs.length && !wk.length) html += `<div class="empty">${D.boss ? '今天没有要盯的工作，点右上角「＋ 布置工作」添加' : '今天没有要你催的工作 🎉'}</div>`;
   } else html += list.length ? list.map(taskCard).join('') : '<div class="empty">没有</div>';
   panel.innerHTML = html;
 }
