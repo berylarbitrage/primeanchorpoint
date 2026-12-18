@@ -109,6 +109,13 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
 .modal{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:50}
 #cfmModal{z-index:60}
 #wkModal{z-index:45}
+.dly{margin-top:6px;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;padding:.45rem .6rem;font-size:.83rem}
+.dly .hd{font-weight:700;color:#92400e}
+.dly .w{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;padding:.25rem 0;border-top:1px dashed #fde68a}
+.dly .w:first-of-type{border-top:0}
+.dly .w .n{font-weight:600;min-width:6em}
+.dly .ok{color:#166534;font-weight:600}.dly .no{color:#b91c1c;font-weight:600}.dly .wait{color:#92400e}
+.dly .add{display:flex;gap:.35rem;margin-top:.35rem}.dly .add input{flex:1;min-width:0;padding:.2rem .45rem;font-size:.8rem}
 .modal.show{display:flex}
 .modal .card{max-width:520px;width:100%;max-height:92vh;overflow:auto}
 #ruleModal .card{max-width:640px}
@@ -305,6 +312,22 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
   <div class="card" style="max-width:760px;padding:.6rem">
     <div id="wkBody"></div>
     <div class="row" style="justify-content:flex-end;margin-top:.4rem"><button class="btn btn-outline" onclick="closeM('wkModal')">关闭</button></div>
+  </div>
+</div>
+
+<!-- 发工资顺延: 工人不同意 → 改数额 -->
+<div class="modal" id="dlyModal" onclick="if(event.target===this)closeM('dlyModal')">
+  <div class="card" style="max-width:420px">
+    <div style="font-weight:800;font-size:1.05rem" id="dlyHead">不同意顺延</div>
+    <div class="muted" style="margin-top:.3rem">工人不同意顺延，要改数额：写一下这次改成发多少。</div>
+    <label style="display:block;margin-top:.6rem;font-size:.85rem;font-weight:600">改成多少钱（$）</label>
+    <input id="dlyAmt" type="number" min="0" step="0.01" placeholder="例如 500">
+    <label style="display:block;margin-top:.5rem;font-size:.85rem;font-weight:600">备注（可不填）</label>
+    <input id="dlyNote" placeholder="例如 先发一半，剩下的周五发">
+    <div class="row" style="justify-content:flex-end;margin-top:.8rem">
+      <button class="btn btn-outline" onclick="closeM('dlyModal')">取消</button>
+      <button class="btn btn-red" onclick="saveDly(this)">保存</button>
+    </div>
   </div>
 </div>
 
@@ -639,7 +662,8 @@ function wkPill(t, cat) {
   if (!t) return '';
   const n = t.logs.filter(l => l.kind === 'nudge').length;
   // 做完 (报完成) 就变绿; 总监确认了是深绿 ✓
-  const st = t.status === 'closed' ? ['closed', '✓ 完成'] : t.status === 'done' ? ['done', '✓ 做完了 · 等确认'] : isLate(t) ? ['late', '⚠ 逾期'] : n ? ['nudged', '已催 ' + n] : ['open', '待做'];
+  const dp = t.delay && t.status === 'open' ? t.delay.pending : 0;
+  const st = t.status === 'closed' ? ['closed', '✓ 完成'] : dp ? ['late', `⏭ 顺延 · ${dp} 人没确认`] : t.status === 'done' ? ['done', '✓ 做完了 · 等确认'] : isLate(t) ? ['late', '⚠ 逾期'] : n ? ['nudged', '已催 ' + n] : ['open', '待做'];
   let what = esc(lbl);
   if (cat === 'timesheet') {
     // 工时表那件: 标出工时表、卸柜数据各自怎么来 (要 / 对方发 / 我们做), 再看要不要卸柜数据
@@ -991,6 +1015,49 @@ async function quickNudge(id, btn, note) {
     toast('已记下：' + (note || '又催了一次')); await load();
   } finally { btn.disabled = false; }
 }
+// ── 发工资顺延: 每个工人都要确认能不能顺延; 不同意的要改数额 (再顺延一次要重新确认) ──
+function delayBox(t) {
+  const d = t.delay, open = t.status === 'open' && !D.acct;
+  const rows = d.workers.map((w, i) => {
+    const a = w.answer, arg = `${t.id}, ${i}`;
+    const st = a ? (a.agree ? '<span class="ok">✅ 同意顺延</span>' : `<span class="no">❌ 不同意 · 改成 ${money(a.amount)}</span>${a.note ? ' <span class="muted">' + esc(a.note) + '</span>' : ''}`) : '<span class="wait">⏳ 还没确认</span>';
+    const by = a ? ` <span class="muted" style="font-size:.72rem">${esc(a.by)}</span>` : '';
+    const btns = open ? `<button class="btn btn-green btn-sm" onclick="dlyAnswer(${arg}, true, this)">✅ 同意</button><button class="btn btn-outline btn-sm" onclick="openDly(${arg})">❌ 不同意 · 改数额</button>${w.added ? `<button class="btn btn-outline btn-sm" title="去掉" onclick="dlyRemove(${arg}, this)">✗</button>` : ''}` : '';
+    return `<div class="w"><span class="n">👤 ${esc(w.name)}</span>${st}${by}<span style="flex:1"></span>${btns}</div>`;
+  }).join('');
+  return `<div class="dly"><div class="hd">⏭ 发工资顺延到 ${md(d.round)}：要和每个工人确认能不能顺延${d.workers.length ? (d.pending ? ` · 还有 ${d.pending} 人没确认` : ' · 都确认了') : ''}</div>
+    ${rows || '<div class="muted" style="margin-top:.2rem">名单里还没有工人，在下面加。</div>'}
+    ${open ? `<div class="add"><input id="dlyAdd${t.id}" placeholder="加工人（名字）" onkeydown="if(event.key==='Enter')dlyAdd(${t.id}, this.nextElementSibling)"><button class="btn btn-outline btn-sm" onclick="dlyAdd(${t.id}, this)">＋ 加工人</button></div>` : ''}</div>`;
+}
+async function dlyPost(id, body, btn, ok) {
+  if (btn) btn.disabled = true;
+  try {
+    const j = await api(`/api/followup/${id}/delay`, { method: 'POST', body });
+    if (j.error) { toast(j.error, true); return false; }
+    if (ok) toast(ok); await load(); return true;
+  } finally { if (btn) btn.disabled = false; }
+}
+const dlyW = (id, i) => ((D.tasks.find(x => x.id === id) || {}).delay || { workers: [] }).workers[i] || {};
+function dlyAnswer(id, i, agree, btn) { const w = dlyW(id, i); return dlyPost(id, { action: 'answer', name: w.name, emp_id: w.emp_id, agree }, btn, `已记下：${w.name} 同意顺延`); }
+function dlyRemove(id, i, btn) { const w = dlyW(id, i); return dlyPost(id, { action: 'remove', name: w.name, emp_id: w.emp_id }, btn, '已去掉 ' + w.name); }
+function dlyAdd(id, btn) {
+  const inp = document.getElementById('dlyAdd' + id), name = inp.value.trim();
+  if (!name) return toast('写一下工人名字', true);
+  return dlyPost(id, { action: 'add', name }, btn, '已加上 ' + name);
+}
+let DLY = null;
+function openDly(id, i) {
+  const w = dlyW(id, i), name = w.name;
+  DLY = { id, name, emp_id: w.emp_id };
+  document.getElementById('dlyHead').textContent = `${name} 不同意顺延`;
+  dlyAmt.value = ''; dlyNote.value = '';
+  document.getElementById('dlyModal').classList.add('show'); dlyAmt.focus();
+}
+async function saveDly(btn) {
+  const amount = parseFloat(dlyAmt.value);
+  if (!(amount > 0)) return toast('写一下改成多少钱', true);
+  if (await dlyPost(DLY.id, { action: 'answer', name: DLY.name, emp_id: DLY.emp_id, agree: false, amount, note: dlyNote.value.trim() }, btn, `已记下：${DLY.name} 不同意，改成 ${money(amount)}`)) closeM('dlyModal');
+}
 // ── 推荐人 (介绍费系统里的介绍记录): 看推荐来的人有没有去面试 / 上班 ──
 function refChip(rc) {
   const refs = rc.refs || [];
@@ -1239,6 +1306,7 @@ function taskCard(t) {
     </div>
     <div class="meta">${meta}</div>
     ${t.category === 'cash' ? cashSteps(t) + cashNow(t) : t.category !== 'client_needs' ? nudgeLine(t) : ''}
+    ${t.delay ? delayBox(t) : ''}
     ${t.category === 'recruit' && !D.acct ? `<div style="margin-top:5px">${refChip(t)}</div>` : ''}
     ${t.employees && t.employees.length ? `<div class="emps">${t.employees.map(e => `<span class="emp">👤 ${esc(e.name)}</span>`).join('')}</div>` : ''}
     ${t.recruit_jobs && t.recruit_jobs.length ? `<div class="emps">${t.recruit_jobs.map(j => `<a class="emp" style="background:#ffedd5;color:#9a3412;text-decoration:none" href="/recruit" target="_blank">📢 ${esc(j.position)} #${j.id}</a>`).join('')}</div>` : ''}

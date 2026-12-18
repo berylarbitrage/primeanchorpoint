@@ -11030,6 +11030,24 @@ function _fuHidden() {
   try { const r = db.prepare("SELECT value FROM app_settings WHERE key='followup_hidden_partners'").get(); return new Set(String(r ? r.value : '').split(',').map(Number).filter(Boolean)); }
   catch (e) { return new Set(); }
 }
+// 发工资顺延了: 要和每个工人确认能不能顺延; 不同意的要改数额。
+// round = 顺延到的那天 (截止日); 再顺延一次就要重新确认。round='' 的是手动加进来的工人 (这件员工名单里没有的)
+db.exec(`CREATE TABLE IF NOT EXISTS followup_delay (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, round TEXT DEFAULT '', emp_id INTEGER, name TEXT DEFAULT '',
+  agree INTEGER, amount REAL, note TEXT DEFAULT '', by_name TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now'))
+)`);
+const _fuDlyKey = (id, name) => id ? 'e' + id : 'n' + String(name || '').trim().toLowerCase();
+function _fuDelay(t) {
+  const rows = db.prepare('SELECT * FROM followup_delay WHERE task_id=? ORDER BY id').all(t.id);
+  const workers = new Map();
+  for (const e of t.employees || []) workers.set(_fuDlyKey(e.id, e.name), { key: _fuDlyKey(e.id, e.name), emp_id: e.id || null, name: e.name, added: false });
+  for (const r of rows) { const k = _fuDlyKey(r.emp_id, r.name); if (!workers.has(k)) workers.set(k, { key: k, emp_id: r.emp_id || null, name: r.name, added: true }); }
+  const list = [...workers.values()].map(w => {
+    const a = rows.filter(r => r.round === t.due_date && r.agree !== null && _fuDlyKey(r.emp_id, r.name) === w.key).pop();
+    return { ...w, answer: a ? { agree: !!a.agree, amount: a.amount, note: a.note, by: a.by_name, at: a.created_at } : null };
+  });
+  return { round: t.due_date, workers: list, pending: list.filter(w => !w.answer).length };
+}
 function _fuTaskRows(where = '', ...args) {
   const users = {}; for (const u of _fuUsers()) users[u.id] = u;
   const hidden = _fuHidden();
@@ -11054,6 +11072,7 @@ function _fuTaskRows(where = '', ...args) {
         + (t.cash_next && t.cash_next >= _fuToday() && t.cash_stage !== 'pay' ? ' · 下次 ' + String(t.cash_next).slice(5) + ' 再问' : '');
     }
     t.rollovers = t.logs.filter(l => l.kind === 'rollover').length;
+    if (t.category === 'payroll' && t.rollovers) t.delay = _fuDelay(t);
     // 今天 (或以前) 截止还没完成、今天还没回答过「要不要顺延」的 → 页面上问
     // (每天问客户的那种不问: 第二天会生成新一轮)
     // (设了自动顺延的固定任务也不问: 没做完第二天自动顺延)
@@ -11407,8 +11426,43 @@ app.delete('/api/followup/:id', requireAdmin, (req, res) => {
     try { _fuLog(gone.parent_id, 'note', `招人那件被 ${_calName(req)} ${hm} 删了（${gone.title}）`, req); } catch (e) {}
   }
   db.prepare('DELETE FROM followup_logs WHERE task_id=?').run(req.params.id);
+  db.prepare('DELETE FROM followup_delay WHERE task_id=?').run(req.params.id);
   db.prepare('DELETE FROM followup_tasks WHERE id=?').run(req.params.id);
   res.json({ success: true });
+});
+// 发工资顺延: 加工人 / 记这个工人同不同意顺延 (不同意要填改成多少) / 去掉手动加错的工人
+app.post('/api/followup/:id/delay', requireAdmin, (req, res) => {
+  if (!_fuCanUse(req)) return res.status(403).json({ error: '这个账号不能用每日督办' });
+  const t = db.prepare('SELECT * FROM followup_tasks WHERE id=?').get(req.params.id);
+  if (!t) return res.status(404).json({ error: '找不到这件事' });
+  if (t.category !== 'payroll') return res.status(400).json({ error: '只有发工资要确认顺延' });
+  if (t.status !== 'open') return res.status(400).json({ error: '这件事不在跟进中' });
+  const b = req.body || {}, act = String(b.action || ''), by = _calName(req);
+  const name = String(b.name || '').trim().slice(0, 60), empId = parseInt(b.emp_id, 10) || null;
+  if (!name) return res.status(400).json({ error: '写一下工人名字' });
+  const key = _fuDlyKey(empId, name), md = d => String(d || '').slice(5, 10);
+  let emps = []; try { emps = JSON.parse(t.employees || '[]'); } catch (e) {}
+  const known = emps.some(e => _fuDlyKey(e.id, e.name) === key)
+    || db.prepare('SELECT emp_id, name FROM followup_delay WHERE task_id=?').all(t.id).some(r => _fuDlyKey(r.emp_id, r.name) === key);
+  if (act === 'add') {
+    if (known) return res.status(400).json({ error: '这个工人已经在名单里了' });
+    db.prepare("INSERT INTO followup_delay (task_id, round, emp_id, name, by_name) VALUES (?, '', ?, ?, ?)").run(t.id, empId, name, by);
+    _fuLog(t.id, 'note', `加了工人 ${name}，要确认能不能顺延`, req);
+  } else if (act === 'answer') {
+    if (!known) return res.status(400).json({ error: '名单里没有这个工人' });
+    const agree = !!b.agree, amount = Math.round((parseFloat(b.amount) || 0) * 100) / 100, note = String(b.note || '').trim().slice(0, 500);
+    if (!agree && !(amount > 0)) return res.status(400).json({ error: '不同意顺延的，要填改成多少钱' });
+    db.prepare('INSERT INTO followup_delay (task_id, round, emp_id, name, agree, amount, note, by_name) VALUES (?,?,?,?,?,?,?,?)')
+      .run(t.id, t.due_date, empId, name, agree ? 1 : 0, agree ? null : amount, note, by);
+    _fuLog(t.id, 'note', `顺延到 ${md(t.due_date)}：${name} ${agree ? '同意顺延' : `不同意顺延，数额改成 ${_fuMoney(amount)}`}${note ? '（' + note + '）' : ''}`, req);
+  } else if (act === 'remove') {
+    if (emps.some(e => _fuDlyKey(e.id, e.name) === key)) return res.status(400).json({ error: '员工名单里的工人去不掉（在「修改」里改员工）' });
+    const rows = db.prepare('SELECT id, emp_id, name FROM followup_delay WHERE task_id=?').all(t.id).filter(r => _fuDlyKey(r.emp_id, r.name) === key);
+    for (const r of rows) db.prepare('DELETE FROM followup_delay WHERE id=?').run(r.id);
+    _fuLog(t.id, 'note', `去掉了工人 ${name}`, req);
+  } else return res.status(400).json({ error: '不认识的操作' });
+  const row = _fuTaskRows('WHERE id=?', t.id)[0];
+  res.json({ success: true, delay: row && row.delay ? row.delay : null });
 });
 // 跟进记录 / 状态变化。kind: nudge / check / note (谁都能记); done 报完成 (谁都能报); close / reopen / cancel (总监 / admin)
 app.post('/api/followup/:id/log', requireAdmin, (req, res) => {
@@ -11913,7 +11967,9 @@ function _fuReportEmail(d) {
   const todayLogs = t => t.logs.filter(l => l.day === d.day && ['nudge', 'check', 'note', 'done', 'close', 'reopen', 'rollover', 'keep', 'answer', 'missed', 'cash'].includes(l.kind));
   const lateDays = t => Math.round((Date.parse(d.day) - Date.parse(t.due_date)) / 86400000);
   const extra = t => [t.cash_label && t.status === 'open' ? '取现金：' + t.cash_label : '', t.partner_name && !t.title.includes(t.partner_name) ? '客户：' + t.partner_name : '', t.employees.length ? '员工：' + t.employees.map(e => e.name).join('、') : '',
-    t.owner ? '负责人：' + t.owner : '', t.rollovers ? `已顺延 ${t.rollovers} 次` : ''].filter(Boolean).join(' · ');
+    t.owner ? '负责人：' + t.owner : '', t.rollovers ? `已顺延 ${t.rollovers} 次` : '',
+    t.delay && t.status === 'open' ? (t.delay.workers.length ? (t.delay.pending ? `顺延还有 ${t.delay.pending} 个工人没确认` : '顺延工人都确认了')
+      + (t.delay.workers.filter(w => w.answer && !w.answer.agree).length ? '（不同意改数额：' + t.delay.workers.filter(w => w.answer && !w.answer.agree).map(w => `${w.name} ${_fuMoney(w.answer.amount)}`).join('、') + '）' : '') : '顺延了，还没加工人确认') : ''].filter(Boolean).join(' · ');
   const lineTxt = t => {
     const tl = todayLogs(t);
     return [`• ${t.priority === 'high' ? '[紧急] ' : ''}${t.title}${extra(t) ? '（' + extra(t) + '）' : ''} · 截止 ${t.due_date}${t.status === 'open' && t.due_date < d.day ? '（逾期 ' + lateDays(t) + ' 天）' : ''} · 跟进：${t.assignee_name || '未指定'}`,
