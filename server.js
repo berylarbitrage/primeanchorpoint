@@ -1190,6 +1190,20 @@ try { db.exec("ALTER TABLE admin_users ADD COLUMN approval_status TEXT DEFAULT '
 try { db.exec("ALTER TABLE admin_users ADD COLUMN cs_lead INTEGER DEFAULT 0"); } catch {}
 // 新员工入职页「能审核」: 不是 manager / admin 的账号 (例如 staff) 单独给 manager 那样的审核权限
 try { db.exec("ALTER TABLE admin_users ADD COLUMN wob_approver INTEGER DEFAULT 0"); } catch {}
+// 运营经理: role='manager' 且 all_partners=1 —— 跟客户经理一样 (看不到金额、证件图), 但所有客户公司都能看, 不用一家家指定
+try { db.exec("ALTER TABLE admin_users ADD COLUMN all_partners INTEGER DEFAULT 0"); } catch {}
+try {
+  db.exec(`CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '', updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
+  if (!db.prepare("SELECT 1 FROM app_settings WHERE key='ops_manager_ecrin_v1'").get()) {
+    db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('ops_manager_ecrin_v1', '1')").run();
+    const ids = db.prepare("SELECT id FROM admin_users WHERE LOWER(COALESCE(username,'')) LIKE 'ecrin%' OR LOWER(COALESCE(display_name,'')) LIKE 'ecrin%'").all().map(r => r.id);
+    for (const id of ids) {
+      db.prepare("UPDATE admin_users SET role='manager', all_partners=1 WHERE id=?").run(id);
+      try { db.prepare("UPDATE admin_sessions SET role='manager' WHERE user_id=?").run(id); } catch (e) {}   // 已经登录的马上生效
+    }
+    console.log(`[accounts] ecrin 改成运营经理: ${ids.length} 个账号`);
+  }
+} catch (e) { console.log('[accounts] ops manager:', e.message); }
 // 所有修改需要审批: 这个账号能进所有页面、看所有信息, 但任何修改 (非 GET 请求) 先进「待审批修改」, staff / admin 同意后才执行
 try { db.exec("ALTER TABLE admin_users ADD COLUMN needs_approval INTEGER DEFAULT 0"); } catch {}
 
@@ -9739,7 +9753,9 @@ function requireAdmin(req, res, next) {
     const ok = p.startsWith('/api/acct/onboarding') || p === '/api/acct/gusto-payees' || p.startsWith('/api/calendar') || p === '/api/admin/me' || p === '/api/admin/logout';
     if (!ok) return res.status(403).json({ error: '入职专员账号仅限使用新员工入职页 (/onboarding)' });
   }
-  const _u = db.prepare('SELECT assigned_partner_ids, assigned_employee_ids, assigned_job_ids, cs_lead, wob_approver, needs_approval FROM admin_users WHERE id=?').get(session.userId);
+  const _u = db.prepare('SELECT assigned_partner_ids, assigned_employee_ids, assigned_job_ids, cs_lead, wob_approver, needs_approval, all_partners FROM admin_users WHERE id=?').get(session.userId);
+  // 运营经理: 负责的客户公司 = 所有客户公司 (客户经理那套限制照旧, 只是不用一家家指定)
+  if (_u && _u.all_partners && session.role === 'manager') _u.assigned_partner_ids = db.prepare('SELECT GROUP_CONCAT(id) ids FROM partners').get().ids || '';
   req.csLead = !!(_u && _u.cs_lead);
   req.wobApprover = !!(_u && _u.wob_approver);
   // 客服 (cs) 账号: 不管有没有勾「所有修改需要审批」, 所有改动都要 director 审核 (_FORCED_REVIEW_ROLES);
@@ -10167,7 +10183,8 @@ app.get('/api/admin/me', requireAdmin, (req, res) => {
   const user = db.prepare('SELECT id, username, role, display_name, bank_ann_reviewer FROM admin_users WHERE id = ?').get(req.userId);
   if (!user) return res.status(404).json({ error: 'User not found' });
   // 右上角账号卡片 (account-badge.js) 用: 邮箱 + 角色 + 权限说明
-  const x = db.prepare(`SELECT email, cs_lead, wob_approver, needs_approval, assigned_partner_ids FROM admin_users WHERE id=?`).get(req.userId) || {};
+  const x = db.prepare(`SELECT email, cs_lead, wob_approver, needs_approval, assigned_partner_ids, all_partners FROM admin_users WHERE id=?`).get(req.userId) || {};
+  const ops = user.role === 'manager' && !!x.all_partners;   // 运营经理
   const ROLE = { admin: '管理员', staff: '员工 (staff)', manager: '客户经理', accounting: '会计', cs: x.cs_lead ? '客服主管' : '客服', onboarding: '入职专员' };
   const ROLE_DESC = {
     admin: '所有页面、所有功能，包括账户管理和审批',
@@ -10177,9 +10194,9 @@ app.get('/api/admin/me', requireAdmin, (req, res) => {
     cs: x.cs_lead ? '介绍费 / 面试：能看所有客服的记录' : '介绍费 / 面试：只看自己提交的记录',
     onboarding: '新员工入职页；会收到 Gusto 入职相关邮件',
   };
-  const perms = [ROLE_DESC[user.role] || ''];
+  const perms = [ops ? '运营经理：所有客户公司的人和记录都能看，看不到金额、证件图' : (ROLE_DESC[user.role] || '')];
   const pids = String(x.assigned_partner_ids || '').split(',').map(v => parseInt(v, 10)).filter(Boolean);
-  if (user.role === 'manager') {
+  if (user.role === 'manager' && !ops) {
     const names = pids.length ? db.prepare(`SELECT name FROM partners WHERE id IN (${pids.map(() => '?').join(',')})`).all(...pids).map(r => r.name) : [];
     perms.push(names.length ? '负责：' + names.join('、') : '还没分配仓库 / 公司');
   }
@@ -10188,7 +10205,7 @@ app.get('/api/admin/me', requireAdmin, (req, res) => {
   if (x.wob_approver) perms.push('能审核新员工入职的系统匹配');
   if (user.bank_ann_reviewer) perms.push('能审核银行流水批注');
   // 「所有修改需要审批」的 admin / staff = 总监: 能看所有页面, 改动要审批
-  const roleLabel = x.needs_approval && user.role === 'admin' ? '总监' : (ROLE[user.role] || user.role);
+  const roleLabel = x.needs_approval && user.role === 'admin' ? '总监' : ops ? '运营经理' : (ROLE[user.role] || user.role);
   if (roleLabel === '总监') perms[0] = '能进所有页面、看所有信息';
   // 待审批: 每个页面右上角都显示「✅ N 条待审批」(能审的人) / 「⏳ 我有 N 条在等审核」(提交的人)
   const canReview = _approverOk(req) || _isDirector(req);
@@ -10202,16 +10219,17 @@ app.get('/api/admin/me', requireAdmin, (req, res) => {
     if (canReview) reviewPending = pend.filter(r => r.user_id !== req.userId && _canDecide(req, r)).length;
   } catch (_) {}
   res.json({ ...user, email: x.email || '', role_label: roleLabel, perms: perms.filter(Boolean),
-    needs_approval: !!x.needs_approval, wob_approver: !!x.wob_approver, cs_lead: !!x.cs_lead,
+    needs_approval: !!x.needs_approval, wob_approver: !!x.wob_approver, cs_lead: !!x.cs_lead, all_partners: ops,
     approvals: { can_review: canReview, review_pending: reviewPending, my_pending: myPending } });
 });
 
 // ─── Manager Portal Endpoints ───
 // GET /api/manager/me — returns current manager info + assigned partner names
 app.get('/api/manager/me', requireAdmin, requireRole('manager', 'admin', 'staff'), (req, res) => {
-  const user = db.prepare('SELECT id, username, role, display_name, assigned_partner_ids FROM admin_users WHERE id=?').get(req.userId);
+  const user = db.prepare('SELECT id, username, role, display_name, assigned_partner_ids, all_partners FROM admin_users WHERE id=?').get(req.userId);
   if (!user) return res.status(404).json({ error: 'Not found' });
-  const pids = (user.assigned_partner_ids || '').split(',').map(s => parseInt(s.trim(), 10)).filter(Boolean);
+  // 运营经理: 所有客户公司
+  const pids = user.role === 'manager' && user.all_partners ? managerPartnerIds(req) : (user.assigned_partner_ids || '').split(',').map(s => parseInt(s.trim(), 10)).filter(Boolean);
   const partners = pids.length
     ? db.prepare(`SELECT id, name FROM partners WHERE id IN (${pids.map(() => '?').join(',')})`).all(...pids)
     : [];
@@ -10460,7 +10478,7 @@ app.post('/api/manager/self-punch/:id/confirm', requireAdmin, requireRole('admin
 // ─── Account Management (admin only) ───
 app.get('/api/admin/accounts', requireAdmin, requireRole('admin'), (req, res) => {
   // password_plain 仅会计(accounting)角色有值, 且本接口本就仅限 admin 角色访问; 总监 (改动要审批) 看不到密码
-  const rows = db.prepare('SELECT id, username, role, display_name, email, phone, active, approval_status, assigned_partner_ids, assigned_employee_ids, assigned_job_ids, sms_notify_phone, sms_notify_enabled, mfa_exempt, bank_ann_reviewer, needs_approval, created_at, password_plain FROM admin_users ORDER BY id').all();
+  const rows = db.prepare('SELECT id, username, role, display_name, email, phone, active, approval_status, assigned_partner_ids, assigned_employee_ids, assigned_job_ids, sms_notify_phone, sms_notify_enabled, mfa_exempt, bank_ann_reviewer, needs_approval, all_partners, created_at, password_plain FROM admin_users ORDER BY id').all();
   if (req.needsApproval) rows.forEach(r => { r.password_plain = ''; });
   res.json(rows);
 });
@@ -10489,6 +10507,7 @@ app.post('/api/admin/accounts', requireAdmin, requireRole('admin'), (req, res) =
   const result = db.prepare('INSERT INTO admin_users (username, password_hash, salt, role, display_name, assigned_partner_ids, assigned_employee_ids, assigned_job_ids, email, phone, active, password_plain, mfa_exempt, bank_ann_reviewer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)')
     .run(username, hash, salt, role, display_name || '', assigned_partner_ids || '', assigned_employee_ids || '', assigned_job_ids || '', email || '', phone || '', role === 'accounting' ? password : '', mfa_exempt ? 1 : 0, bank_ann_reviewer ? 1 : 0);
   if (req.body.needs_approval) db.prepare('UPDATE admin_users SET needs_approval=1 WHERE id=?').run(result.lastInsertRowid);
+  if (role === 'manager' && req.body.all_partners) db.prepare('UPDATE admin_users SET all_partners=1 WHERE id=?').run(result.lastInsertRowid);   // 运营经理
   auditLog('account_create', req, { targetType: 'admin_user', targetId: result.lastInsertRowid, details: mfa_exempt ? { username, role, mfa_exempt: true } : { username, role } });
   res.json({ success: true, id: result.lastInsertRowid });
 });
@@ -10514,8 +10533,11 @@ app.put('/api/admin/accounts/:id', requireAdmin, requireRole('admin'), (req, res
   db.prepare('UPDATE admin_users SET username=?, role=?, display_name=?, assigned_partner_ids=?, assigned_employee_ids=?, assigned_job_ids=?, email=?, phone=?, sms_notify_phone=?, sms_notify_enabled=?, mfa_exempt=?, bank_ann_reviewer=? WHERE id=?')
     .run(username || user.username, role || user.role, display_name !== undefined ? display_name : user.display_name, assigned_partner_ids !== undefined ? assigned_partner_ids : (user.assigned_partner_ids || ''), assigned_employee_ids !== undefined ? assigned_employee_ids : (user.assigned_employee_ids || ''), assigned_job_ids !== undefined ? assigned_job_ids : (user.assigned_job_ids || ''), email !== undefined ? email : (user.email || ''), phone !== undefined ? phone : (user.phone || ''), sms_notify_phone !== undefined ? sms_notify_phone : (user.sms_notify_phone || ''), sms_notify_enabled !== undefined ? (sms_notify_enabled ? 1 : 0) : (user.sms_notify_enabled ?? 1), mfa_exempt !== undefined ? (mfa_exempt ? 1 : 0) : (user.mfa_exempt ?? 0), bank_ann_reviewer !== undefined ? (bank_ann_reviewer ? 1 : 0) : (user.bank_ann_reviewer ?? 0), req.params.id);
   if (req.body.needs_approval !== undefined) db.prepare('UPDATE admin_users SET needs_approval=? WHERE id=?').run(req.body.needs_approval ? 1 : 0, req.params.id);
+  // 运营经理 = 客户经理 + 所有客户公司; 改成别的角色就去掉
+  if (req.body.all_partners !== undefined || (role && role !== 'manager')) db.prepare('UPDATE admin_users SET all_partners=? WHERE id=?').run(effRole === 'manager' && req.body.all_partners ? 1 : 0, req.params.id);
   const changes = {};
   if (role && role !== user.role) changes.role = { from: user.role, to: role };
+  if (req.body.all_partners !== undefined && (req.body.all_partners ? 1 : 0) !== (user.all_partners ? 1 : 0)) changes.all_partners = { from: !!user.all_partners, to: !!req.body.all_partners };
   // 免短信验证是安全开关, 谁改的、从啥改成啥要留审计痕迹
   if (mfa_exempt !== undefined && (mfa_exempt ? 1 : 0) !== (user.mfa_exempt ? 1 : 0)) changes.mfa_exempt = { from: !!user.mfa_exempt, to: !!mfa_exempt };
   // 银行标注审核权同样留痕
