@@ -148,6 +148,7 @@ label{font-size:.78rem;color:var(--g600);font-weight:600;display:block;margin:.5
   .wp-nudged{background:#fff7ed;color:#c2410c;border-color:#fed7aa}
   .wp-done{background:#dcfce7;color:#166534;border-color:#86efac}
   .wp-closed{background:#16a34a;color:#fff;border-color:#16a34a}
+  .wp-mini{font-size:.72rem;padding:.12rem .45rem}
   .wp-na{color:var(--g500);background:var(--g100);border-style:dashed;cursor:default}
   .src{display:inline-block;font-size:.7rem;font-weight:700;border-radius:4px;padding:0 .3rem;margin:0 .15rem;line-height:1.35}
   .src-ask{background:#fef3c7;color:#92400e}.src-send{background:#dbeafe;color:#1e40af}.src-make{background:#ede9fe;color:#5b21b6}
@@ -630,16 +631,12 @@ const WEEKLY = [['timesheet', '📋', '工时表 / 卸柜'], ['verify_hours', '�
 // 工时表怎么来: 要去要 / 对方发来 / 我们自己生成
 const TS_SRC = { ask: ['要', '要去要（催对方交）'], send: ['对方发', '对方自己发来'], make: ['我们做', '我们自己生成'] };
 const srcTag = k => TS_SRC[k] ? `<span class="src src-${k}">${TS_SRC[k][0]}</span>` : '';
-const WK_AFTER = { invoice_email: ['invoice', '等 invoice'], payroll: ['verify_hours', '等核对工时'] };
 const isWk = t => WEEKLY.some(w => w[0] === t.category) && !!(t.partner_id || t.partner_name);
 const wkKey = t => t.partner_id ? 'p' + t.partner_id : 'n' + t.partner_name;
-function wkPill(t, cat, has) {
+function wkPill(t, cat) {
   const [, ic, lbl] = WEEKLY.find(w => w[0] === cat);
-  if (!t) {
-    // 不用做的不显示; 要等前一步的显示灰色「等…」
-    const a = WK_AFTER[cat];
-    return a && has[a[0]] ? `<span class="wp wp-na" title="${a[1].slice(1)}做完才出现">${ic} ${lbl} · ${a[1]}</span>` : '';
-  }
+  // 一步一步来: 还没轮到的不显示; 做完的缩成一个小绿勾
+  if (!t) return '';
   const n = t.logs.filter(l => l.kind === 'nudge').length;
   // 做完 (报完成) 就变绿; 总监确认了是深绿 ✓
   const st = t.status === 'closed' ? ['closed', '✓ 完成'] : t.status === 'done' ? ['done', '✓ 做完了 · 等确认'] : isLate(t) ? ['late', '⚠ 逾期'] : n ? ['nudged', '已催 ' + n] : ['open', '待做'];
@@ -649,6 +646,7 @@ function wkPill(t, cat, has) {
     const q = (D.partner_req || {})[t.partner_id] || { timesheet: true, unload: true };
     what = [q.timesheet ? '工时表' + srcTag(q.ts_src || 'ask') : '', q.unload ? '卸柜数据' + srcTag(q.unload_src || 'ask') : ''].filter(Boolean).join(' + ') || esc(lbl);
   }
+  if (t.status !== 'open') return `<button class="wp wp-${st[0]} wp-mini" title="${esc(t.title)} · ${st[1]}" onclick="openWk(${t.id})">✓ ${esc(lbl)}</button>`;
   return `<button class="wp wp-${st[0]}" title="${esc(t.title)}${t.assignee_name ? ' · 跟进：' + esc(t.assignee_name) : ''}" onclick="openWk(${t.id})">${ic} ${what} · ${st[1]}</button>`;
 }
 function weeklyBox(list, day) {
@@ -660,12 +658,12 @@ function weeklyBox(list, day) {
   return `<div class="task" style="border-left-color:#1e40af">
     <div class="row" style="justify-content:space-between"><div class="t">📋 ${day && day !== D.today ? md(day) + ' ' : '本周'}工时 / invoice（${rows.length} 家）</div>
       <div class="row" style="gap:.25rem">${WEEKLY.filter(([c]) => cnt(c)).map(([c, ic, l]) => `<span class="tag" style="background:#eef2ff;color:#3730a3">${ic} ${l} ${cnt(c)}</span>`).join('')}</div></div>
-    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行；点每一项可以催了、报完成、写备注。做完一项就变绿。核对工时和 invoice 同时做；核对完工时才出现发工资，生成完 invoice 才出现发邮件。</div>
+    <div class="muted" style="margin:.2rem 0 .4rem">每家公司一行，一步一步来：工时表 → 核对工时 → 发工资 → 生成 invoice → 发邮件。只显示现在这一步，点它可以催了、报完成、写备注；做完了变成小绿勾，下一步才出现。</div>
     <div class="wklist">${rows.map(ts => {
       const late = ts.some(t => isLate(t)), done = ts.every(t => t.status !== 'open');
       const who = [...new Set(ts.map(t => t.assignee_name).filter(Boolean))].join('、');
       return `<div class="wkrow ${late ? 'late' : done ? 'ok' : ''}"><div class="nmw"><div class="nm">${esc(ts[0].partner_name)}</div><span class="muted" style="font-size:.74rem">${who ? '跟进：' + esc(who) : '未指定跟进人'}</span></div>
-        <div class="wps">${(() => { const has = {}; for (const [c] of WEEKLY) has[c] = !!pick(ts, c); return WEEKLY.map(([c]) => wkPill(pick(ts, c), c, has)).join(''); })()}</div></div>`;
+        <div class="wps">${WEEKLY.map(([c]) => wkPill(pick(ts, c), c)).join('')}</div></div>`;
     }).join('')}</div></div>`;
 }
 let WK_ID = 0;
