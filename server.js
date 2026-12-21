@@ -1044,6 +1044,8 @@ try { db.exec(`ALTER TABLE referral_weeks ADD COLUMN span INTEGER DEFAULT NULL`)
 // 按柜时每周 = amount × 这周柜数; 柜数默认 = 这周发票 (container 发票) 里勾的柜子行数, referral_weeks.containers 手填的为准
 try { db.exec(`ALTER TABLE referrals ADD COLUMN fee_unit TEXT DEFAULT ''`); } catch(e) {}
 try { db.exec(`ALTER TABLE referral_weeks ADD COLUMN containers REAL DEFAULT NULL`); } catch(e) {}
+// fee_unit = 'hour' 按小时: amount = 每小时介绍费, 每周 = amount × 这周工时 (发票里勾的那几行); referral_weeks.hours_set 手填的工时为准
+try { db.exec(`ALTER TABLE referral_weeks ADD COLUMN hours_set REAL DEFAULT NULL`); } catch(e) {}
 // HR 招工节点奖励 (人民币): HR 自己招的 + 工头介绍、HR 提交的, 都按节点给 HR —
 // interview 过面试 ¥30 / week1 连续上满 1 周 ¥100 (按第 1 周工时 /40 折算) /
 // m4_<每周付款行 id> 前 4 周每周 ¥37.5 × 工时/40, 跟发票一样 1 周或 2 周一组 (原 month1 满 1 个月 ¥150, 旧记录保留);
@@ -47753,7 +47755,7 @@ function _referralOut(r, invMap, payNotes, weeksBy, weekNotes, linesByInv) {
   r.pay_note = payNotes[r.id] || null;
   // 每周付款: 按发票账期先后排, fee 空的按介绍记录上的介绍费
   r.weeks = ((weeksBy && weeksBy[r.id]) || []).filter(w => invMap[w.invoice_id]).map(w => ({
-    id: w.id, invoice_id: w.invoice_id, fee: w.fee, rate: w.rate, containers: w.containers, tier: w.tier || '', span: w.span === 1 || w.span === 2 ? w.span : null,
+    id: w.id, invoice_id: w.invoice_id, fee: w.fee, rate: w.rate, containers: w.containers, hours_set: w.hours_set, tier: w.tier || '', span: w.span === 1 || w.span === 2 ? w.span : null,
     pay_req: w.pay_req || '', pay_req_by: w.pay_req_by || '', pay_req_at: w.pay_req_at, pay_ok_by: w.pay_ok_by || '', pay_ok_at: w.pay_ok_at,
     admin_status: w.admin_status || '', admin_fee: w.admin_fee, admin_by: w.admin_by || '', admin_at: w.admin_at, admin_note: w.admin_note || '',
     invoice: invMap[w.invoice_id], pay_note: (weekNotes && weekNotes[w.id]) || null,
@@ -47825,6 +47827,12 @@ function _referralOut(r, invMap, payNotes, weeksBy, weekNotes, linesByInv) {
       w.containers_eff = w.containers != null ? w.containers : w.containers_auto;
       w.fee_default = r.amount != null && w.containers_eff != null ? Math.round(r.amount * w.containers_eff * 100) / 100 : null;
       w.fee_rule = null;   // 按柜算的不按周结构核对
+    }
+    // 按小时算: 每小时价 × 这周工时 (手填的为准, 没填按发票勾的那几行; 同一周几张发票的工时已并到这张), 不封顶 40
+    if (r.fee_unit === 'hour') {
+      w.hours_eff = w.hours_set != null ? w.hours_set : w.hours;
+      w.fee_default = r.amount != null && w.hours_eff != null ? Math.round(r.amount * w.hours_eff * 100) / 100 : null;
+      w.fee_rule = null;   // 按小时算的不按周结构核对
     }
     // 工头介绍的: 第 1 周不到 16 工时 → 按比例的介绍费照算, 另加过面试 $5
     w.fee_eff = w.admin_status === 'rejected' ? 0 : w.admin_status === 'approved' && w.admin_fee != null ? w.admin_fee
@@ -48241,7 +48249,7 @@ function _referralBody(b) {
   out.hr_name = out.hr_self ? String(b.hr_name || '').trim().slice(0, 60) : '';
   if (out.hr_self) { out.foreman_name = ''; out.foreman_phone = ''; out.first_week_amount = null; }
   // 按柜算的没有「第一周另一个价」
-  out.fee_unit = b.fee_unit === 'container' ? 'container' : '';
+  out.fee_unit = b.fee_unit === 'container' || b.fee_unit === 'hour' ? b.fee_unit : '';
   if (out.fee_unit) out.first_week_amount = null;
   out.transfer = (b.transfer === '1' || b.transfer === 'true' || b.transfer === true || b.transfer === 1) ? 1 : 0;
   return out;
@@ -48750,6 +48758,13 @@ app.put('/api/acct/referral-weeks/:id', requireAdmin, requireRole('accounting', 
     if (n != null && (isNaN(n) || n < 0)) return res.status(400).json({ error: '柜数不对' });
     db.prepare('UPDATE referral_weeks SET containers=?, fee=NULL WHERE id=?').run(n, w.id);
     return res.json({ success: true, containers: n });
+  }
+  // 按小时算: 这周几个工时 (空 = 按发票勾的那几行); 同时清掉旧的写死金额
+  if ('hours_set' in b) {
+    const n = (b.hours_set === '' || b.hours_set == null) ? null : Number(b.hours_set);
+    if (n != null && (isNaN(n) || n < 0)) return res.status(400).json({ error: '工时不对' });
+    db.prepare('UPDATE referral_weeks SET hours_set=?, fee=NULL WHERE id=?').run(n, w.id);
+    return res.json({ success: true, hours_set: n });
   }
   // 选满周价 (按工时折算): 同时清掉旧的写死金额, 免得 fee 盖过折算结果
   if ('rate' in b) {
