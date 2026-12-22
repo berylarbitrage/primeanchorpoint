@@ -5456,11 +5456,29 @@ function raWageUnitGuess() {
 }
 // 介绍费快速填: 第一周一个价、之后每周另一个价
 // HR 名单: 自己招的要选是哪个 HR
+// 新来的 HR / 客服: 管理员点「＋」加, 名字存在服务器上, 所有人都看得到
 const REF_HRS = ['张倪', '陶斯亮', '陈淑媛', '杜泽明'];
+async function loadRefHrs() {
+  try { const x = await api('/api/acct/referral-hrs'); refHrsSet(x && x.names); } catch (e) {}   // 读不到就先用上面这几个
+}
+function refHrsSet(names) { if (Array.isArray(names) && names.length) REF_HRS.splice(0, REF_HRS.length, ...names); }
+async function raHrAdd() {
+  const name = String(await pagePrompt('新的 HR / 客服叫什么名字？\n（要跟他登录账号的显示名一样，推荐金才对得上）') || '').trim();
+  if (!name) return;
+  try {
+    const x = await api('/api/acct/referral-hrs', { method: 'POST', body: JSON.stringify({ name }) });
+    if (x && x.pending) return toast(x.error || '📝 已提交审批，同意后才会出现在名单里');
+    if (x && x.error) throw new Error(x.error);
+    refHrsSet(x.names);
+    raHrPick(x.name);
+    toast(`✅ 已加上 ${x.name}`);
+  } catch (e) { toast(e.message || '添加失败', true); }
+}
 let _raHrName = '';
 function raHrWhoRender() {
   document.getElementById('raHrWho').innerHTML = REF_HRS.concat(_raHrName && !REF_HRS.includes(_raHrName) ? [_raHrName] : []).map(n =>
-    `<button type="button" class="btn btn-sm ${_raHrName === n ? '' : 'btn-outline'}" style="padding:.15rem .7rem;${_raHrName === n ? 'background:#6d28d9;color:#fff' : 'color:#6d28d9;border-color:#ddd6fe'}" onclick="raHrPick('${esc(n)}')">🙋 ${esc(n)}</button>`).join(' ');
+    `<button type="button" class="btn btn-sm ${_raHrName === n ? '' : 'btn-outline'}" style="padding:.15rem .7rem;${_raHrName === n ? 'background:#6d28d9;color:#fff' : 'color:#6d28d9;border-color:#ddd6fe'}" onclick="raHrPick('${esc(n)}')">🙋 ${esc(n)}</button>`).join(' ')
+    + (ROLE === 'admin' ? ' <button type="button" class="btn btn-sm btn-outline" style="padding:.15rem .7rem;color:#6d28d9;border:1px dashed #a78bfa" title="加一个新的 HR / 客服" onclick="raHrAdd()">＋</button>' : '');
 }
 function raHrPick(n) { _raHrName = n; raHrWhoRender(); raValidate(); }
 function raFeePreset(first, after) {
@@ -6035,7 +6053,7 @@ async function refDelete(id) {
 }
 async function loadRefList() {
   try {
-    const rows = await api('/api/acct/referrals');
+    const [rows] = await Promise.all([api('/api/acct/referrals'), loadRefHrs()]);
     _refList = Array.isArray(rows) ? rows : [];
     renderRefList();
     refTransferPopupLoad();
@@ -6590,7 +6608,7 @@ function _refHbPayroll() {
   return out;
 }
 async function cpRefPick() {
-  if (!_refList.length) { try { const rows = await api('/api/acct/referrals'); _refList = Array.isArray(rows) ? rows : []; } catch (e) { return toast('介绍费加载失败', true); } }
+  if (!_refList.length) { try { const [rows] = await Promise.all([api('/api/acct/referrals'), loadRefHrs()]); _refList = Array.isArray(rows) ? rows : []; } catch (e) { return toast('介绍费加载失败', true); } }
   const emp = (_cnEmps || []).find(e => e.id === _cnPay.empId) || {};
   const all = _refPayHrRows(_refList, true).filter(x => ['review', 'topay', 'paid'].includes(x.st));
   const hrs = [...new Set(all.map(x => x.hr))];
@@ -8750,7 +8768,7 @@ async function loadAll() {
     api('/api/acct/statements').catch(() => []),
     api('/api/acct/warehouse-claims').catch(() => []),
     api('/api/acct/fee-records').catch(() => []),
-    api('/api/acct/referrals').catch(() => []),
+    loadRefHrs().then(() => api('/api/acct/referrals')).catch(() => []),
   ]);
   _invList = Array.isArray(inv) ? inv : [];
   _stmtList = Array.isArray(stmt) ? stmt : [];

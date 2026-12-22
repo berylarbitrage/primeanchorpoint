@@ -895,7 +895,7 @@ function renderPanel() {
     const dayNeeds = filt(D.tasks.filter(t => t.category === 'client_needs' && t.start_date === SEL && !['cancelled'].includes(t.status))).sort((a, b) => String(a.partner_name).localeCompare(String(b.partner_name)));
     document.getElementById('panelTitle').textContent = `${SEL}（${WD[new Date(SEL + 'T12:00:00').getDay()]}）${SEL < D.today ? ' · 回看' : SEL > D.today ? ' · 以后' : ''}`;
     const dayWk = due.filter(isWk), dayRest = due.filter(t => !isWk(t));
-    panel.innerHTML = (dayNeeds.length ? needsBox(dayNeeds, SEL) : '') + (dayWk.length ? weeklyBox(dayWk, SEL) : '') + `<div style="font-weight:700;font-size:.86rem;margin:.2rem 0 .4rem">当天的工作（${dayRest.length}）</div>${dayRest.length ? dayRest.map(taskCard).join('') : '<div class="empty">没有</div>'}
+    panel.innerHTML = (dayNeeds.length ? needsBox(dayNeeds, SEL) : '') + (dayWk.length ? weeklyBox(dayWk, SEL) : '') + `<div style="font-weight:700;font-size:.86rem;margin:.2rem 0 .4rem">当天的工作（${dayRest.length}）</div>${dayRest.length ? dayRest.map(t => taskCard(t)).join('') : '<div class="empty">没有</div>'}
       <div style="font-weight:700;font-size:.86rem;margin:.8rem 0 .4rem">当天的跟进记录（${dayLogs.length}）</div>
       ${dayLogs.length ? dayLogs.map(({ t, l }) => `<div class="log"><b>${esc(KIND[l.kind] || l.kind)}</b>「${esc(t.title)}」 · ${esc(l.by_name)} ${esc(timeOf(l))}${l.note ? '：' + esc(l.note) : ''}${l.next_date ? ` <span class="muted">（下次跟进 ${md(l.next_date)}）</span>` : ''}</div>`).join('') : '<div class="empty">这天没有跟进记录</div>'}
 `;
@@ -915,9 +915,9 @@ function renderPanel() {
     const rest = list.filter(t => t.category !== 'client_needs' && !isWk(t));
     if (needs.length) html += needsBox(needs);
     if (wk.length) html += weeklyBox(wk);
-    html += rest.map(taskCard).join('');
+    html += rest.map(t => taskCard(t)).join('');
     if (!list.length && !needs.length && !wk.length) html += `<div class="empty">${D.boss ? '今天没有要盯的工作，点右上角「＋ 布置工作」添加' : '今天没有要你催的工作 🎉'}</div>`;
-  } else html += list.length ? list.map(taskCard).join('') : '<div class="empty">没有</div>';
+  } else html += list.length ? list.map(t => taskCard(t)).join('') : '<div class="empty">没有</div>';
   panel.innerHTML = html;
 }
 // 一行的状态: wait 还没问 / chase 催过了还没回 / no 不要人 / hiring 要人·招聘中 / hired 招聘完成
@@ -1399,6 +1399,7 @@ function statusTag(t) {
   return `<span class="tag" style="background:#e0f2fe;color:#075985">还有 ${daysBetween(D.today, t.due_date)} 天</span>`;
 }
 function catTag(t) { const [c, b] = CAT_COLOR[t.category] || CAT_COLOR.other; return t.category && t.category !== 'other' ? `<span class="tag" style="background:${b};color:${c}">${esc(D.categories[t.category] || '')}</span>` : ''; }
+// 列表里要写 .map(t => taskCard(t)), 不能写 .map(taskCard): 序号会当成 slim, 第二件起就没有完成按钮
 // slim: 从每周工时那一行点「⋯」打开的, 那一行外面已经有 催了 / 备注 / 完成 / 工时异议, 这里不再重复
 function taskCard(t, slim = false) {
   const cls = isLate(t) ? 'late' : t.status;

@@ -47905,6 +47905,27 @@ app.post('/api/acct/cs-accounts/:id', requireAdmin, requireRole('admin'), (req, 
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+// 介绍费「哪个 HR 招的」名单: 固定这几个 + 管理员点「＋」加的 (存 app_settings)
+const _REF_HR_BASE = ['张倪', '陶斯亮', '陈淑媛', '杜泽明'];
+function _refHrNames() {
+  let extra = [];
+  try { const r = db.prepare("SELECT value FROM app_settings WHERE key='referral_hr_names'").get(); extra = r ? JSON.parse(r.value || '[]') : []; } catch (e) {}
+  return [...new Set(_REF_HR_BASE.concat(Array.isArray(extra) ? extra : []))];
+}
+app.get('/api/acct/referral-hrs', requireAdmin, requireAcctView, (req, res) => res.json({ names: _refHrNames() }));
+app.post('/api/acct/referral-hrs', requireAdmin, requireRole('admin'), (req, res) => {
+  try {
+    const name = String((req.body && req.body.name) || '').trim().replace(/\s+/g, ' ');
+    if (!name) return res.status(400).json({ error: '请填名字' });
+    if (name.length > 40 || !/^[\p{L}\p{N}][\p{L}\p{N} .·-]*$/u.test(name)) return res.status(400).json({ error: '名字只能用中文、字母、数字、空格，最多 40 个字' });
+    const names = _refHrNames();
+    if (names.some(n => n.toLowerCase() === name.toLowerCase())) return res.status(400).json({ error: `${name} 已经在名单里了` });
+    names.push(name);
+    db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('referral_hr_names', ?)").run(JSON.stringify(names.filter(n => !_REF_HR_BASE.includes(n))));
+    auditLog('referral_hr_add', req, { details: { name } });
+    res.json({ ok: true, name, names });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 // 当前登录的人能不能看全部介绍记录 (页面上显示「只看到自己提交的」提示用)
 app.get('/api/acct/ref-scope', requireAdmin, requireAcctView, (req, res) => {
   res.json({ only_mine: !!_refOnlyUser(req), cs_lead: !!req.csLead, role: req.userRole });
