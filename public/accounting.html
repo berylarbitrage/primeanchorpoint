@@ -1759,6 +1759,7 @@ function enterMain() {
 async function refScopeInit() {
   const sc = await api('/api/acct/ref-scope').catch(() => ({}));
   document.getElementById('refScopeNote').style.display = sc.only_mine ? '' : 'none';
+  if (sc.see_others) document.getElementById('refScopeNote').textContent = '能看所有人的介绍；别人提交的只能看，不能改';
   if (USER.role !== 'admin') return;
   document.getElementById('btnCsAcc').style.display = '';
   const j = await api('/api/acct/cs-accounts').catch(() => ({}));
@@ -2969,7 +2970,7 @@ function _refWhHist(r) {
     const act = e.type !== 'transfer' || _refTrActive(e);
     const later = e.type === 'transfer' && h.some((x, j) => j > i && _refTrActive(x));
     const at = esc(String(e.at || ''));
-    const undo = !act || !(canAll || mine) ? '' : later ? ' <span style="color:var(--g400);font-size:.68rem" title="后面又换过仓库，要先撤销后面那次">（先撤后面的）</span>'
+    const undo = !act || r.read_only || !(canAll || mine) ? '' : later ? ' <span style="color:var(--g400);font-size:.68rem" title="后面又换过仓库，要先撤销后面那次">（先撤后面的）</span>'
       : ` <a style="cursor:pointer;color:#dc2626;text-decoration:underline;font-size:.68rem;white-space:nowrap" onclick="refMergeUndo(${r.id},${i},'${at}','${e.type}')">↩ 撤销合并</a>`;
     const by = `<span style="color:var(--g400)">${esc(e.by || '')} ${esc(String(e.at || '').slice(0, 10))}</span>${undo}`;
     if (e.type === 'transfer') {
@@ -2979,7 +2980,7 @@ function _refWhHist(r) {
       if (e.outcome === 'back') return line('↩', '#f8fafc', '#e2e8f0', '#475569', `${head} · <b>没去新仓库，回之前的仓库继续做</b>（已恢复之前的上班信息）${ob}`);
       if (e.outcome === 'jobless') return line('🚫', '#f8fafc', '#e2e8f0', '#475569', `${head} · <b>没去新仓库，也没回去，失业了 → 中途不去了</b> ${ob}`);
       const st = e.outcome === 'went' ? `<b style="color:#047857">✅ 去新仓库上班了</b> ${ob}`
-        : `<b>⏳ 新仓库去没去？</b>${later ? '' : btn('✅ 去了', 'background:#16a34a;color:#fff', `refMergeOutcome(${r.id},${i},'${at}','went')`) + btn('🚫 没去新仓库', 'background:#fff;color:#dc2626;border:1px solid #fecaca', `refMergeNoShow(${r.id},${i},'${at}')`)}`;
+        : `<b>⏳ 新仓库去没去？</b>${later || r.read_only ? '' : btn('✅ 去了', 'background:#16a34a;color:#fff', `refMergeOutcome(${r.id},${i},'${at}','went')`) + btn('🚫 没去新仓库', 'background:#fff;color:#dc2626;border:1px solid #fecaca', `refMergeNoShow(${r.id},${i},'${at}')`)}`;
       if (e.merged_from) return line('🔗', '#f5f3ff', '#ddd6fe', '#5b21b6', `${head} · <b>新建的那条 #${esc(String((e.merged_from.row || {}).id || ''))} 并进来了</b>，新仓库的发票接着算 ${by}`);
       return line('🔁', '#fff7ed', '#fed7aa', '#9a3412', `${head} · 推荐金接着算 ${by}<div>${st}</div>`);
     }
@@ -3560,7 +3561,9 @@ function _refPersonCell(name, phone, state) {
     + (state ? `<div style="font-size:.7rem;color:#1d4ed8;white-space:nowrap">📍 ${esc(state)}</div>` : '');
 }
 // 记录还能不能改 (编辑/标面试): 核查过的只有管理员能动
+// read_only = 运营经理看别人提交的: 能看 (连金额), 不能改
 function _refCanEdit(r) {
+  if (r.read_only) return false;
   return USER.role === 'admin' || (['accounting', 'cs'].includes(USER.role) && r.review_status === 'pending');
 }
 // 🔎 搜一个工人的姓名 / 电话 → 列出他过去全部的面试记录 (所有来源, 时间倒序)
@@ -4011,7 +4014,7 @@ function _refPayWeeksHtml(list) {
 }
 function refJumpTo(id) {
   const r = _refList.find(x => x.id === id);
-  if (!r) return;
+  if (!r) return toast('这条介绍不在你能看的范围里', true);
   refSetStage(_refStage(r));
   // 被当前搜索/筛选挡住了就清掉筛选再找
   if (!document.getElementById('refCard' + id)) { document.getElementById('refFilter').value = ''; document.getElementById('refBy').value = ''; renderRefList(); }
@@ -4482,7 +4485,7 @@ function renderRefList() {
     const whMain = r.warehouse_name || r.warehouse_address || '—';
     const whSub = r.warehouse_name ? r.warehouse_address : '';
     const weekHint = weeks.length ? sumLine
-      : `<span style="color:var(--g400)">还没关联发票${canLinkInv ? ' — 每张发票（一周账期）算一周，按周给工头付钱' : '，会计关联后按周列出'}</span>`;
+      : `<span style="color:var(--g400)">还没关联发票${canLinkInv && !r.read_only ? ' — 每张发票（一周账期）算一周，按周给工头付钱' : '，会计关联后按周列出'}</span>`;
     // 面试安排 / 没去面试 阶段不显示核查和每周付款 (开始上班后在「上班中」才有)
     const preWork = ['interview', 'attended', 'noshow'].includes(_refStage(r));
     const overdue = _refIvOverdue(r) || (_refStage(r) === 'working' && _refPayProblems(r).length > 0);
@@ -4499,7 +4502,7 @@ function renderRefList() {
         <div>${lbl(r.fee_unit === 'container' ? '介绍费 / 柜' : r.fee_unit === 'hour' ? '介绍费 / 小时' : '介绍费 / 周')}${r.fee_unit !== 'hour' && _refTwoTier(r)
           ? `<div style="font-size:.74rem;color:var(--g500);white-space:nowrap">第一周 <b style="color:#0f4c6b;font-size:.95rem">${money(r.first_week_amount)}</b></div><div style="font-size:.74rem;color:var(--g500);white-space:nowrap">之后 <b style="color:#0f4c6b;font-size:.95rem">${money(r.amount)}</b></div>`
           : `<div style="font-weight:800;color:#0f4c6b;font-size:1rem">${r.amount != null ? money(r.amount) : '<span style="color:var(--g400);font-weight:400;font-size:.85rem">未定</span>'}</div>`}</div>
-        <div class="ref-side">${statusPill}<div style="white-space:nowrap">${ops}</div></div>
+        <div class="ref-side">${statusPill}${r.read_only ? '<div style="font-size:.72rem;color:var(--g500)">👀 别人提交的 · 只能看</div>' : ''}<div style="white-space:nowrap">${ops}</div></div>
         ${r.description ? `<div class="ref-desc">💬 ${esc(r.description)}</div>` : ''}
       </div>
       <div class="ref-foot">
@@ -4507,7 +4510,7 @@ function renderRefList() {
         ${preWork ? '' : reviewBar}
         ${_refHrBonusRow(r)}
         ${preWork && !weeks.length ? '' : `<div class="ref-row"><b style="color:var(--g600)">🗓 每周付款</b>${weekHint}<span style="flex:1"></span>
-          ${canLinkInv ? `<button class="btn btn-sm btn-outline" onclick="openRefInv(${r.id})">${weeks.length ? '✎ 改关联发票' : '＋ 关联发票'}</button>` : ''}</div>`}
+          ${canLinkInv && !r.read_only ? `<button class="btn btn-sm btn-outline" onclick="openRefInv(${r.id})">${weeks.length ? '✎ 改关联发票' : '＋ 关联发票'}</button>` : ''}</div>`}
         ${_refInvPendRow(r)}
         ${weeks.length ? `<div class="ref-weeks">${weekTable}</div>` : ''}
         ${r.invoice_note ? `<div class="ref-row" style="color:var(--g500)">📝 ${esc(r.invoice_note)}</div>` : ''}
@@ -4579,6 +4582,7 @@ async function refQuitClear(id) {
   } catch (e) { toast(e.message || '操作失败', true); }
 }
 function _refCanStart(r) {
+  if (r.read_only) return false;
   return USER.role === 'admin' || (['accounting', 'cs'].includes(USER.role) && (r.review_status === 'pending' || !r.work_start_date));
 }
 // 上班那一栏: 上班日期 + 三个月进度 + 打卡码对上的员工 + 每周打卡工时
@@ -4603,7 +4607,7 @@ function _refWorkRows(r) {
   const who = c.found
     ? `🔗 <b>${esc(c.name || '—')}</b> <span style="color:var(--g400)">打卡码 ${code}</span>${c.employee_id ? '' : ' <span style="color:#b45309">（还没建员工档案，暂无打卡记录）</span>'}`
     : `<span style="color:#dc2626">⚠ 打卡码 ${code} 在系统里查不到员工</span>`;
-  const ops = (st === 'working' ? `<a style="cursor:pointer;color:#b91c1c;text-decoration:underline;font-weight:700" onclick="refQuit(${r.id})">🚪 中途不去了</a>${_refCanStart(r) ? ' · ' : ''}` : '')
+  const ops = (st === 'working' && !r.read_only ? `<a style="cursor:pointer;color:#b91c1c;text-decoration:underline;font-weight:700" onclick="refQuit(${r.id})">🚪 中途不去了</a>${_refCanStart(r) ? ' · ' : ''}` : '')
     + (_refCanStart(r) ? ` <a style="cursor:pointer;color:#0f4c6b;text-decoration:underline" onclick="openRefStart(${r.id})">改</a> · <a style="cursor:pointer;color:var(--g400);text-decoration:underline" onclick="refStartClear(${r.id})">撤回到面试</a>` : '');
   const row = `<div class="ref-row"><b style="color:var(--g600)">👷 上班</b><span><b>${esc(r.work_start_date)}</b> 起 → ${_refYmd(end)}</span>
     <span class="ref-prog" title="三个月 referral 期"><i style="width:${Math.round(done / total * 100)}%"></i></span>
@@ -4632,13 +4636,13 @@ function _refWorkRows(r) {
     chips = cells.length ? `<div class="ref-wks">${cells.join('')}</div>` : '';
   }
   const quitRow = st === 'quit' ? `<div class="ref-row" style="background:#fef2f2;color:#991b1b"><b>🚪 中途不去了</b><span>最后上班 <b>${esc(r.work_end_date)}</b> · 做了 ${done} 天</span>${r.quit_reason ? `<span style="color:var(--g600)">· ${esc(r.quit_reason)}</span>` : ''}${r.quit_by ? `<span style="color:var(--g400)">· ${esc(r.quit_by)} 标记</span>` : ''}<span style="flex:1"></span>
-    ${_refCanStart(r) || ['accounting', 'cs'].includes(USER.role) ? `<a style="cursor:pointer;color:var(--g400);text-decoration:underline;font-size:.74rem" onclick="refQuitClear(${r.id})">撤销，放回上班中</a>` : ''}</div>` : '';
+    ${!r.read_only && (_refCanStart(r) || ['accounting', 'cs'].includes(USER.role)) ? `<a style="cursor:pointer;color:var(--g400);text-decoration:underline;font-size:.74rem" onclick="refQuitClear(${r.id})">撤销，放回上班中</a>` : ''}</div>` : '';
   return row + quitRow + termRow + _refPayRow(r) + chips;
 }
 // ── 🔗 员工档案: 按工人电话在系统里找, 找到就 link, 找不到红字提示先扫二维码登记 ──
 function _refProfileChip(r) {
   const p = r.profile || {};
-  const can = ['admin', 'accounting', 'cs'].includes(USER.role);
+  const can = !r.read_only && ['admin', 'accounting', 'cs'].includes(USER.role);
   const chip = (bg, bd, fg, html) => `<div style="margin-top:4px"><span style="display:inline-flex;align-items:center;gap:.3rem;white-space:nowrap;background:${bg};border:1px solid ${bd};color:${fg};border-radius:6px;padding:1px 7px;font-size:.72rem;font-weight:700">${html}</span></div>`;
   if (p.linked) {
     const unlink = can && !p.via_code ? ` <a style="cursor:pointer;color:var(--g400);font-weight:400" title="取消关联" onclick="refProfileUnlink(${r.id})">✕</a>` : '';
@@ -4902,7 +4906,7 @@ function _refPayRow(r) {
   const pay = !r.pay_method ? '<span style="color:var(--g400)">付款方式未确认</span>'
     : `付款：<b>${PM[r.pay_method] || esc(r.pay_method)}</b>${r.pay_method === 'gusto' ? (g && g.linked ? ` · 🔗 ${esc(g.name)}${g.auto ? ' <span style="color:var(--g400)">(自动对上)</span>' : ''}` : ' · <span style="color:#dc2626">没关联</span>') : ''}`;
   const probs = _refPayProblems(r);
-  const edit = `<button class="btn btn-sm ${probs.length ? 'btn-blue' : 'btn-outline'}" onclick="openRefPay(${r.id})">💵 ${probs.length ? '去确认' : '改'}</button>`;
+  const edit = r.read_only ? '' : `<button class="btn btn-sm ${probs.length ? 'btn-blue' : 'btn-outline'}" onclick="openRefPay(${r.id})">💵 ${probs.length ? '去确认' : '改'}</button>`;
   return `<div class="ref-row" style="${probs.length ? 'background:#fef2f2;color:#991b1b' : ''}"><b style="color:${probs.length ? '#b91c1c' : 'var(--g600)'}">💵 付款 & 车补</b><span>${pay}</span><span style="color:var(--g300)">|</span><span>${car}</span>
     ${probs.length ? `<span style="color:#dc2626;font-weight:800">⚠ ${esc(probs.join('、'))}</span>` : '<span style="color:#047857">✅ 都确认了</span>'}<span style="flex:1"></span>${edit}</div>`;
 }
@@ -5184,6 +5188,8 @@ function raFmPick(j) {
   if (!x) return;
   _raForeman = x.f;
   document.getElementById('raForemanList').style.display = 'none';
+  // 新增时: 这个工头是按小时算的 (例 Wu Jinchao $0.5/小时) 就自动带出来, 还能改
+  if (!_refEditId && x.f.hour_fee) { raFeeUnit('hour'); document.getElementById('raAmount').value = x.f.hour_fee; toast(`这个工头按小时算：每小时 $${x.f.hour_fee}`); }
   raFmRenderPicked();
 }
 // 点弹窗其他地方时收起搜索结果

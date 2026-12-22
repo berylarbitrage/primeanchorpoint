@@ -1206,6 +1206,25 @@ try {
     console.log(`[accounts] ecrin 改成运营经理: ${ids.length} 个账号`);
   }
 } catch (e) { console.log('[accounts] ops manager:', e.message); }
+// 一次性: 工头 Wu Jinchao (GA) 的介绍费改成每小时 $0.5。只改原来按周的; 没确认的那几周清掉以前手写的金额, 按工时重算;
+// 管理员确认过 / 付过的周、过面试 $5 都不动。原来的值存在 app_settings 里, 要恢复时查得到
+try {
+  const _wjKey = 'mig_ref_wu_jinchao_hourly_v1';
+  if (!db.prepare('SELECT 1 FROM app_settings WHERE key=?').get(_wjKey)) {
+    const rows = db.prepare("SELECT id, foreman_name, amount, first_week_amount, fee_unit FROM referrals WHERE COALESCE(hr_self,0)=0 AND COALESCE(fee_unit,'')=''").all()
+      .filter(r => /^(wujinchao|jinchaowu)$/.test(String(r.foreman_name || '').toLowerCase().replace(/[^a-z]/g, '')));
+    const weekSql = "FROM referral_weeks WHERE referral_id=? AND COALESCE(kind,'')<>'iv' AND COALESCE(admin_status,'')='' AND fee IS NOT NULL";
+    db.transaction(() => {
+      const old = rows.map(r => ({ ...r, weeks: db.prepare(`SELECT id, fee ${weekSql}`).all(r.id) }));
+      for (const r of old) {
+        db.prepare("UPDATE referrals SET fee_unit='hour', amount=0.5, first_week_amount=NULL, updated_at=datetime('now') WHERE id=?").run(r.id);
+        for (const w of r.weeks) db.prepare('UPDATE referral_weeks SET fee=NULL WHERE id=?').run(w.id);
+      }
+      db.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').run(_wjKey, JSON.stringify({ at: new Date().toISOString(), old }));
+    })();
+    console.log(`[Referral] Wu Jinchao 改成每小时 $0.5: ${rows.length} 条介绍`);
+  }
+} catch (e) { console.error('[Referral] Wu Jinchao 按小时:', e.message); }
 // 所有修改需要审批: 这个账号能进所有页面、看所有信息, 但任何修改 (非 GET 请求) 先进「待审批修改」, staff / admin 同意后才执行
 try { db.exec("ALTER TABLE admin_users ADD COLUMN needs_approval INTEGER DEFAULT 0"); } catch {}
 
@@ -47928,7 +47947,7 @@ app.post('/api/acct/referral-hrs', requireAdmin, requireRole('admin'), (req, res
 });
 // 当前登录的人能不能看全部介绍记录 (页面上显示「只看到自己提交的」提示用)
 app.get('/api/acct/ref-scope', requireAdmin, requireAcctView, (req, res) => {
-  res.json({ only_mine: !!_refOnlyUser(req), cs_lead: !!req.csLead, role: req.userRole });
+  res.json({ only_mine: !!_refOnlyUser(req), see_others: !!(_refOnlyUser(req) && req.opsManager), cs_lead: !!req.csLead, role: req.userRole });
 });
 
 // 普通客服 (cs, 不是主管) 只看 / 只改自己提交的介绍记录; 客服主管、管理员、会计看全部
@@ -47945,7 +47964,12 @@ app.get('/api/acct/referrals', requireAdmin, requireAcctView, (req, res) => {
     const only = _refOnlyUser(req);
     const rows = db.prepare(`SELECT * FROM referrals
       ORDER BY CASE WHEN review_status='pending' THEN 0 ELSE 1 END, created_at DESC, id DESC`).all()
-      .filter(r => !only || String(r.created_by || '').toLowerCase() === only.toLowerCase());
+      // 运营经理能看所有人的 (连金额), 但别人提交的只能看: read_only 让前端不放按钮, 改动由 refOwn 拦
+      .filter(r => {
+        const mine = !only || String(r.created_by || '').toLowerCase() === only.toLowerCase();
+        if (!mine && req.opsManager) { r.read_only = true; return true; }
+        return mine;
+      });
     const allIds = new Set();
     rows.forEach(r => { try { (JSON.parse(r.invoice_ids || '[]') || []).forEach(i => { const n = parseInt(i); if (n) allIds.add(n); }); } catch (e) {} });
     rows.forEach(r => { try { ((r.invoice_pending && JSON.parse(r.invoice_pending).invoice_ids) || []).forEach(i => { const n = parseInt(i); if (n) allIds.add(n); }); } catch (e) {} });
@@ -48371,6 +48395,8 @@ app.put('/api/acct/referrals/:id', requireAdmin, requireRole('accounting', 'admi
     .run(f.foreman_name, f.foreman_phone, f.worker_name, f.worker_phone, f.worker_wage, f.warehouse_name, f.warehouse_address,
       f.interview_at, f.amount, f.description, JSON.stringify(atts), jb.job_id, jb.job_title, f.hr_self, cur.id);
   db.prepare('UPDATE referrals SET recruit_job_id=?, recruit_shift=?, first_week_amount=?, hr_name=?, fee_unit=? WHERE id=?').run(jb.recruit_job_id || null, jb.recruit_shift || '', f.first_week_amount, f.hr_name, f.fee_unit, cur.id);
+  // 换了算法 (按周 / 按小时 / 按柜): 还没确认的周清掉以前手写的金额, 不然会盖住新算法; 确认过的不动
+  if (f.fee_unit !== (cur.fee_unit || '')) db.prepare("UPDATE referral_weeks SET fee=NULL WHERE referral_id=? AND COALESCE(kind,'')<>'iv' AND COALESCE(admin_status,'')=''").run(cur.id);
   // 表单勾的换仓库只改勾选, 不算审核 (审核要 admin / director 写备注)
   // 什么时候标的换仓库: 这之前确认 / 付过的不变; 去掉换仓库就清掉
   if (f.transfer !== (cur.transfer ? 1 : 0)) db.prepare("UPDATE referrals SET transfer=?, transfer_since=CASE WHEN ?=1 THEN datetime('now') ELSE NULL END WHERE id=?").run(f.transfer, f.transfer, cur.id);
@@ -48513,6 +48539,7 @@ app.post('/api/acct/referrals/:id/merge-outcome', requireAdmin, requireRole('acc
   if (!Array.isArray(hist)) hist = [];
   const b = req.body || {}, idx = parseInt(b.idx), e = hist[idx], oc = b.outcome;
   if (!e || String(e.at || '') !== String(b.at || '')) return res.status(409).json({ error: '这条合并记录已经变了，请刷新页面再试' });
+  if (req.opsManager && !req.csLead && String(cur.created_by || '').toLowerCase() !== String(req.userName || '').toLowerCase()) return res.status(403).json({ error: '这条不是你提交的，只能看' });
   if (!_refTrActive(e)) return res.status(400).json({ error: '这条不是还在算的换仓库合并' });
   if (e.merged_from) return res.status(400).json({ error: '这是把新建那条并进来的，新仓库已经上班有发票了；不对的话请撤销合并' });
   if (!['went', 'back', 'jobless'].includes(oc)) return res.status(400).json({ error: '请选：去了 / 回之前的仓库 / 失业了' });
@@ -48887,6 +48914,10 @@ app.get('/api/acct/referral-options', requireAdmin, requireAcctView, (req, res) 
       const k = `${String(f.name).trim().toLowerCase()}|${norm(f.phone)}`;
       if (!seenF.has(k)) { seenF.add(k); foremen.push({ id: null, name: f.name, phone: f.phone, state: '', city: '' }); }
     });
+    // 这个工头最近一条介绍是按小时算的: 新增时自动带出每小时价 (hour_fee)
+    const lastFee = {};
+    db.prepare("SELECT foreman_name, fee_unit, amount FROM referrals WHERE foreman_name!='' ORDER BY id").all().forEach(x => { lastFee[String(x.foreman_name).trim().toLowerCase()] = x; });
+    foremen.forEach(f => { const x = lastFee[String(f.name).trim().toLowerCase()]; if (x && x.fee_unit === 'hour' && x.amount > 0) f.hour_fee = x.amount; });
     // 仓库: 和招工页同一份名单 — 只列合作公司 (改名后用新名字), 不从旧介绍记录里带旧名字
     const whsOut = _partnerWarehouseList();
     // post 的招聘岗位 (在招的): 登记介绍时可关联, 选了自动带工资/地址
