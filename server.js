@@ -25713,6 +25713,7 @@ app.get('/api/admin/invoices', requireAdmin, (req, res) => {
       // a number found here belongs to the record that actually holds it.
       const citems = Array.isArray(p.container_items) ? p.container_items : [];
       r.container_nos = [...new Set(citems.map(c => String(c.container_no || '').trim().toUpperCase()).filter(Boolean))];
+      r.container_rows = citems.length; // 发票上的柜子行数（「行数」列用，不去重）
       r.invoice_mode = p.invoice_mode === 'container' ? 'container' : 'hourly';
       // 工人/分包商名字 + 每人的行明细（工时/工资底价/账单价），让列表搜索
       // 能按人名找到账单，并直接显示这个人在每张账单里的金额。
