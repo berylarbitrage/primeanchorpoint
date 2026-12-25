@@ -45660,6 +45660,21 @@ const _ckKey = (company, kind, label) => _ckNorm(company) + '|' + kind + '|' + _
     else db.prepare(`INSERT INTO acct_checklist_expect (company_name, kind, label, freq, note, created_by) VALUES (?, 'labor', '', 'weekly', '', 'system')`).run('Discovery SCM USA Ltd');
     db.prepare(`INSERT OR REPLACE INTO app_settings (key, value) VALUES ('acct_checklist_add_discovery', '1')`).run();
   }
+  // 2026-12 后加的 4 张劳务账单 (没有就加上; 被停用了就重新启用; 频率先按「每周确认」, 会计可在页面上改)
+  if (!db.prepare(`SELECT value FROM app_settings WHERE key='acct_checklist_add_202612'`).get()) {
+    const cur = db.prepare('SELECT * FROM acct_checklist_expect').all();
+    [
+      ['QDD International Inc', '', ''],
+      ['Golden Arcus International', '', ''],
+      ['Elogistek LLC', 'GA', 'Buford, GA 仓库: INV-L-GA-EL-…'],
+      ['Shany Import and Export Trading Co., LTD', '', ''],
+    ].forEach(([c, l, n]) => {
+      const x = cur.find(e => _ckKey(e.company_name, e.kind, e.label) === _ckKey(c, 'labor', l));
+      if (x) db.prepare('UPDATE acct_checklist_expect SET active=1 WHERE id=?').run(x.id);
+      else db.prepare(`INSERT INTO acct_checklist_expect (company_name, kind, label, freq, note, created_by) VALUES (?, 'labor', ?, 'confirm', ?, 'system')`).run(c, l, n);
+    });
+    db.prepare(`INSERT OR REPLACE INTO app_settings (key, value) VALUES ('acct_checklist_add_202612', '1')`).run();
+  }
   // Albatross 只有劳务账单 (第一版种的是「不限类型」, 已经种过的改过来)
   if (!db.prepare(`SELECT value FROM app_settings WHERE key='acct_checklist_fix_albatross'`).get()) {
     db.prepare('SELECT id, company_name FROM acct_checklist_expect WHERE kind=?').all('any')
