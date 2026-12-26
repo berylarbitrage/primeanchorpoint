@@ -40702,7 +40702,9 @@ app.put('/api/plaid/annotations/:id', requireAdmin, requireRole('admin', 'cs', '
     if (has('note_items')) {
       try {
         const arr = typeof b.note_items === 'string' ? JSON.parse(b.note_items) : b.note_items;
-        noteItemsVal = JSON.stringify((Array.isArray(arr) ? arr : []).slice(0, 30).map(x => ({
+        // 超过上限直接报错, 不悄悄截掉 (上限与 bank-ann.js 的 BS_NOTE_MAX 一致)
+        if (Array.isArray(arr) && arr.length > 300) return res.status(400).json({ error: '一笔流水最多 300 条备注，超出的没有保存' });
+        noteItemsVal = JSON.stringify((Array.isArray(arr) ? arr : []).map(x => ({
           t: String((x && x.t) || '').slice(0, 200), amt: String((x && x.amt) || '').slice(0, 20),
           // 取现金: 每笔可带 公司 / 员工姓名 / Invoice / 账期 / 柜号 (没填就不存)
           ...Object.fromEntries([['kind', 12], ['co', 120], ['who', 200], ['inv', 80], ['ps', 20], ['pe', 20], ['ctr', 60]]
@@ -40718,7 +40720,7 @@ app.put('/api/plaid/annotations/:id', requireAdmin, requireRole('admin', 'cs', '
         ann_status=?, ann_by=?, updated_at=CURRENT_TIMESTAMP
       WHERE id=?`).run(
       has('txn_date') ? String(b.txn_date || '').slice(0, 40) : row.txn_date,
-      has('note') ? String(b.note || '').slice(0, 1000) : row.note,
+      has('note') ? String(b.note || '').slice(0, 30000) : row.note, // 300 条备注拼起来; Excel 一格最多 32767 字
       has('payee') ? String(b.payee || '').slice(0, 120) : row.payee,
       (!isCs && has('direction')) ? (b.direction === 'in' ? 'in' : 'out') : row.direction,
       has('purpose') ? String(b.purpose || '').slice(0, 80) : row.purpose,

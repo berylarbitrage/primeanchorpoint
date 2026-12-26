@@ -1054,9 +1054,11 @@ function bsNoteItemKind(boxId, idx, val) {
   _bsNoteItemsSave(box, items);
   _bsRenderBoxPanel();
 }
+const BS_NOTE_MAX = 300; // 一笔流水最多几条备注, 与 server.js PUT /api/plaid/annotations/:id 一致
 function bsNoteItemAdd(boxId) {
   const box = _bsBoxList.find(b => b.id === boxId); if (!box) return;
   const items = _bsNoteItems(box);
+  if (items.length >= BS_NOTE_MAX) { showToast(`一笔流水最多 ${BS_NOTE_MAX} 条备注`, 'error'); return; }
   items.push({ t: '', amt: '', kind: '', co: '', who: '', inv: '', ps: '', pe: '', ctr: '' });
   _bsNoteItemsSave(box, items);
   _bsRenderBoxPanel();
