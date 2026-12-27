@@ -1222,7 +1222,7 @@ input,select,textarea{padding:.4rem .5rem;border:1px solid var(--g300);border-ra
     <div class="card inv-scroll">
       <table id="liqTable" class="acct-wide" style="font-size:.84rem"><thead><tr id="liqHeadRow"></tr></thead><tbody id="liqBody"><tr><td colspan="17" style="color:var(--g400)">加载中…</td></tr></tbody></table>
     </div>
-    <p style="font-size:.75rem;color:var(--g400);margin-top:.5rem">这里显示 liquidation.bintique.com 的全部销售 / 采购发票，只读，约 10 分钟更新一次；付款状态和发票一样只认核查通过的钱（关联的银行交易找得到、且银行标注审核通过），ⓘ 悬浮看原因；「Liquidation 记录」几列是对方系统自己记的，仅供参考。</p>
+    <p style="font-size:.75rem;color:var(--g400);margin-top:.5rem">这里显示 liquidation.bintique.com 里勾了「Prime 会计显示」的销售 / 采购发票，只读，每次点开这个页签自动更新；付款状态和发票一样只认核查通过的钱（关联的银行交易找得到、且银行标注审核通过），ⓘ 悬浮看原因；「Liquidation 记录」几列是对方系统自己记的，仅供参考。</p>
   </div>
 
   <!-- 🚚 卡车费用 (Bintique 卡车订单联动)：卡车费交易 + pallet.bintique.com link 过来的卡车订单 -->
@@ -1844,7 +1844,7 @@ function showTab(t) {
   if (t === 'pallet') loadPalletList();
   document.getElementById('tabLiq').classList.toggle('on', t === 'liq');
   document.getElementById('paneLiq').style.display = t === 'liq' ? '' : 'none';
-  if (t === 'liq') loadLiqList();
+  if (t === 'liq') loadLiqList('open');
   document.getElementById('tabTruck').classList.toggle('on', t === 'truck');
   document.getElementById('paneTruck').style.display = t === 'truck' ? '' : 'none';
   if (t === 'truck') loadTruckList();
@@ -2650,7 +2650,7 @@ async function savePayNote() {
     if (item) item.pay_note = pn;
     closePayNote();
     toast('✅ 付款批注已保存');
-    if (_payTarget.type === 'invoice') renderInvList(); else if (_payTarget.type === 'fee') { renderFeeList(); cnRender(); } else if (_payTarget.type === 'referral' || _payTarget.type === 'referralweek') renderRefList(); else if (_payTarget.type === 'pallet' || _payTarget.type === 'palletbill' || _payTarget.type === 'palletmanual') renderPalletList(); else if (_payTarget.type === 'truck' || _payTarget.type === 'truckfee' || _payTarget.type === 'truckorder') renderTruckList(); else if (_payTarget.type === 'liqbill') loadLiqList(null, true); else renderClaimList();
+    if (_payTarget.type === 'invoice') renderInvList(); else if (_payTarget.type === 'fee') { renderFeeList(); cnRender(); } else if (_payTarget.type === 'referral' || _payTarget.type === 'referralweek') renderRefList(); else if (_payTarget.type === 'pallet' || _payTarget.type === 'palletbill' || _payTarget.type === 'palletmanual') renderPalletList(); else if (_payTarget.type === 'truck' || _payTarget.type === 'truckfee' || _payTarget.type === 'truckorder') renderTruckList(); else if (_payTarget.type === 'liqbill') loadLiqList(); else renderClaimList();
   } catch (e) { toast(e.message || '保存失败', true); }
   finally { btn.disabled = false; }
 }
@@ -7273,23 +7273,22 @@ function openPalletDetail(id) {
 }
 
 // ── 📦 清货账单: liquidation.bintique.com 的销售 / 采购发票 (只读同步), 付款核对和木板账单同一套 ──
-let _liqRows = [], _liqLoaded = false;
+let _liqRows = [];
 function _liqMethod(r) { return [r.liq.payment_method, r.liq.bank].filter(Boolean).join(' · '); }
-// fresh = 让服务器马上重新拉; reload = 只重新取一次本系统的核对结果 (存完付款批注用)
-async function loadLiqList(fresh, reload) {
-  if (_liqLoaded && !fresh && !reload) { renderLiqList(); return; }
+// fresh = 让服务器马上重新拉 ('open' = 点开页签时, 不弹提示; 那边改了「Prime 会计显示」点开就能看到);
+// 不传 fresh = 只重新取一次本系统的核对结果 (存完付款批注用)
+async function loadLiqList(fresh) {
   const btn = document.getElementById('liqRefreshBtn'), warn = document.getElementById('liqWarn');
   btn.disabled = true;
   try {
     const r = await bapi('/api/acct/liquidation-bills' + (fresh ? '?fresh=1' : ''));
     _liqRows = r.rows || [];
-    _liqLoaded = !!r.configured && !r.sync_error;   // 没同步成的, 下次点进来再试
     const msg = !r.configured ? '还没接通 Liquidation：两个网站都要填同一个密钥（环境变量 LIQUIDATION_API_KEY）。'
       : r.sync_error ? `同步失败：${r.sync_error}。${r.synced_at ? '下面是 ' + new Date(r.synced_at).toLocaleString() + ' 的数据。' : ''}` : '';
     warn.style.display = msg ? '' : 'none';
     warn.textContent = msg ? '⚠️ ' + msg : '';
     renderLiqList();
-    if (fresh && !msg) toast(`✅ 已同步 ${_liqRows.length} 张`);
+    if (fresh === true && !msg) toast(`✅ 已同步 ${_liqRows.length} 张`);
   } catch (e) {
     warn.style.display = ''; warn.textContent = '⚠️ ' + (e.message || '加载失败');
     renderLiqList();
