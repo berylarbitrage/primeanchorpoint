@@ -1434,6 +1434,7 @@ function _bsInvItemsHtml(box) {
 // 的标注做; 卸柜费/木板钱等对方开来的发票不在本系统, 不核对以免误报。
 // 发票号前缀: INV-L-* = Labor 工时发票, INV-C-* = Container 卸柜发票。
 let _bsInvCheckCache = {};   // 发票号(大写) → 服务器返回信息
+const _bsInvStale = new Set(); // 要重查的发票号: 新结果回来前旧的照用, 不然差额提示会消失、审核闸门会漏
 let _bsAnnCheckTimer = null;
 function _bsAnnCheckSchedule(boxId) {
   clearTimeout(_bsAnnCheckTimer);
@@ -1456,11 +1457,13 @@ async function _bsAnnCheckRun(boxId) {
   const mode = _bsAnnCheckMode(box);
   const items = _bsInvItems(box).filter(it => String(it.inv || '').trim());
   if (!mode || !items.length) { el.innerHTML = ''; return; }
-  const need = [...new Set(items.map(it => it.inv.trim().toUpperCase()))].filter(n => !(n in _bsInvCheckCache));
+  const need = [...new Set(items.map(it => it.inv.trim().toUpperCase()))].filter(n => !(n in _bsInvCheckCache) || _bsInvStale.has(n));
   if (need.length) {
     try {
       const r = await annApi('/plaid/invoice-check?nums=' + encodeURIComponent(need.join(',')));
       Object.assign(_bsInvCheckCache, (r && r.invoices) || {});
+      need.forEach(n => _bsInvStale.delete(n));
+      annRefreshChip(box);   // 列表徽章的金额差 / 公司不符跟着新结果 (抽屉已经关了也要刷)
     } catch (e) { el.innerHTML = '<span style="color:#94a3b8">🤖 自动核对暂不可用</span>'; return; }
   }
   if (box.id !== _annOpenId) return;
@@ -2470,11 +2473,11 @@ async function annOpen(txnId) {
       : ((box.txn_date || '') + ' · $' + (box.amount || 0));
     document.getElementById('annDrawer').classList.add('open');
     document.getElementById('annBackdrop').classList.add('open');
-    // 打开抽屉时清掉这条发票号的核对缓存重查 —— Bintique 的合并账单会改版
+    // 打开抽屉时把这条的发票号标成要重查 —— Bintique 的合并账单会改版
     // (加减订单后金额变), 页面开久了别拿旧金额报「金额差」
     for (const it of _bsInvItems(box)) {
       const n = String(it.inv || '').trim().toUpperCase();
-      if (n) delete _bsInvCheckCache[n];
+      if (n) _bsInvStale.add(n);
     }
     _bsRenderBoxPanel();
     annRefreshChip(box);
