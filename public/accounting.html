@@ -27,9 +27,9 @@ table{width:100%;border-collapse:collapse}
 th{padding:.5rem .55rem;font-size:.76rem;font-weight:700;color:var(--g500);text-align:left;white-space:nowrap;border-bottom:2px solid var(--g200)}
 td{padding:.5rem .55rem;font-size:.84rem;border-top:1px solid var(--g100);vertical-align:middle}
 input,select,textarea{padding:.4rem .5rem;border:1px solid var(--g300);border-radius:6px;font-size:.85rem;background:#fff;font-family:inherit}
-.tab{border:none;background:none;padding:.5rem .4rem .45rem;font-size:.9rem;font-weight:700;color:var(--g500);cursor:pointer;border-bottom:3px solid transparent;
-  flex:1 1 0;min-width:92px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;position:relative;white-space:nowrap;line-height:1.25}
-/* 页签: 上行 图标+中文, 下行 英文小字; 等宽不折行, 角标浮在右上角 */
+.tab{border:none;background:none;padding:.5rem .3rem .45rem;font-size:.9rem;font-weight:700;color:var(--g500);cursor:pointer;border-bottom:3px solid transparent;
+  flex:1 0 auto;min-width:76px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;position:relative;white-space:nowrap;line-height:1.25}
+/* 页签: 上行 图标+中文, 下行 英文小字; 按字数定宽不折行, 角标浮在右上角 */
 .tab .t-zh{font-size:.88rem}
 .tab .t-en{font-size:.68rem;font-weight:600;color:var(--g400);letter-spacing:.02em}
 .tab.on .t-en{color:#3b82f6}
@@ -118,6 +118,7 @@ input,select,textarea{padding:.4rem .5rem;border:1px solid var(--g300);border-ra
 .inv-scroll{overflow:auto;max-height:78vh;padding:0}
 #invTable{min-width:1750px}
 #palletTable{min-width:1900px}
+#liqTable{min-width:1700px}
 .acct-wide{border-collapse:separate;border-spacing:0}
 .acct-wide th,.acct-wide td{white-space:nowrap;padding:.5rem .6rem}
 .acct-wide td.inv-note{max-width:260px}
@@ -219,6 +220,7 @@ input,select,textarea{padding:.4rem .5rem;border:1px solid var(--g300);border-ra
     <button class="tab" id="tabFeeCn" onclick="showTab('feecn')"><span class="t-zh">🏮 国内工资</span><span class="t-en">CN Payroll</span></button>
     <button class="tab" id="tabFeeUs" onclick="showTab('feeus')"><span class="t-zh">🇺🇸 美国员工工资</span><span class="t-en">US Payroll</span></button>
     <button class="tab" id="tabPallet" onclick="showTab('pallet')"><span class="t-zh">🪵 木板账单</span><span class="t-en">Pallet</span></button>
+    <button class="tab" id="tabLiq" onclick="showTab('liq')"><span class="t-zh">📦 清货账单</span><span class="t-en">Liquidation</span></button>
     <button class="tab" id="tabTruck" onclick="showTab('truck')"><span class="t-zh">🚚 卡车费用</span><span class="t-en">Truck</span></button>
     <button class="tab" id="tabProxy" onclick="showTab('proxy')"><span class="t-zh">🧾 代开发票</span><span class="t-en">Proxy Invoices</span></button>
     <button class="tab" id="tabBank" onclick="showTab('bank')" style="display:none"><span class="t-zh">🔗 银行直连</span><span class="t-en">Bank Feed</span><span id="bankUnrevBadge" style="display:none;background:#dc2626;color:#fff;border-radius:10px;font-size:.68rem;padding:1px 7px;position:absolute;top:3px;right:4px"></span></button>
@@ -1201,6 +1203,28 @@ input,select,textarea{padding:.4rem .5rem;border:1px solid var(--g300);border-ra
     <p style="font-size:.75rem;color:var(--g400);margin-top:.5rem">这里显示 pallet.bintique.com 的全部销售/采购发票（一行一张）+ 会计手动添加的发票（✍️，管理员审核通过才计入汇总、才能记付款）；付款状态和发票一样只认核查通过的钱（关联的银行交易在银行记录里找得到、且银行标注审核通过），ⓘ 悬浮看原因；「Bintique 记录」列是对方系统自己的状态，仅供参考。</p>
   </div>
 
+  <!-- 📦 清货账单: liquidation.bintique.com 同步过来的销售 / 采购发票 (只读) -->
+  <div id="paneLiq" style="display:none">
+    <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-bottom:.6rem">
+      <input type="text" id="liqSearch" placeholder="搜客户 / 供应商 / 发票号…" oninput="renderLiqList()" style="width:220px">
+      <select id="liqFilter" onchange="renderLiqList()">
+        <option value="">全部</option>
+        <option value="sales">销售发票</option>
+        <option value="purchase">采购发票</option>
+        <option value="todo">⏳ 未收款 / 未付款（核查口径）</option>
+        <option value="done">✅ 已收款 / 已付款（核查通过）</option>
+      </select>
+      <button class="btn btn-sm" id="liqRefreshBtn" onclick="loadLiqList(true)" title="马上从 liquidation.bintique.com 重新拉一次">🔄 立即同步</button>
+      <span id="liqStats" style="font-size:.8rem;color:var(--g500)"></span>
+      <a id="liqCsfClear" onclick="csfClear('liq')" style="display:none;font-size:.78rem;color:#1d4ed8;cursor:pointer;text-decoration:underline">✕ 清除表头排序/筛选</a>
+    </div>
+    <div id="liqWarn" style="display:none;margin-bottom:.6rem;background:#fffbeb;border:1px solid #fcd34d;color:#92400e;border-radius:8px;padding:.45rem .7rem;font-size:.82rem"></div>
+    <div class="card inv-scroll">
+      <table id="liqTable" class="acct-wide" style="font-size:.84rem"><thead><tr id="liqHeadRow"></tr></thead><tbody id="liqBody"><tr><td colspan="17" style="color:var(--g400)">加载中…</td></tr></tbody></table>
+    </div>
+    <p style="font-size:.75rem;color:var(--g400);margin-top:.5rem">这里显示 liquidation.bintique.com 的全部销售 / 采购发票，只读，约 10 分钟更新一次；付款状态和发票一样只认核查通过的钱（关联的银行交易找得到、且银行标注审核通过），ⓘ 悬浮看原因；「Liquidation 记录」几列是对方系统自己记的，仅供参考。</p>
+  </div>
+
   <!-- 🚚 卡车费用 (Bintique 卡车订单联动)：卡车费交易 + pallet.bintique.com link 过来的卡车订单 -->
   <div id="paneWages" style="display:none">
     <div class="card">
@@ -1494,7 +1518,7 @@ input,select,textarea{padding:.4rem .5rem;border:1px solid var(--g300);border-ra
   </div>
 </div>
 
-<script src="bank-ann.js?v=37"></script>
+<script src="bank-ann.js?v=38"></script>
 <script>
 let TOKEN = localStorage.getItem('acct_token') || '';
 let USER = { username: '', role: '', display_name: '' };
@@ -1818,6 +1842,9 @@ function showTab(t) {
   document.getElementById('tabPallet').classList.toggle('on', t === 'pallet');
   document.getElementById('panePallet').style.display = t === 'pallet' ? '' : 'none';
   if (t === 'pallet') loadPalletList();
+  document.getElementById('tabLiq').classList.toggle('on', t === 'liq');
+  document.getElementById('paneLiq').style.display = t === 'liq' ? '' : 'none';
+  if (t === 'liq') loadLiqList();
   document.getElementById('tabTruck').classList.toggle('on', t === 'truck');
   document.getElementById('paneTruck').style.display = t === 'truck' ? '' : 'none';
   if (t === 'truck') loadTruckList();
@@ -2379,7 +2406,7 @@ async function openPayNote(type, id, single) {
   if (window._pnUsFilt) { window._pnUsFilt = false; ['pnTxnQ', 'pnTxnFrom', 'pnTxnTo'].forEach(k => { document.getElementById(k).value = ''; }); }
   const _amtIn = document.getElementById('pnAmount');
   _amtIn.disabled = false; _amtIn.placeholder = '例：1770.65';
-  const list = type === 'invoice' ? _invList : type === 'fee' ? _feeList : type === 'referralweek' ? _refWeeks : type === 'referral' ? _refList : (type === 'pallet' || type === 'palletbill' || type === 'palletmanual') ? _palletRows : (type === 'truck' || type === 'truckfee' || type === 'truckorder') ? _truckRows : _claimList;
+  const list = type === 'invoice' ? _invList : type === 'fee' ? _feeList : type === 'referralweek' ? _refWeeks : type === 'referral' ? _refList : (type === 'pallet' || type === 'palletbill' || type === 'palletmanual') ? _palletRows : (type === 'truck' || type === 'truckfee' || type === 'truckorder') ? _truckRows : type === 'liqbill' ? _liqRows : _claimList;
   const item = type === 'truckfee' ? list.find(x => x.fee_id === id) : type === 'truckorder' ? list.find(x => x.order_id === id) : type === 'palletmanual' ? list.find(x => x.manual_id === id) : list.find(x => x.id === id);
   if (!item) return;
   _payTarget = { type, id };
@@ -2396,6 +2423,7 @@ async function openPayNote(type, id, single) {
           ? `🪵 木板账单 ${item.invoice_number || ''} · ${item.customer || ''} · ${item.amount != null ? money(item.amount) : ''}`
           : (type === 'truck' || type === 'truckfee' || type === 'truckorder')
             ? `🚚 卡车费用 ${item.rental_code || ''} · ${item.customer || ''} · ${item.amount != null ? money(item.amount) : ''}`
+            : type === 'liqbill' ? `📦 清货账单 ${item.invoice_number || ''} · ${item.customer || ''} · ${money(item.amount)}`
             : `赔偿事故 · ${item.warehouse_name || item.warehouse_code || ''} · ${item.amount != null ? money(item.amount) : ''}`;
   const pn = item.pay_note || {};
   _pnNoteId = pn.id || null;
@@ -2531,7 +2559,7 @@ async function pnDelPhoto(u) {
   try {
     const r = await bapi(`/api/acct/pay-notes/${_pnNoteId}/photos?photo=${encodeURIComponent(u.split('/').pop())}`, { method: 'DELETE' });
     pnRenderPhotos(r.photos_urls || []);
-    const list = !_payTarget ? null : _payTarget.type === 'invoice' ? _invList : _payTarget.type === 'fee' ? _feeList : _payTarget.type === 'referralweek' ? _refWeeks : _payTarget.type === 'referral' ? _refList : (_payTarget.type === 'pallet' || _payTarget.type === 'palletbill' || _payTarget.type === 'palletmanual') ? _palletRows : (_payTarget.type === 'truck' || _payTarget.type === 'truckfee' || _payTarget.type === 'truckorder') ? _truckRows : _claimList;
+    const list = !_payTarget ? null : _payTarget.type === 'invoice' ? _invList : _payTarget.type === 'fee' ? _feeList : _payTarget.type === 'referralweek' ? _refWeeks : _payTarget.type === 'referral' ? _refList : (_payTarget.type === 'pallet' || _payTarget.type === 'palletbill' || _payTarget.type === 'palletmanual') ? _palletRows : (_payTarget.type === 'truck' || _payTarget.type === 'truckfee' || _payTarget.type === 'truckorder') ? _truckRows : _payTarget.type === 'liqbill' ? _liqRows : _claimList;
     const item = list && _payTarget ? (_payTarget.type === 'truckfee' ? list.find(x => x.fee_id === _payTarget.id) : _payTarget.type === 'truckorder' ? list.find(x => x.order_id === _payTarget.id) : _payTarget.type === 'palletmanual' ? list.find(x => x.manual_id === _payTarget.id) : list.find(x => x.id === _payTarget.id)) : null;
     if (item && item.pay_note) item.pay_note.photos_urls = r.photos_urls || [];
   } catch (e) { toast(e.message || '删除失败', true); }
@@ -2617,12 +2645,12 @@ async function savePayNote() {
       if (up.error) throw new Error(up.error);
       pn.photos_urls = up.photos_urls || [];
     }
-    const list = _payTarget.type === 'invoice' ? _invList : _payTarget.type === 'fee' ? _feeList : _payTarget.type === 'referralweek' ? _refWeeks : _payTarget.type === 'referral' ? _refList : (_payTarget.type === 'pallet' || _payTarget.type === 'palletbill' || _payTarget.type === 'palletmanual') ? _palletRows : (_payTarget.type === 'truck' || _payTarget.type === 'truckfee' || _payTarget.type === 'truckorder') ? _truckRows : _claimList;
+    const list = _payTarget.type === 'invoice' ? _invList : _payTarget.type === 'fee' ? _feeList : _payTarget.type === 'referralweek' ? _refWeeks : _payTarget.type === 'referral' ? _refList : (_payTarget.type === 'pallet' || _payTarget.type === 'palletbill' || _payTarget.type === 'palletmanual') ? _palletRows : (_payTarget.type === 'truck' || _payTarget.type === 'truckfee' || _payTarget.type === 'truckorder') ? _truckRows : _payTarget.type === 'liqbill' ? _liqRows : _claimList;
     const item = _payTarget.type === 'truckfee' ? list.find(x => x.fee_id === _payTarget.id) : _payTarget.type === 'truckorder' ? list.find(x => x.order_id === _payTarget.id) : _payTarget.type === 'palletmanual' ? list.find(x => x.manual_id === _payTarget.id) : list.find(x => x.id === _payTarget.id);
     if (item) item.pay_note = pn;
     closePayNote();
     toast('✅ 付款批注已保存');
-    if (_payTarget.type === 'invoice') renderInvList(); else if (_payTarget.type === 'fee') { renderFeeList(); cnRender(); } else if (_payTarget.type === 'referral' || _payTarget.type === 'referralweek') renderRefList(); else if (_payTarget.type === 'pallet' || _payTarget.type === 'palletbill' || _payTarget.type === 'palletmanual') renderPalletList(); else if (_payTarget.type === 'truck' || _payTarget.type === 'truckfee' || _payTarget.type === 'truckorder') renderTruckList(); else renderClaimList();
+    if (_payTarget.type === 'invoice') renderInvList(); else if (_payTarget.type === 'fee') { renderFeeList(); cnRender(); } else if (_payTarget.type === 'referral' || _payTarget.type === 'referralweek') renderRefList(); else if (_payTarget.type === 'pallet' || _payTarget.type === 'palletbill' || _payTarget.type === 'palletmanual') renderPalletList(); else if (_payTarget.type === 'truck' || _payTarget.type === 'truckfee' || _payTarget.type === 'truckorder') renderTruckList(); else if (_payTarget.type === 'liqbill') loadLiqList(null, true); else renderClaimList();
   } catch (e) { toast(e.message || '保存失败', true); }
   finally { btn.disabled = false; }
 }
@@ -7244,6 +7272,104 @@ function openPalletDetail(id) {
   m.style.display = 'flex';
 }
 
+// ── 📦 清货账单: liquidation.bintique.com 的销售 / 采购发票 (只读同步), 付款核对和木板账单同一套 ──
+let _liqRows = [], _liqLoaded = false;
+function _liqMethod(r) { return [r.liq.payment_method, r.liq.bank].filter(Boolean).join(' · '); }
+// fresh = 让服务器马上重新拉; reload = 只重新取一次本系统的核对结果 (存完付款批注用)
+async function loadLiqList(fresh, reload) {
+  if (_liqLoaded && !fresh && !reload) { renderLiqList(); return; }
+  const btn = document.getElementById('liqRefreshBtn'), warn = document.getElementById('liqWarn');
+  btn.disabled = true;
+  try {
+    const r = await bapi('/api/acct/liquidation-bills' + (fresh ? '?fresh=1' : ''));
+    _liqRows = r.rows || [];
+    _liqLoaded = !!r.configured && !r.sync_error;   // 没同步成的, 下次点进来再试
+    const msg = !r.configured ? '还没接通 Liquidation：两个网站都要填同一个密钥（环境变量 LIQUIDATION_API_KEY）。'
+      : r.sync_error ? `同步失败：${r.sync_error}。${r.synced_at ? '下面是 ' + new Date(r.synced_at).toLocaleString() + ' 的数据。' : ''}` : '';
+    warn.style.display = msg ? '' : 'none';
+    warn.textContent = msg ? '⚠️ ' + msg : '';
+    renderLiqList();
+    if (fresh && !msg) toast(`✅ 已同步 ${_liqRows.length} 张`);
+  } catch (e) {
+    warn.style.display = ''; warn.textContent = '⚠️ ' + (e.message || '加载失败');
+    renderLiqList();
+  } finally { btn.disabled = false; }
+}
+function renderLiqList() {
+  const q = (document.getElementById('liqSearch').value || '').toLowerCase();
+  const flt = document.getElementById('liqFilter').value;
+  let rows = _liqRows;
+  if (flt === 'sales') rows = rows.filter(r => r.direction === 'in');
+  else if (flt === 'purchase') rows = rows.filter(r => r.direction === 'out');
+  else if (flt === 'todo') rows = rows.filter(r => _palletStatus(r) !== 'paid');
+  else if (flt === 'done') rows = rows.filter(r => _palletStatus(r) === 'paid');
+  if (q) rows = rows.filter(r => [r.customer, r.invoice_number, r.their_invoice_no, r.notes, ...r.orders.map(o => o.order_no + ' ' + o.title)].join(' ').toLowerCase().includes(q));
+  rows = csfApply('liq', rows);
+  const sales = rows.filter(r => r.direction === 'in'), purch = rows.filter(r => r.direction === 'out');
+  const sum = a => a.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const sr = _invRecvSums(sales), pr = _invRecvSums(purch);
+  const chip = (t, c) => `<b style="color:${c}">${t}</b>`;
+  document.getElementById('liqStats').innerHTML = `共 ${rows.length} 张${rows.length !== _liqRows.length ? `（全部 ${_liqRows.length}）` : ''}`
+    + `<br>💰 销售 ${sales.length} 张 ${chip(money(sum(sales)), '#047857')} · ✅ 已收到 ${chip(money(sr.got), '#047857')} · ❌ 还没收到 ${chip(money(sr.owe), '#b91c1c')}`
+    + `<br>💸 采购 ${purch.length} 张 ${chip(money(sum(purch)), '#b91c1c')} · ✅ 已付 ${chip(money(pr.got), '#047857')} · ⏳ 还没付 ${chip(money(pr.owe), '#b45309')}`;
+  document.getElementById('liqHeadRow').innerHTML = csfHeadHtml('liq');
+  document.getElementById('liqCsfClear').style.display = csfActive('liq') ? '' : 'none';
+  const dash = '<span style="color:var(--g300)">—</span>';
+  document.getElementById('liqBody').innerHTML = rows.length ? rows.map(r => `<tr>
+    <td>${esc(r.date) || dash}</td>
+    <td>${esc(r.due_date) || dash}</td>
+    <td>${_palletTypePill(r)}</td>
+    <td>${esc(r.customer) || dash}</td>
+    <td><a onclick="openLiqDetail(${Number(r.id)})" title="点开查看明细" style="cursor:pointer;font-weight:600;color:#0f4c6b;text-decoration:underline">${esc(r.invoice_number) || '（无号）'}</a></td>
+    <td style="text-align:right;font-weight:700;color:${r.direction === 'in' ? '#047857' : '#b91c1c'}">${money(r.amount)}</td>
+    <td>${_palletPayBadge(r)}</td>
+    ${_invPayCols(r)}
+    <td class="inv-note">${_invPayNoteTag(r)}</td>
+    <td style="color:var(--g500)">${esc(r.liq.payment_date) || dash}</td>
+    <td style="text-align:right;color:var(--g500)">${r.liq.payment_amount ? money(r.liq.payment_amount) : dash}</td>
+    <td style="color:var(--g500)">${esc(_liqMethod(r)) || dash}</td>
+    <td>${canAnnotate() ? `<button class="btn btn-sm btn-blue" onclick="openPayNote('liqbill', ${Number(r.id)})">💵 付款批注</button> ` : ''}<button class="btn btn-sm" onclick="openLiqDetail(${Number(r.id)})">查看明细</button></td>
+  </tr>`).join('') : '<tr><td colspan="17" style="color:var(--g400);padding:1rem">没有账单。</td></tr>';
+}
+function openLiqDetail(id) {
+  const r = _liqRows.find(x => x.id === id);
+  if (!r) return;
+  let m = document.getElementById('liqDetailModal');
+  if (!m) {
+    m = document.createElement('div');
+    m.id = 'liqDetailModal';
+    m.style.cssText = 'display:none;position:fixed;inset:0;z-index:2000;background:rgba(15,23,42,.55);align-items:center;justify-content:center;padding:1rem';
+    m.onclick = e => { if (e.target === m) m.style.display = 'none'; };
+    document.body.appendChild(m);
+  }
+  const close = "document.getElementById('liqDetailModal').style.display='none'";
+  const row = (k, v) => `<div style="display:flex;gap:.6rem;font-size:.84rem;line-height:1.8"><span style="flex:0 0 100px;color:var(--g500)">${k}</span><div style="flex:1;min-width:0">${v}</div></div>`;
+  const num = 'text-align:right;font-variant-numeric:tabular-nums';
+  m.innerHTML = `<div style="background:#fff;border-radius:12px;box-shadow:0 12px 48px rgba(0,0,0,.35);width:min(94vw,680px);max-height:92vh;overflow:auto;padding:1rem 1.1rem">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:.6rem;margin-bottom:.55rem">
+      <div style="font-weight:800;font-size:.95rem;color:#0f4c6b">📦 清货账单明细</div>
+      <button onclick="${close}" style="border:1px solid var(--g200);background:#fff;border-radius:8px;padding:.2rem .7rem;cursor:pointer;font-size:.8rem">✕ 关闭</button>
+    </div>
+    ${row('发票号', `<b>${esc(r.invoice_number) || '—'}</b> ${_palletTypePill(r)}`)}
+    ${r.their_invoice_no ? row('对方发票号', esc(r.their_invoice_no)) : ''}
+    ${row('客户 / 供应商', esc(r.customer) || '—')}
+    ${r.seller ? row('我方抬头', esc(r.seller)) : ''}
+    ${row('日期', esc(r.date) + (r.due_date ? ` · 到期 ${esc(r.due_date)}` : ''))}
+    ${row('金额', `<b style="color:${r.direction === 'in' ? '#047857' : '#b91c1c'}">${money(r.amount)}</b>`)}
+    ${row('付款状态', _palletPayBadge(r) + ' <span style="font-size:.72rem;color:var(--g400)">（按本系统核查）</span>')}
+    ${row('对方记录', r.liq.payment_amount ? `${esc(r.liq.payment_date)} · ${money(r.liq.payment_amount)}${_liqMethod(r) ? ' · ' + esc(_liqMethod(r)) : ''}` : '没记付款')}
+    ${r.notes ? row('备注', esc(r.notes)) : ''}
+    <table style="width:100%;font-size:.8rem;margin-top:.7rem"><thead><tr><th>订单</th><th>货物</th><th style="text-align:right">数量</th><th style="text-align:right">单价</th><th style="text-align:right">折扣</th><th style="text-align:right">金额</th></tr></thead><tbody>
+      ${r.orders.map(o => `<tr><td style="white-space:nowrap">${esc(o.order_no)}</td><td>${esc(o.title)}</td><td style="${num}">${Number(o.quantity) || 0} ${esc(o.load_type)}</td><td style="${num}">${money(o.unit_price)}</td><td style="${num}">${o.discount ? money(o.discount) : '—'}</td><td style="${num};font-weight:700">${money(o.total)}</td></tr>`).join('') || '<tr><td colspan="6" style="color:var(--g400)">没有订单明细</td></tr>'}
+    </tbody></table>
+    <div style="margin-top:.7rem;display:flex;justify-content:flex-end;gap:.5rem">
+      <a class="btn btn-sm" href="https://liquidation.bintique.com/" target="_blank" rel="noopener" style="text-decoration:none">打开 Liquidation ↗</a>
+      ${canAnnotate() ? `<button class="btn btn-sm btn-blue" onclick="${close};openPayNote('liqbill', ${Number(r.id)})">💵 付款批注</button>` : ''}
+    </div>
+  </div>`;
+  m.style.display = 'flex';
+}
+
 // ── 🚚 卡车费用：Bintique 全量卡车订单 (一行一单, 不抓银行流水) + 手动添加 ──
 let _truckRows = [], _truckLoaded = false;
 async function loadTruckList(force) {
@@ -9074,6 +9200,30 @@ _csfDefs.pallet = {
     { label: 'Bintique 付款日', type: 'date', get: r => (r.bintique || {}).payment_date },
     { label: 'Bintique 实付', type: 'num', align: 'right', get: r => (r.bintique || {}).payment_amount },
     { label: 'Bintique 付款方', type: 'text', get: r => (r.bintique || {}).paid_by },
+    { label: '', type: null },
+  ],
+};
+// 清货账单的列定义 (顺序和表格列一致)
+_csfDefs.liq = {
+  allRows: () => _liqRows,
+  rerender: () => renderLiqList(),
+  cols: [
+    { label: '日期', type: 'date', get: r => r.date },
+    { label: '到期日', type: 'date', get: r => r.due_date },
+    { label: '类型', type: 'text', get: r => r.direction === 'in' ? '销售发票' : '采购发票' },
+    { label: '客户 / 供应商', type: 'text', get: r => r.customer },
+    { label: '发票号', type: 'text', get: r => r.invoice_number },
+    { label: '金额', type: 'num', align: 'right', get: r => Number(r.amount) || 0 },
+    { label: '付款状态', type: 'text', get: r => { const st = _palletStatus(r); return r.direction === 'in' ? (PAY_LABEL[st] || ['—'])[0] : ({ paid: '已付款', partial: '部分付款', unpaid: '未付款', review: '待审核' }[st] || '—'); } },
+    { label: '银行账户', type: 'text', get: r => _invPayInfo(r).banks.join(' / ') },
+    { label: '笔数', type: 'num', align: 'right', get: r => _invPayInfo(r).n || 0 },
+    { label: '银行合计', type: 'num', align: 'right', get: r => _invPayInfo(r).got },
+    { label: '差额', type: 'num', align: 'right', get: r => _invPayInfo(r).diff },
+    { label: '银行明细（每笔，点开看银行记录）', type: 'search', get: r => _invPayInfo(r).detail.map(d => `${d.date} ${d.amt.toFixed(2)} ${d.bank} ${d.desc}`).join(' | ') },
+    { label: '付款备注', type: 'search', cls: 'inv-note', get: r => _invPayNoteText(r) },
+    { label: 'Liquidation 付款日', type: 'date', get: r => r.liq.payment_date },
+    { label: 'Liquidation 实付', type: 'num', align: 'right', get: r => r.liq.payment_amount },
+    { label: 'Liquidation 付款方式', type: 'text', get: r => _liqMethod(r) },
     { label: '', type: null },
   ],
 };
@@ -11297,7 +11447,7 @@ function _zEnsureBankAnn() {
   if (typeof annOpen === 'function') return Promise.resolve();
   return new Promise((resolve, reject) => {
     const sc = document.createElement('script');
-    sc.src = 'bank-ann.js?v=37&r=' + Date.now();
+    sc.src = 'bank-ann.js?v=38&r=' + Date.now();
     sc.onload = () => { try { showConfirm = pageConfirm; } catch (e) {} resolve(); };
     sc.onerror = () => reject(new Error('标注面板脚本加载失败，请刷新页面 (Ctrl+Shift+R)'));
     document.head.appendChild(sc);
