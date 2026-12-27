@@ -40838,6 +40838,11 @@ app.post('/api/plaid/annotations/:id/approve', requireAdmin, requireRole('admin'
             const pm = _palletManualByNum(numStr);
             if (pm) inv = { subtotal: pm.total_amount, company_name: pm.customer };
           }
+          // 再找清货账单 (Bintique Liquidation)
+          if (!inv && !bi) {
+            const lq = await _liqFindByNum(numStr);
+            if (lq) inv = { subtotal: lq.total_amount, company_name: lq.entity_name };
+          }
           // 卡车费: 再找卡车单 (卡车费用页签)
           if (!inv && !bi && isTruckAnn) {
             if (!truckList) truckList = await _truckInvList();
@@ -40969,6 +40974,15 @@ app.get('/api/plaid/invoice-check', requireAdmin, requireRole('admin', 'cs', 'ac
         found: true, source: 'pallet_manual', invoice_number: pm.invoice_number,
         company_name: pm.customer || '', period_start: pm.period_from || '', period_end: pm.period_to || '',
         subtotal: Number(pm.total_amount) || 0, approval_status: pm.approval_status || '',
+      };
+    }
+    // 还没找到的: 清货账单 (Bintique Liquidation)
+    for (const n of nums) {
+      if (out[n] && out[n].found) continue;
+      const lq = await _liqFindByNum(n);
+      if (lq) out[n] = {
+        found: true, source: 'liquidation', invoice_number: lq.invoice_number,
+        company_name: lq.entity_name || '', period_start: '', period_end: '', subtotal: Number(lq.total_amount) || 0,
       };
     }
     // 还没找到的: 卡车单 (卡车费用页签: Bintique 卡车订单 / 手动添加的卡车费用)
@@ -45435,7 +45449,7 @@ function _acctPayNotesFor(type) {
 // 会计付款批注 upsert: 付了没有 / 哪个银行付的 / 付了多少 / 备注 / 关联银行交易(收款凭证)
 app.post('/api/acct/pay-note', requireAdmin, requireAcctWrite, (req, res) => {
   const { target_type, target_id, paid_status, bank, amount, note, txn_ids } = req.body || {};
-  if (!['invoice', 'claim', 'fee', 'pallet', 'palletbill', 'palletmanual', 'truck', 'truckorder', 'referral', 'referralweek', 'payout'].includes(target_type)) return res.status(400).json({ error: '无效对象类型' });
+  if (!['invoice', 'claim', 'fee', 'pallet', 'palletbill', 'palletmanual', 'liqbill', 'truck', 'truckorder', 'referral', 'referralweek', 'payout'].includes(target_type)) return res.status(400).json({ error: '无效对象类型' });
   const tid = parseInt(target_id);
   if (!tid) return res.status(400).json({ error: '无效对象' });
   // 工资付款: 付了 (确认付清 / 传了付款截图) 才能关联银行流水; 只存关联的流水, 已付状态还是看付款清单
@@ -45455,7 +45469,7 @@ app.post('/api/acct/pay-note', requireAdmin, requireAcctWrite, (req, res) => {
           ? db.prepare('SELECT w.id, w.referral_id, w.admin_status, w.pay_req, r.review_status FROM referral_weeks w JOIN referrals r ON r.id=w.referral_id WHERE w.id=?').get(tid)
         : (target_type === 'pallet' || target_type === 'truck')
           ? db.prepare("SELECT id FROM bank_statement_txns WHERE id=? AND kind='box'").get(tid)
-          : (target_type === 'palletbill' || target_type === 'truckorder')
+          : (target_type === 'palletbill' || target_type === 'liqbill' || target_type === 'truckorder')
             ? { id: tid } // Bintique 账单/卡车订单在对方系统, 本地不校验存在性
             : target_type === 'palletmanual'
               ? db.prepare('SELECT id, approval_status FROM pallet_manual_invoices WHERE id=?').get(tid)
@@ -46099,6 +46113,62 @@ async function _palletFetchInvoices() {
   } catch (e) { /* pallet 不可达: 沿用旧缓存 / 静默降级 */ }
   return _palletInvCache.invoices;
 }
+// ─── 📦 清货账单: liquidation.bintique.com 的销售 / 采购发票 (只读, 10 分钟缓存) ───
+// 两边环境变量 LIQUIDATION_API_KEY 填同一个值才通; 连不上时沿用旧缓存, 原因写在 error 里给页面显示
+const LIQUIDATION_ORIGIN = (process.env.LIQUIDATION_ORIGIN || 'https://liquidation.bintique.com').replace(/\/+$/, '');
+let _liqInvCache = { at: 0, tried: 0, invoices: null, error: '' };
+async function _liqFetchInvoices(fresh) {
+  if (!process.env.LIQUIDATION_API_KEY) return null;
+  const now = Date.now();
+  if (!fresh && _liqInvCache.invoices && now - _liqInvCache.at < 10 * 60 * 1000) return _liqInvCache.invoices;
+  if (!fresh && now - _liqInvCache.tried < 30 * 1000) return _liqInvCache.invoices;  // 刚失败过, 别每次请求都等超时
+  _liqInvCache.tried = now;
+  const ctrl = new AbortController();
+  const tm = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const resp = await fetch(LIQUIDATION_ORIGIN + '/api/ext/invoices', { signal: ctrl.signal, headers: { 'x-api-key': process.env.LIQUIDATION_API_KEY } });
+    const data = await resp.json().catch(() => null);   // 那边还没上线这个接口时返回的是网页
+    if (resp.ok && data && Array.isArray(data.invoices)) _liqInvCache = { at: now, tried: now, invoices: data.invoices, error: '' };
+    else _liqInvCache.error = resp.status === 401 ? '两边的密钥 (LIQUIDATION_API_KEY) 不一样'
+      : resp.status === 503 ? 'Liquidation 那边还没填 LIQUIDATION_API_KEY'
+      : resp.ok ? 'Liquidation 那边还没上线发票接口' : `Liquidation 返回 HTTP ${resp.status}`;
+  } catch (e) {
+    _liqInvCache.error = e.name === 'AbortError' ? '连不上 Liquidation (超时)' : '连不上 Liquidation';
+  } finally { clearTimeout(tm); }
+  return _liqInvCache.invoices;
+}
+async function _liqFindByNum(num) {
+  const k = String(num || '').trim().toUpperCase();
+  if (!k) return null;
+  return ((await _liqFetchInvoices()) || []).find(x => String(x.invoice_number || '').trim().toUpperCase() === k) || null;
+}
+// 付款状态和木板账单同口径: 会计的付款批注 (target_type='liqbill') + 银行标注里写了发票号的交易, 核查通过才算
+app.get('/api/acct/liquidation-bills', requireAdmin, requireAcctView, async (req, res) => {
+  try {
+    const invoices = (await _liqFetchInvoices(req.query.fresh === '1')) || [];
+    const payNotes = _acctPayNotesFor('liqbill');
+    const rows = invoices.map(inv => ({
+      id: inv.id,
+      date: inv.invoice_date || '', due_date: inv.due_date || '',
+      customer: inv.entity_name || '', seller: inv.seller || '',
+      invoice_number: inv.invoice_number || '', their_invoice_no: inv.their_invoice_no || '',
+      amount: Number(inv.total_amount) || 0,
+      direction: inv.invoice_type === 'purchase' ? 'out' : 'in',
+      notes: inv.notes || '',
+      orders: Array.isArray(inv.orders) ? inv.orders : [],
+      liq: {
+        payment_amount: Number(inv.payment_amount) || 0, payment_date: inv.payment_date || '',
+        payment_method: inv.payment_method || '', bank: inv.bank || '',
+      },
+      pay_note: payNotes[inv.id] || null,
+    }));
+    _acctRecoverTxns(rows, 'liqbill');
+    rows.sort((a, b) => String(b.date).localeCompare(String(a.date)) || b.id - a.id);
+    _acctAttachAnnTxns(rows);
+    _acctInvoiceVerify(rows);
+    res.json({ count: rows.length, rows, configured: !!process.env.LIQUIDATION_API_KEY, sync_error: _liqInvCache.error, synced_at: _liqInvCache.at || null });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 // 手动木板发票审核通过 → 推到 Bintique, 那边建成 SO (销售) / PO (采购) 订单, 不开发票: 在 Bintique 用批量发票合开
 // (按 pa_manual_id 新建 / 更新, 不会重复建)。推不成不挡审核: 记下原因, 页面上显示「没推到 Bintique」+ 重推按钮。
 // Bintique 那边已经有同客户、同金额、同一天的订单 → 原因前面带 [dup], 确认后 force 再推。返回 { ok, error }

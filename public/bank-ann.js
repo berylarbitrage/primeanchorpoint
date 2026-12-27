@@ -1610,7 +1610,7 @@ function _bsAnnCheckHtml(box, items, mode) {
     if (!info.found) return `<div style="color:#dc2626">⚠️ ${esc(num)}：${_bsPayeeKind(box) === 'truck' ? '卡车费用里找不到这张卡车单，本系统和 Bintique 也没有这张发票' : '本系统和 Bintique 里都没有这张发票'}（检查号码有没有打错）</div>`;
     // 发票号可点击 → 本系统发票弹窗看明细; Bintique 账单开新窗口看账单页。
     // 号后面标明数据来源, 金额对不上时一眼能看出比的是哪边的数。
-    const srcTag = `<span style="color:#94a3b8;font-size:.66rem;font-weight:400">（${info.source === 'truck' ? (info.truck_source === 'manual' ? '卡车单·手动添加' : '卡车单·Bintique') : info.source === 'bintique' ? 'Bintique账单' : '本系统发票'}）</span>`;
+    const srcTag = `<span style="color:#94a3b8;font-size:.66rem;font-weight:400">（${info.source === 'truck' ? (info.truck_source === 'manual' ? '卡车单·手动添加' : '卡车单·Bintique') : info.source === 'bintique' ? 'Bintique账单' : info.source === 'liquidation' ? 'Liquidation清货账单' : '本系统发票'}）</span>`;
     const numHtml = (info.source === 'truck' && !info.doc_url
       ? `<a href="#" onclick="event.preventDefault();annShowTruckInv('${esc(num)}')" title="点击查看这张卡车单" style="color:inherit;font-weight:700;text-decoration:underline">${esc(num)}</a>`
       : (info.source === 'bintique' || info.source === 'truck')
