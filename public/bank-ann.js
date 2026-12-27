@@ -99,6 +99,8 @@ const BS_PAYEE_REPAY = '__repay__';
 const BS_REPAY_PREFIX = '还款:';
 const BS_PAYEE_LOAN_OLD = '__loanold__';
 const BS_LOAN_PREFIX = '借款还款:';
+// 贷款机构 (不是合作公司名单里的), 放在借款 / 还款「公司」下拉最前面
+const BS_LENDERS = ['Gusto (Payroll Bridge)'];
 const BS_FEE_TYPES = ['服务费 Service Fee', '支票费 Check Fee', '电汇费 Wire Fee', 'ACH 转账费 ACH Fee', '账户维护费 Maintenance Fee', '账户验证费 Account Verify', '透支费 Overdraft Fee', '退票费 NSF/Returned Item', 'ATM 费 ATM Fee', '停付费 Stop Payment', '现金处理费 Cash Handling', '外币兑换费 FX Fee', '纸质对账单费 Paper Statement'];
 // 公司收入的「用途」下拉: 可以是卸柜也可以是劳务工资 (下拉直选, 不再用输入建议——
 // 输入框里已有文字时 datalist 只显示匹配项, 会让人以为没有别的选项)
@@ -601,7 +603,7 @@ function _bsLoanParse(payee) {
 function _bsLoanJoin(sentinel, co, name) { const k = _BS_LOAN_KINDS.find(x => x[0] === sentinel) || _BS_LOAN_KINDS[1]; return k[1] + (co || '') + '|' + (name || ''); }
 function _bsLoanCoOptions(current) {
   const parts = ['<option value="">— 不选公司（个人）—</option>'];
-  const names = [...new Set([...BS_INTERNAL_COMPANIES, ..._bsCompanies])];
+  const names = [...new Set([...BS_LENDERS, ...BS_INTERNAL_COMPANIES, ..._bsCompanies])];
   if (current && !names.includes(current)) names.push(current);
   names.forEach(n => parts.push(`<option value="${esc(n)}"${n === current ? ' selected' : ''}>${esc(n)}</option>`));
   return parts.join('');
@@ -667,6 +669,7 @@ function bsPayeeSelChange(id, sel) {
   const item = sel.closest('.bs-box-item');
   const _bx0 = _bsBoxList.find(b => b.id === id);
   const wasEmp = !!(_bx0 && _bsIsEmp(_bx0.payee));
+  const wasRepay = _bsIsRepay(_bx0);
   const wrap = item.querySelector('.bs-emp-wrap');
   const pwrap = item.querySelector('.bs-pallet-wrap');
   const cwrap = item.querySelector('.bs-check-wrap');
@@ -747,7 +750,7 @@ function bsPayeeSelChange(id, sel) {
   }
   bsUpdateBoxSections(id);
   const _bx1 = _bsBoxList.find(b => b.id === id);
-  if (_bx1 && wasEmp !== _bsIsEmp(_bx1.payee)) _bsRenderBoxPanel();
+  if (_bx1 && (wasEmp !== _bsIsEmp(_bx1.payee) || wasRepay !== _bsIsRepay(_bx1))) _bsRenderBoxPanel();
 }
 function bsUpdateBoxSections(id) {
   const box = _bsBoxList.find(b => b.id === id);
@@ -887,12 +890,12 @@ function _bsNoteItems(box) {
     // 取现金每笔: 公司 / 员工姓名 / Invoice / 账期 / 柜号
     kind: String((x && x.kind) || ''), co: String((x && x.co) || ''), who: String((x && x.who) || ''), inv: String((x && x.inv) || ''), ps: String((x && x.ps) || ''), pe: String((x && x.pe) || ''), ctr: String((x && x.ctr) || '') }));
   // 旧标注只有 note 没有 note_items (或 note 是别处自动写的): 当成一条备注
-  if (!a.some(x => x.t.trim() || x.co || x.who || x.inv || x.ctr || BS_NOTE_KIND_TAG[x.kind])) a = [{ co: '', who: '', inv: '', ps: '', pe: '', ctr: '', ...(a[0] || {}), t: String(box.note || ''), amt: (a[0] && a[0].amt) || '' }].concat(a.slice(1));
+  if (!a.some(x => x.t.trim() || x.co || x.who || x.inv || x.ctr || BS_NOTE_KIND_TAG[x.kind] || BS_REPAY_TAG[x.kind])) a = [{ co: '', who: '', inv: '', ps: '', pe: '', ctr: '', ...(a[0] || {}), t: String(box.note || ''), amt: (a[0] && a[0].amt) || '' }].concat(a.slice(1));
   return a;
 }
 // 一条备注的文字: 取现金的 公司 / 员工 / Invoice / 账期 / 柜号 也拼进去 (列表 / 搜索 / 必填检查都看 note)
 function _bsNoteLabel(x) {
-  return [BS_CASH_KIND_TAG[x.kind] || BS_NOTE_KIND_TAG[x.kind] || '', x.co, x.who, x.inv, x.ps || x.pe ? _bsCashPeriod(x.ps, x.pe) : '', x.ctr ? '柜 ' + x.ctr : '', x.t.trim()].filter(Boolean).join(' ');
+  return [BS_CASH_KIND_TAG[x.kind] || BS_NOTE_KIND_TAG[x.kind] || (x.t.includes(BS_REPAY_TAG[x.kind]) ? '' : BS_REPAY_TAG[x.kind]) || '', x.co, x.who, x.inv, x.ps || x.pe ? _bsCashPeriod(x.ps, x.pe) : '', x.ctr ? '柜 ' + x.ctr : '', x.t.trim()].filter(Boolean).join(' ');
 }
 function _bsNoteJoin(items) {
   const filled = items.filter(x => _bsNoteLabel(x) || x.amt.trim());
@@ -907,6 +910,64 @@ function _bsNoteJoin(items) {
 // 普通「备注」的金额只是说明, 不加进去。
 const BS_NOTE_KINDS = [['', '📝 备注'], ['car', '🚗 车补'], ['ref', '🤝 介绍费'], ['other', '➕ 其他金额']];
 const BS_NOTE_KIND_TAG = { car: '车补', ref: '介绍费', other: '其他' };
+// ── 还款拆成 本金 / 融资费用: 也存在 note_items 里 (kind = prin / fin), 但在还款框里填, 不列在备注里 ──
+// 不进 BS_NOTE_KIND_TAG: 那几种会加进发票应付合计, 这两种只是把这笔钱分开
+const BS_REPAY_TAG = { prin: '本金', fin: '融资费用' };
+const BS_REPAY_KINDS = [['prin', '💰 本金'], ['fin', '🏷️ 融资费用']];
+function _bsIsRepay(box) { return !!box && _bsLoanSentinel(box.payee) === BS_PAYEE_REPAY; }
+function _bsRepayParts(box) {
+  const out = { prin: null, fin: null };
+  if (_bsIsRepay(box)) _bsNoteItems(box).forEach(x => {
+    const n = parseFloat(x.amt);
+    if (BS_REPAY_TAG[x.kind] && !isNaN(n)) out[x.kind] = Math.round(((out[x.kind] || 0) + n) * 100) / 100;
+  });
+  return out;
+}
+function _bsRepaySplitHtml(box) {
+  const items = _bsNoteItems(box);
+  const inp = 'box-sizing:border-box;padding:.3rem .4rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.82rem;background:#fff';
+  const row = (k, t, it, i) => `<div style="display:flex;gap:.3rem;align-items:center;margin-top:.3rem">
+      <span style="flex:0 0 78px;font-size:.78rem;font-weight:600;color:#15803d">${t}</span>
+      <span style="color:#94a3b8;font-size:.82rem">$</span>
+      <input type="number" step="0.01" min="0" class="bs-bx-repay-${k}" placeholder="金额" value="${esc(it ? it.amt : '')}" onchange="bsRepaySet(${box.id},'${k}',${i},'amt',this.value)" style="width:96px;${inp}">
+      <input type="text" placeholder="说明（可选）" value="${esc(it ? it.t : '')}" onchange="bsRepaySet(${box.id},'${k}',${i},'t',this.value)" style="flex:1;min-width:0;${inp}">
+    </div>`;
+  const rows = BS_REPAY_KINDS.map(([k, t]) => {
+    const mine = items.filter(it => it.kind === k);
+    return (mine.length ? mine : [null]).map((it, i) => row(k, t, it, i)).join('');
+  }).join('');
+  return `<div style="font-size:.72rem;color:#15803d;margin-top:.45rem">✂️ 拆开这笔还款 ${money(Math.abs(Number(box.amount) || 0))}：填一个，另一个自动算</div>${rows}`;
+}
+// ord = 同一种里的第几条。不重画面板 (会打断正在输入的光标), 自动算出来的金额就地填进另一个框
+function bsRepaySet(id, kind, ord, key, val) {
+  const box = _bsBoxList.find(b => b.id === id); if (!box) return;
+  const items = _bsNoteItems(box);
+  let it = items.filter(x => x.kind === kind)[ord];
+  if (!it) { it = { t: '', amt: '', kind }; items.push(it); }
+  it[key] = String(val || '').trim();
+  const n = parseFloat(it.amt);
+  if (key === 'amt' && n >= 0) {
+    // 另一个 = 银行金额 − 其余各条; 同一种有好几条的不自动算 (不知道该改哪条)
+    const other = kind === 'prin' ? 'fin' : 'prin';
+    const others = items.filter(x => x.kind === other);
+    if (others.length <= 1) {
+      const rest = items.filter(x => x.kind !== other).reduce((s, x) => s + (parseFloat(x.amt) || 0), 0);
+      const left = Math.round((Math.abs(Number(box.amount) || 0) - rest) * 100) / 100;
+      if (left < 0) showToast('加起来超过这笔还款的金额了，请检查', 'error', 4000);
+      else {
+        if (others[0]) others[0].amt = left.toFixed(2);
+        else items.push({ t: '', amt: left.toFixed(2), kind: other });
+        const el = document.querySelector(`.bs-box-item[data-id="${id}"] .bs-bx-repay-${other}`);
+        if (el) el.value = left.toFixed(2);
+      }
+    }
+  }
+  // 金额和说明都清空了 = 去掉这一条 (后面备注的序号变了, 要重画)
+  const gone = !it.t && !it.amt;
+  if (gone) items.splice(items.indexOf(it), 1);
+  _bsNoteItemsSave(box, items);
+  if (gone) _bsRenderBoxPanel();
+}
 function _bsExtras(box) {
   if (!box || box.payee === BS_PAYEE_CASH) return { sum: 0, parts: [] };
   const parts = [];
@@ -920,7 +981,7 @@ function _bsExtras(box) {
 // 解释差额的备注: 只算「备注」类型写的文字 (车补/介绍费本身不算解释)
 function _bsDiffNote(box) {
   if (!box) return '';
-  return _bsNoteItems(box).filter(x => !BS_NOTE_KIND_TAG[x.kind] && x.t.trim()).map(x => x.t.trim()).join('；');
+  return _bsNoteItems(box).filter(x => !BS_NOTE_KIND_TAG[x.kind] && !BS_REPAY_TAG[x.kind] && x.t.trim()).map(x => x.t.trim()).join('；');
 }
 function _bsNoteSumLineHtml(box, items) {
   // 有发票金额核对的 (员工工资 / 公司收入): 银行金额核对在上面的自动核对里, 这里只显示附加金额合计
@@ -940,8 +1001,11 @@ function _bsNoteItemsHtml(box) {
   if (box.payee === BS_PAYEE_CASH) return _bsCashItemsHtml(box, items);
   const ok = _bsNoteSatisfied(box);
   const multi = items.length > 1;
-  const rows = items.map((it, i) => `<div class="bs-note-item" style="display:flex;gap:.3rem;align-items:center;margin-bottom:.3rem">
-      <select title="这条是什么钱：车补 / 介绍费 / 其他金额 会加进应付合计核对银行金额" onchange="bsNoteItemKind(${box.id},${i},this.value)" style="flex:0 0 auto;max-width:96px;box-sizing:border-box;padding:.32rem .2rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.78rem;background:#fff">${BS_NOTE_KINDS.map(([k, t]) => `<option value="${k}"${k === (BS_NOTE_KIND_TAG[it.kind] ? it.kind : '') ? ' selected' : ''}>${t}</option>`).join('')}</select>
+  const repay = _bsIsRepay(box);
+  // 还款: 可以把一条备注改成 本金 / 融资费用 (改了就移到上面的还款框里)
+  const kindsFor = it => BS_NOTE_KINDS.concat(BS_REPAY_KINDS.filter(([k]) => repay || it.kind === k));
+  const rows = items.map((it, i) => repay && BS_REPAY_TAG[it.kind] ? '' : `<div class="bs-note-item" style="display:flex;gap:.3rem;align-items:center;margin-bottom:.3rem">
+      <select title="这条是什么钱：车补 / 介绍费 / 其他金额 会加进应付合计核对银行金额" onchange="bsNoteItemKind(${box.id},${i},this.value)" style="flex:0 0 auto;max-width:96px;box-sizing:border-box;padding:.32rem .2rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.78rem;background:#fff">${kindsFor(it).map(([k, t]) => `<option value="${k}"${k === (BS_NOTE_KIND_TAG[it.kind] || BS_REPAY_TAG[it.kind] ? it.kind : '') ? ' selected' : ''}>${t}</option>`).join('')}</select>
       <input type="text" class="bs-bx-note" placeholder="${esc(BS_NOTE_KIND_TAG[it.kind] ? (it.kind === 'other' ? '其他金额：写清楚是什么钱' : BS_NOTE_KIND_TAG[it.kind] + '（说明可选）') : i === 0 ? _bsNoteHint(box) : '原因 / 备注')}" value="${esc(it.t)}" oninput="bsNoteItemField(${box.id},${i},'t',this.value)" style="flex:1;min-width:0;box-sizing:border-box;padding:.32rem .4rem;border:1px solid ${ok ? 'var(--gray-200)' : '#dc2626'};border-radius:6px;font-size:.82rem;${ok ? '' : 'background:#fff5f5'}">
       <span style="color:#94a3b8;font-size:.82rem">$</span>
       <input type="number" step="0.01" placeholder="金额" value="${esc(it.amt)}" oninput="bsNoteItemField(${box.id},${i},'amt',this.value)" style="width:90px;box-sizing:border-box;padding:.32rem .4rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.82rem">
@@ -1116,7 +1180,7 @@ function bsNoteItemKind(boxId, idx, val) {
   const box = _bsBoxList.find(b => b.id === boxId); if (!box) return;
   const items = _bsNoteItems(box);
   if (!items[idx]) return;
-  items[idx].kind = BS_NOTE_KIND_TAG[val] ? val : '';
+  items[idx].kind = BS_NOTE_KIND_TAG[val] || BS_REPAY_TAG[val] ? val : '';
   _bsNoteItemsSave(box, items);
   _bsRenderBoxPanel();
 }
@@ -2064,6 +2128,7 @@ function _bsRenderBoxPanel() {
         <div style="font-size:.72rem;color:#15803d;margin-bottom:.25rem">公司可选（也可以不选），再填人名</div>
         <select class="bs-bx-loan-co" onchange="bsLoanUpdate(${box.id},this)" style="width:100%;padding:.3rem .4rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.8rem;margin-bottom:.3rem;background:#fff">${_bsLoanCoOptions(_bsLoanParse(box.payee).co)}</select>
         <input type="text" class="bs-bx-loan-name" placeholder="人名" value="${esc(_bsLoanParse(box.payee).name)}" onchange="bsLoanUpdate(${box.id},this)" style="width:100%;box-sizing:border-box;padding:.3rem .4rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.82rem;background:#fff">
+        ${_bsIsRepay(box) ? _bsRepaySplitHtml(box) : ''}
       </div>
       <div class="bs-fee-wrap" style="display:${box.payee === BS_PAYEE_BANKFEE ? '' : 'none'};background:#fffbeb;border:1px dashed #fde68a;border-radius:6px;padding:.45rem .5rem;margin-bottom:.35rem">
         <div style="font-size:.72rem;color:#92400e;margin-bottom:.3rem">银行费用类型</div>
