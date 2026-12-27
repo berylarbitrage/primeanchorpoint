@@ -86,6 +86,11 @@ const BS_COLLECT_PEOPLE = ['Neal Yin'];
 const BS_PAYEE_CNSTAFF = '__cnstaff__';
 const BS_CNSTAFF_PREFIX = '国内员工:';
 let _bsCnStaff = ['Ni Zhang', 'Siliang Tao'];   // 服务器名单没加载到时的默认值
+// 401K (付给 Matrix Trust 之类的退休金托管): 勾是谁的, 可以几个人; 存成 '401K:<姓名>, <姓名>'
+// 名单存在服务器 (app_settings.k401_names, 所有人同一份), 加过的名字一直保留, 下次直接勾
+const BS_PAYEE_K401 = '__k401__';
+const BS_K401_PREFIX = '401K:';
+let _bsK401Names = [];
 // 借款 / 还款 (两个选项): 可选公司 (也可不选), 再填人名; 存成 '借款:<公司>|<姓名>' / '还款:<公司>|<姓名>'
 // 拆开前存的 '借款还款:' 旧值照样认, 下拉里只在当前值是它时才出现
 const BS_PAYEE_LOAN = '__loan__';
@@ -179,6 +184,7 @@ function _bsPayeeDisplay(payee) {
   if (p.indexOf('发工资奖励:') === 0) { const n = p.slice('发工资奖励:'.length); return '🎁 发工资奖励' + (n ? ' · ' + n : ''); }
   if (p.indexOf('代收:') === 0) { const n = p.slice('代收:'.length); return '🤲 帮别人代收' + (n ? ' · ' + n : ''); }
   if (p.indexOf(BS_CNSTAFF_PREFIX) === 0) { const n = p.slice(BS_CNSTAFF_PREFIX.length); return '🇨🇳 国内员工工资' + (n ? ' · ' + n : ''); }
+  if (p.indexOf(BS_K401_PREFIX) === 0) { const n = _bsK401Parse(p).join('、'); return '🏦 401K' + (n ? ' · ' + n : ''); }
   if (_bsIsLoan(p)) { const s = _bsLoanSentinel(p), l = _bsLoanParse(p); return (s === BS_PAYEE_LOAN ? '💵 借款' : s === BS_PAYEE_REPAY ? '🔄 还款' : '🔄 借款还款') + ((l.co || l.name) ? ' · ' + [l.co, l.name].filter(Boolean).join(' · ') : ''); }
   return p;
 }
@@ -218,6 +224,7 @@ function _bsNoteSatisfied(box) {
   if (kind === 'wagebonus' && _bsWageBonusParse(box.payee)) return true;
   if (kind === 'collect' && _bsCollectParse(box.payee)) return true;
   if (kind === 'cnstaff' && _bsCnStaffParse(box.payee)) return true;
+  if (kind === 'k401' && _bsK401Parse(box.payee).length) return true;
   if (kind === 'loan' && _bsLoanParse(box.payee).name) return true;
   if ((kind === 'bankfee' || kind === 'office' || kind === 'compfee' || kind === 'meal' || kind === 'acct' || kind === 'personal') && String(box.purpose || '').trim()) return true;
   if (kind === 'employee' && String(box.invoice_number || '').trim()
@@ -249,6 +256,7 @@ function _bsPayeeKind(box) {
   if (_bsIsWageBonus(p)) return 'wagebonus';
   if (_bsIsCollect(p)) return 'collect';
   if (_bsIsCnStaff(p)) return 'cnstaff';
+  if (_bsIsK401(p)) return 'k401';
   if (_bsIsLoan(p)) return 'loan';
   if (BS_PAYEE_PEOPLE.includes(p)) return 'personal';
   if (p && p !== BS_PAYEE_CLAIM && p !== BS_PAYEE_CC && p !== BS_PAYEE_CC_BINTIQUE && p !== BS_PAYEE_CASH && p !== BS_PAYEE_CASH_DEP && p !== BS_PAYEE_LAWSUIT && p !== BS_PAYEE_LAWYER && p !== BS_PAYEE_NA && p !== BS_PAYEE_PAP && p !== BS_PAYEE_PAW && p !== BS_PAYEE_BINTIQUE && p !== BS_PAYEE_DREAMHORSE && p !== BS_PAYEE_DREAMHORSE_IN && p !== BS_PAYEE_RETURNED && p !== BS_PAYEE_TEST) return 'company';
@@ -271,6 +279,7 @@ async function _bsEnsureOptions() {
     _bsReferrers = srt(r.referrers);
     _bsWarehouses = srt(r.warehouses);
     if (Array.isArray(r.cn_staff)) _bsCnStaff = r.cn_staff.filter(Boolean);
+    if (Array.isArray(r.k401_names)) _bsK401Names = r.k401_names.filter(Boolean);
     const names = (Array.isArray(r.companies) ? r.companies.filter(Boolean) : []);
     // 员工小面板的「选择公司」只列合作公司, 不含下面补的额外收付款公司
     _bsPartnerCompanies = names.slice().sort((a, b) => a.localeCompare(b));
@@ -290,6 +299,7 @@ function _bsPayeeOptionDefs(direction) {
     // 最常用的两个放最前面, 免得在长列表里翻不到
     { v: BS_PAYEE_EMP, t: '👷 公司员工（填姓名）', d: 'both' },
     { v: BS_PAYEE_CNSTAFF, t: '🇨🇳 国内员工工资（选员工）', d: 'out' },
+    { v: BS_PAYEE_K401, t: '🏦 401K（选人名）', d: 'both' },
     { v: BS_PAYEE_PALLET, t: direction === 'in' ? '🪵 木板钱（选客户）' : '🪵 木板钱（选供应商）', d: 'both' },
     { v: BS_PAYEE_UNLOAD, t: '📦 卸柜费用 · 支付卸柜账单（选公司）', d: 'out' },
     { v: BS_PAYEE_BANKFEE, t: '🏦 银行费用', d: 'out' },
@@ -512,6 +522,54 @@ async function bsCnStaffUpdate(id, el) {
   }
   bsUpdateBoxField(id, 'payee', _bsCnStaffJoin(el.value)); bsUpdateBoxSections(id);
 }
+function _bsIsK401(payee) { return typeof payee === 'string' && payee.indexOf(BS_K401_PREFIX) === 0; }
+function _bsK401Split(v) { return [...new Set(String(v || '').split(/[,，、;；]/).map(x => x.trim().slice(0, 60)).filter(Boolean))]; }
+function _bsK401Parse(payee) { return _bsIsK401(payee) ? _bsK401Split(payee.slice(BS_K401_PREFIX.length)) : []; }
+function _bsK401Join(names) { return BS_K401_PREFIX + names.join(', '); }
+// 名字按下标取, 不把名字拼进 onclick (名字里带引号也没事)
+function _bsK401All(payee) { return [...new Set([..._bsK401Names, ..._bsK401Parse(payee)])]; }
+function _bsK401ListHtml(box) {
+  const sel = _bsK401Parse(box && box.payee);
+  return _bsK401All(box && box.payee).map((n, i) => `<span style="display:inline-flex;align-items:center;gap:.25rem;background:#fff;border:1px solid ${sel.includes(n) ? '#6366f1' : 'var(--gray-200)'};border-radius:10px;padding:1px 7px;margin:0 4px 4px 0;font-size:.8rem"><label style="display:inline-flex;align-items:center;gap:.25rem;cursor:pointer"><input type="checkbox"${sel.includes(n) ? ' checked' : ''} onchange="bsK401Toggle(${box.id},${i},this.checked)">${esc(n)}</label>${_bsK401Names.includes(n) ? `<a title="从名单删除（已标注的交易不受影响）" style="cursor:pointer;color:#dc2626" onclick="bsK401Remove(${box.id},${i})">✕</a>` : ''}</span>`).join('')
+    || '<span style="font-size:.74rem;color:var(--gray-400)">还没有名字，在下面加一个</span>';
+}
+function _bsK401Refresh(id) {
+  const box = (_bsBoxList || []).find(b => b.id === id);
+  const el = document.querySelector(`.bs-box-item[data-id="${id}"] .bs-k401-list`);
+  if (box && el) el.innerHTML = _bsK401ListHtml(box);
+}
+function _bsK401Set(id, names) {
+  bsUpdateBoxField(id, 'payee', _bsK401Join(names)); bsUpdateBoxSections(id); _bsK401Refresh(id);
+}
+function bsK401Toggle(id, i, on) {
+  const box = (_bsBoxList || []).find(b => b.id === id); if (!box) return;
+  const n = _bsK401All(box.payee)[i], cur = _bsK401Parse(box.payee).filter(x => x !== n);
+  _bsK401Set(id, on ? cur.concat(n) : cur);
+}
+// 只告诉服务器加谁 / 删谁, 不整份覆盖: 两个人同时加名字不会互相冲掉
+async function _bsK401Save(change) {
+  const r = await annApi('/plaid/ann-options/k401-names', { method: 'POST', body: JSON.stringify(change) });
+  if (!r || !Array.isArray(r.k401_names)) throw new Error((r && r.error) || '保存失败');
+  _bsK401Names = r.k401_names;
+}
+async function bsK401Add(id) {
+  const inp = document.querySelector(`.bs-box-item[data-id="${id}"] .bs-bx-k401-new`);
+  // 名单里已有同名 (大小写不同) 的就用名单里的写法, 不加出两个
+  const names = _bsK401Split(inp && inp.value).map(n => _bsK401Names.find(x => x.toLowerCase() === n.toLowerCase()) || n);
+  if (!names.length) { if (inp) inp.focus(); return; }
+  try { await _bsK401Save({ add: names }); }
+  catch (e) { showToast(e.message || '添加失败', 'error'); return; }
+  const box = (_bsBoxList || []).find(b => b.id === id); if (!box) return;
+  if (inp) inp.value = '';
+  _bsK401Set(id, [...new Set([..._bsK401Parse(box.payee), ...names])]);
+}
+async function bsK401Remove(id, i) {
+  const box = (_bsBoxList || []).find(b => b.id === id); if (!box) return;
+  const n = _bsK401All(box.payee)[i];
+  if (!await showConfirm(`从 401K 名单删除「${n}」？\n已经标注过的交易不受影响。`)) return;
+  try { await _bsK401Save({ remove: n }); } catch (e) { showToast(e.message || '删除失败', 'error'); return; }
+  _bsK401Refresh(id);
+}
 function bsCollectUpdate(id, el) {
   if (el.value === '__other__') {
     const box = (_bsBoxList || []).find(b => b.id === id);
@@ -621,10 +679,11 @@ function bsPayeeSelChange(id, sel) {
   const bwrap = item.querySelector('.bs-wagebonus-wrap');
   const dwrap = item.querySelector('.bs-collect-wrap');
   const cnwrap = item.querySelector('.bs-cnstaff-wrap');
+  const kwrap = item.querySelector('.bs-k401-wrap');
   const lwrap = item.querySelector('.bs-loan-wrap');
   const iwrap = item.querySelector('.bs-internal-wrap');
   const nwrap = item.querySelector('.bs-insur-wrap');
-  const hideAll = () => { if (wrap) wrap.style.display = 'none'; if (pwrap) pwrap.style.display = 'none'; if (cwrap) cwrap.style.display = 'none'; if (twrap) twrap.style.display = 'none'; if (iwrap) iwrap.style.display = 'none'; if (nwrap) nwrap.style.display = 'none'; if (uwrap) uwrap.style.display = 'none'; if (rwrap) rwrap.style.display = 'none'; if (wwrap) wwrap.style.display = 'none'; if (xwrap) xwrap.style.display = 'none'; if (fwrap) fwrap.style.display = 'none'; if (bwrap) bwrap.style.display = 'none'; if (dwrap) dwrap.style.display = 'none'; if (cnwrap) cnwrap.style.display = 'none'; if (lwrap) lwrap.style.display = 'none'; };
+  const hideAll = () => { if (wrap) wrap.style.display = 'none'; if (pwrap) pwrap.style.display = 'none'; if (cwrap) cwrap.style.display = 'none'; if (twrap) twrap.style.display = 'none'; if (iwrap) iwrap.style.display = 'none'; if (nwrap) nwrap.style.display = 'none'; if (uwrap) uwrap.style.display = 'none'; if (rwrap) rwrap.style.display = 'none'; if (wwrap) wwrap.style.display = 'none'; if (xwrap) xwrap.style.display = 'none'; if (fwrap) fwrap.style.display = 'none'; if (bwrap) bwrap.style.display = 'none'; if (dwrap) dwrap.style.display = 'none'; if (cnwrap) cnwrap.style.display = 'none'; if (kwrap) kwrap.style.display = 'none'; if (lwrap) lwrap.style.display = 'none'; };
   if (sel.value === BS_PAYEE_EMP) {
     hideAll();
     const bx = _bsBoxList.find(b => b.id === id);
@@ -669,6 +728,9 @@ function bsPayeeSelChange(id, sel) {
   } else if (sel.value === BS_PAYEE_CNSTAFF) {
     hideAll();
     if (cnwrap) { cnwrap.style.display = ''; const c = cnwrap.querySelector('.bs-bx-cnstaff-name'); if (c) { c.focus(); bsCnStaffUpdate(id, c); } }
+  } else if (sel.value === BS_PAYEE_K401) {
+    hideAll();
+    if (kwrap) { kwrap.style.display = ''; if (!_bsIsK401(_bx0 && _bx0.payee)) _bsK401Set(id, []); const c = kwrap.querySelector('.bs-bx-k401-new'); if (c) c.focus(); }
   } else if (_bsIsLoanSentinel(sel.value)) {
     hideAll();
     if (lwrap) { lwrap.style.display = ''; const c = lwrap.querySelector('.bs-bx-loan-co'); if (c) { c.focus(); bsLoanUpdate(id, c); } }
@@ -731,6 +793,8 @@ function bsUpdateBoxSections(id) {
   if (clw) clw.style.display = kind === 'collect' ? '' : 'none';
   const cnw = item.querySelector('.bs-cnstaff-wrap');
   if (cnw) cnw.style.display = kind === 'cnstaff' ? '' : 'none';
+  const k4w = item.querySelector('.bs-k401-wrap');
+  if (k4w) k4w.style.display = kind === 'k401' ? '' : 'none';
   const lnw = item.querySelector('.bs-loan-wrap');
   if (lnw) lnw.style.display = kind === 'loan' ? '' : 'none';
   if (ofw) ofw.style.display = kind === 'office' ? '' : 'none';
@@ -799,6 +863,8 @@ function _bsNoteMissing(box) {
   } else if (kind === 'pallet' || kind === 'unload' || kind === 'employee') {
     if (!String(box.invoice_number || '').trim()) missing.push(kind === 'pallet' ? '账单号' : '发票号');
     if (!String(box.period_start || '').trim() || !String(box.period_end || '').trim()) missing.push('账期');
+  } else if (kind === 'k401') {
+    if (!_bsK401Parse(box.payee).length) missing.push('人名');
   } else if (kind === 'bankfee' || kind === 'office' || kind === 'compfee' || kind === 'meal' || kind === 'acct' || kind === 'personal') {
     if (!String(box.purpose || '').trim()) missing.push('用途');
   }
@@ -1929,7 +1995,7 @@ function _bsRenderBoxPanel() {
       </div>
       ${_bsLinksHtml(box)}
       <div class="bs-date-err" style="color:#dc2626;font-size:.72rem;margin:-.1rem 0 .3rem;min-height:0"></div>
-      <select class="bs-bx-payee" onchange="bsPayeeSelChange(${box.id},this)" style="width:100%;padding:.32rem .4rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.82rem;margin-bottom:.35rem;background:#fff">${_bsPayeeOptions(_bsIsEmp(box.payee) ? BS_PAYEE_EMP : (_bsIsPallet(box.payee) ? BS_PAYEE_PALLET : (_bsIsCheck(box.payee) ? (_bsCheckParse(box.payee).type === 'wd' ? BS_PAYEE_CHECK_WD : BS_PAYEE_CHECK_DEP) : (_bsIsTruck(box.payee) ? BS_PAYEE_TRUCK : (_bsIsInternal(box.payee) ? BS_PAYEE_INTERNAL : (_bsIsUnload(box.payee) ? BS_PAYEE_UNLOAD : (_bsIsRent(box.payee) ? BS_PAYEE_RENT : (_bsIsInsur(box.payee) ? BS_PAYEE_INSUR : (_bsIsFx(box.payee) ? BS_PAYEE_FX : (_bsIsWhdep(box.payee) ? BS_PAYEE_WHDEP : (_bsIsReferral(box.payee) ? BS_PAYEE_REFERRAL : (_bsIsWageBonus(box.payee) ? BS_PAYEE_WAGEBONUS : (_bsIsCollect(box.payee) ? BS_PAYEE_COLLECT : (_bsIsCnStaff(box.payee) ? BS_PAYEE_CNSTAFF : (_bsIsLoan(box.payee) ? _bsLoanSentinel(box.payee) : (box.payee || ''))))))))))))))), box.direction)}</select>
+      <select class="bs-bx-payee" onchange="bsPayeeSelChange(${box.id},this)" style="width:100%;padding:.32rem .4rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.82rem;margin-bottom:.35rem;background:#fff">${_bsPayeeOptions(_bsIsEmp(box.payee) ? BS_PAYEE_EMP : (_bsIsPallet(box.payee) ? BS_PAYEE_PALLET : (_bsIsCheck(box.payee) ? (_bsCheckParse(box.payee).type === 'wd' ? BS_PAYEE_CHECK_WD : BS_PAYEE_CHECK_DEP) : (_bsIsTruck(box.payee) ? BS_PAYEE_TRUCK : (_bsIsInternal(box.payee) ? BS_PAYEE_INTERNAL : (_bsIsUnload(box.payee) ? BS_PAYEE_UNLOAD : (_bsIsRent(box.payee) ? BS_PAYEE_RENT : (_bsIsInsur(box.payee) ? BS_PAYEE_INSUR : (_bsIsFx(box.payee) ? BS_PAYEE_FX : (_bsIsWhdep(box.payee) ? BS_PAYEE_WHDEP : (_bsIsReferral(box.payee) ? BS_PAYEE_REFERRAL : (_bsIsWageBonus(box.payee) ? BS_PAYEE_WAGEBONUS : (_bsIsCollect(box.payee) ? BS_PAYEE_COLLECT : (_bsIsCnStaff(box.payee) ? BS_PAYEE_CNSTAFF : (_bsIsK401(box.payee) ? BS_PAYEE_K401 : (_bsIsLoan(box.payee) ? _bsLoanSentinel(box.payee) : (box.payee || '')))))))))))))))), box.direction)}</select>
       <div class="bs-pallet-wrap" style="display:${_bsIsPallet(box.payee) ? '' : 'none'};background:#fefce8;border:1px dashed #fde68a;border-radius:6px;padding:.4rem;margin-bottom:.35rem">
         <div class="bs-pallet-label" style="font-size:.72rem;color:#92400e;margin-bottom:.25rem">${box.direction === 'in' ? '选择客户（木板卖给谁）' : '选择供应商（木板从谁那买）'}</div>
         <select class="bs-bx-pallet-cust" onchange="bsPalletUpdate(${box.id},this)" style="width:100%;padding:.3rem .4rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.82rem;background:#fff">${_bsPalletCustOptions(_bsPalletParse(box.payee), box.direction)}</select>
@@ -1985,6 +2051,14 @@ function _bsRenderBoxPanel() {
         <select class="bs-bx-cnstaff-name" onchange="bsCnStaffUpdate(${box.id},this)" style="width:100%;padding:.3rem .4rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.82rem;margin-bottom:.3rem;background:#fff">${_bsCnStaffNameOptions(_bsCnStaffParse(box.payee))}</select>
         <div style="font-size:.7rem;color:var(--gray-500);margin-bottom:.15rem">员工名单（会计可以自己加人 / 删人）</div>
         <div class="bs-cnstaff-list">${_bsCnStaffListHtml(box.id)}</div>
+      </div>
+      <div class="bs-k401-wrap" style="display:${_bsIsK401(box.payee) ? '' : 'none'};background:#eef2ff;border:1px dashed #c7d2fe;border-radius:6px;padding:.4rem;margin-bottom:.35rem">
+        <div style="font-size:.72rem;color:#4338ca;margin-bottom:.25rem">401K 是谁的（可以勾几个人；加过的名字会一直保留，下次直接勾）</div>
+        <div class="bs-k401-list">${_bsK401ListHtml(box)}</div>
+        <div style="display:flex;gap:.3rem">
+          <input type="text" class="bs-bx-k401-new" placeholder="新名字（多个用逗号隔开）" onkeydown="if(event.key==='Enter'&&!event.isComposing){event.preventDefault();bsK401Add(${box.id})}" style="flex:1;min-width:0;box-sizing:border-box;padding:.3rem .4rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.82rem;background:#fff">
+          <button type="button" onclick="bsK401Add(${box.id})" style="flex:0 0 auto;border:1px solid #6366f1;background:#6366f1;color:#fff;border-radius:6px;font-size:.78rem;padding:.2rem .7rem;cursor:pointer">＋ 添加</button>
+        </div>
       </div>
       <div class="bs-loan-wrap" style="display:${_bsIsLoan(box.payee) ? '' : 'none'};background:#f0fdf4;border:1px dashed #bbf7d0;border-radius:6px;padding:.4rem;margin-bottom:.35rem">
         <div style="font-size:.72rem;color:#15803d;margin-bottom:.25rem">公司可选（也可以不选），再填人名</div>

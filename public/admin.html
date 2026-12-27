@@ -49555,6 +49555,10 @@ function _bsPayeeDisplay(payee) {
     const n = p.slice('国内员工:'.length);
     return '🇨🇳 国内员工工资' + (n ? ' · ' + n : '');
   }
+  if (p.indexOf('401K:') === 0) { // 在银行页 (bank-ann.js) 标注的, 这里只显示
+    const n = p.slice(5);
+    return '🏦 401K' + (n ? ' · ' + n : '');
+  }
   if (_bsIsLoan(p)) {
     const s = _bsLoanSentinel(p), l = _bsLoanParse(p);
     return (s === BS_PAYEE_LOAN ? '💵 借款' : s === BS_PAYEE_REPAY ? '🔄 还款' : '🔄 借款还款') + ((l.co || l.name) ? ' · ' + [l.co, l.name].filter(Boolean).join(' · ') : '');
@@ -49602,6 +49606,8 @@ function _bsNoteSatisfied(box) {
   if (kind === 'collect' && _bsCollectParse(box.payee)) return true;
   // 国内员工工资: a chosen employee already describes the transaction.
   if (kind === 'cnstaff' && _bsCnStaffParse(box.payee)) return true;
+  // 401K: at least one person's name filled in.
+  if (kind === 'k401' && String(box.payee).slice(5).trim()) return true;
   if (kind === 'loan' && _bsLoanParse(box.payee).name) return true;
   // Bank fee type / office-expense / meal-expense / accounting-fee category / personal category chosen.
   if ((kind === 'bankfee' || kind === 'office' || kind === 'compfee' || kind === 'meal' || kind === 'acct' || kind === 'personal') && String(box.purpose || '').trim()) return true;
@@ -50714,6 +50720,7 @@ function _bsPayeeKind(box) {
   if (_bsIsWageBonus(p)) return 'wagebonus';
   if (_bsIsCollect(p)) return 'collect';
   if (_bsIsCnStaff(p)) return 'cnstaff';
+  if (p.indexOf('401K:') === 0) return 'k401';
   if (_bsIsLoan(p)) return 'loan';
   if (BS_PAYEE_PEOPLE.includes(p)) return 'personal';
   if (p && p !== BS_PAYEE_CLAIM && p !== BS_PAYEE_CC && p !== BS_PAYEE_CC_BINTIQUE && p !== BS_PAYEE_CASH && p !== BS_PAYEE_CASH_DEP && p !== BS_PAYEE_LAWSUIT && p !== BS_PAYEE_LAWYER && p !== BS_PAYEE_NA && p !== BS_PAYEE_PAP && p !== BS_PAYEE_PAW && p !== BS_PAYEE_BINTIQUE && p !== BS_PAYEE_DREAMHORSE && p !== BS_PAYEE_DREAMHORSE_IN && p !== BS_PAYEE_RETURNED && p !== BS_PAYEE_TEST) return 'company';
