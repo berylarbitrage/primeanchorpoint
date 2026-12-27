@@ -40057,6 +40057,7 @@ app.get('/api/plaid/ann-options', requireAdmin, requireRole('admin', 'cs', 'acco
       warehouses: db.prepare('SELECT name FROM job_sites WHERE active=1 ORDER BY name').all().map(r => r.name).filter(Boolean),
       referrers: db.prepare('SELECT name FROM referrers ORDER BY name').all().map(r => r.name).filter(Boolean),
       cn_staff: _cnStaffList(),
+      k401_names: _k401Names(),
     });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -40106,6 +40107,29 @@ app.post('/api/plaid/ann-options/cn-staff', requireAdmin, requireRole('admin', '
     if (names.length > 200) return res.status(400).json({ error: '名单太长' });
     db.prepare(`INSERT INTO app_settings (key, value) VALUES ('cn_staff', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(JSON.stringify(names));
     res.json({ ok: true, cn_staff: names });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 401K 人名名单 (标注「🏦 401K」用): 存 app_settings.k401_names (JSON 数组)。
+// 只收 { add: [...] } / { remove: '...' }, 不整份覆盖, 几个人同时加不会互相冲掉。
+function _k401Names() {
+  try {
+    const row = db.prepare("SELECT value FROM app_settings WHERE key='k401_names'").get();
+    const a = JSON.parse((row && row.value) || '[]');
+    return Array.isArray(a) ? a.map(String).filter(Boolean) : [];
+  } catch (e) { return []; }
+}
+app.post('/api/plaid/ann-options/k401-names', requireAdmin, requireRole('admin', 'cs', 'accounting'), (req, res) => {
+  try {
+    const b = req.body || {};
+    let names = _k401Names();
+    if (b.remove) names = names.filter(n => n !== String(b.remove));
+    (Array.isArray(b.add) ? b.add : []).forEach(n => {
+      const v = String(n == null ? '' : n).trim().slice(0, 60);
+      if (v && !names.some(x => x.toLowerCase() === v.toLowerCase())) names.push(v);
+    });
+    if (names.length > 500) return res.status(400).json({ error: '名单太长' });
+    db.prepare(`INSERT INTO app_settings (key, value) VALUES ('k401_names', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(JSON.stringify(names));
+    res.json({ ok: true, k401_names: names });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -40735,7 +40759,7 @@ app.put('/api/plaid/annotations/:id', requireAdmin, requireRole('admin', 'cs', '
       has('txn_date') ? String(b.txn_date || '').slice(0, 40) : row.txn_date,
       // note / invoice_number 是各条明细拼起来的, 条数多就长, 上限要跟得上 ANN_ITEMS_MAX
       has('note') ? String(b.note || '').slice(0, 200000) : row.note,
-      has('payee') ? String(b.payee || '').slice(0, 120) : row.payee,
+      has('payee') ? String(b.payee || '').slice(0, 2000) : row.payee, // 401K / 员工 可以写很多人名
       (!isCs && has('direction')) ? (b.direction === 'in' ? 'in' : 'out') : row.direction,
       has('purpose') ? String(b.purpose || '').slice(0, 80) : row.purpose,
       has('invoice_number') ? String(b.invoice_number || '').slice(0, 41000) : row.invoice_number,
@@ -44901,6 +44925,7 @@ function _bsPayeeDisplaySrv(payee) {
   if (p.indexOf('发工资奖励:') === 0) { const n = p.slice('发工资奖励:'.length); return '发工资奖励' + (n ? ' · ' + n : ''); }
   if (p.indexOf('代收:') === 0) { const n = p.slice('代收:'.length); return '帮别人代收' + (n ? ' · ' + n : ''); }
   if (p.indexOf('国内员工:') === 0) { const n = p.slice('国内员工:'.length); return '国内员工工资' + (n ? ' · ' + n : ''); }
+  if (p.indexOf('401K:') === 0) { const n = p.slice(5); return '401K' + (n ? ' · ' + n : ''); }
   if (p.indexOf('借款:') === 0 || p.indexOf('还款:') === 0) { const lbl = p.slice(0, 2), rest = p.slice(3), i = rest.indexOf('|'); const co = i < 0 ? '' : rest.slice(0, i); const nm = i < 0 ? rest : rest.slice(i + 1); const v = [co, nm].filter(Boolean).join(' · '); return lbl + (v ? ' · ' + v : ''); }
   if (p.indexOf('借款还款:') === 0) { const rest = p.slice('借款还款:'.length), i = rest.indexOf('|'); const co = i < 0 ? '' : rest.slice(0, i); const nm = i < 0 ? rest : rest.slice(i + 1); const v = [co, nm].filter(Boolean).join(' · '); return '借款还款' + (v ? ' · ' + v : ''); }
   return p;
