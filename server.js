@@ -25713,6 +25713,7 @@ app.get('/api/admin/invoices', requireAdmin, (req, res) => {
       // a number found here belongs to the record that actually holds it.
       const citems = Array.isArray(p.container_items) ? p.container_items : [];
       r.container_nos = [...new Set(citems.map(c => String(c.container_no || '').trim().toUpperCase()).filter(Boolean))];
+      r.container_rows = citems.length; // 发票上的柜子行数（「行数」列用，不去重）
       r.invoice_mode = p.invoice_mode === 'container' ? 'container' : 'hourly';
       // 工人/分包商名字 + 每人的行明细（工时/工资底价/账单价），让列表搜索
       // 能按人名找到账单，并直接显示这个人在每张账单里的金额。
@@ -40676,6 +40677,18 @@ app.post('/api/plaid/annotations', requireAdmin, requireRole('admin', 'cs', 'acc
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// 一笔交易的发票 / 备注 (取现金明细) 最多几条。超过直接报错, 不能悄悄截掉 ——
+// 以前只留前 30 条还回「已保存」, 退出再进来后面加的就没了。
+const ANN_ITEMS_MAX = 500;
+function annItemsTooMany(b) {
+  for (const k of ['inv_items', 'note_items']) {
+    let arr = b[k];
+    if (typeof arr === 'string') { try { arr = JSON.parse(arr); } catch (e) { continue; } }
+    if (Array.isArray(arr) && arr.length > ANN_ITEMS_MAX) return `最多 ${ANN_ITEMS_MAX} 条，现在有 ${arr.length} 条，没有保存`;
+  }
+  return '';
+}
+
 // 修改一条交易标注 (admin 与客服共用; 客服的每次修改都会把标注置为「待审核」)。
 // 金额与收支方向跟着银行交易, 客服不可改; 管理员的方向纠正走 direction 字段。
 app.put('/api/plaid/annotations/:id', requireAdmin, requireRole('admin', 'cs', 'accounting'), (req, res) => {
@@ -40685,11 +40698,13 @@ app.put('/api/plaid/annotations/:id', requireAdmin, requireRole('admin', 'cs', '
     if (!row) return res.status(404).json({ error: 'not found' });
     const b = req.body || {};
     const has = k => Object.prototype.hasOwnProperty.call(b, k);
+    const tooMany = annItemsTooMany(b);
+    if (tooMany) return res.status(400).json({ error: tooMany });
     let invItemsVal = row.inv_items;
     if (has('inv_items')) {
       try {
         const arr = typeof b.inv_items === 'string' ? JSON.parse(b.inv_items) : b.inv_items;
-        invItemsVal = JSON.stringify((Array.isArray(arr) ? arr : []).slice(0, 30).map(x => ({
+        invItemsVal = JSON.stringify((Array.isArray(arr) ? arr : []).map(x => ({
           inv: String((x && x.inv) || '').slice(0, 80), ps: String((x && x.ps) || '').slice(0, 40),
           pe: String((x && x.pe) || '').slice(0, 40), amt: String((x && x.amt) || '').slice(0, 20),
           // 员工工资: 这张发票归哪家公司 / 算谁的工资
@@ -40702,7 +40717,7 @@ app.put('/api/plaid/annotations/:id', requireAdmin, requireRole('admin', 'cs', '
     if (has('note_items')) {
       try {
         const arr = typeof b.note_items === 'string' ? JSON.parse(b.note_items) : b.note_items;
-        noteItemsVal = JSON.stringify((Array.isArray(arr) ? arr : []).slice(0, 30).map(x => ({
+        noteItemsVal = JSON.stringify((Array.isArray(arr) ? arr : []).map(x => ({
           t: String((x && x.t) || '').slice(0, 200), amt: String((x && x.amt) || '').slice(0, 20),
           // 取现金: 每笔可带 公司 / 员工姓名 / Invoice / 账期 / 柜号 (没填就不存)
           ...Object.fromEntries([['kind', 12], ['co', 120], ['who', 200], ['inv', 80], ['ps', 20], ['pe', 20], ['ctr', 60]]
@@ -40718,11 +40733,12 @@ app.put('/api/plaid/annotations/:id', requireAdmin, requireRole('admin', 'cs', '
         ann_status=?, ann_by=?, updated_at=CURRENT_TIMESTAMP
       WHERE id=?`).run(
       has('txn_date') ? String(b.txn_date || '').slice(0, 40) : row.txn_date,
-      has('note') ? String(b.note || '').slice(0, 1000) : row.note,
+      // note / invoice_number 是各条明细拼起来的, 条数多就长, 上限要跟得上 ANN_ITEMS_MAX
+      has('note') ? String(b.note || '').slice(0, 200000) : row.note,
       has('payee') ? String(b.payee || '').slice(0, 120) : row.payee,
       (!isCs && has('direction')) ? (b.direction === 'in' ? 'in' : 'out') : row.direction,
       has('purpose') ? String(b.purpose || '').slice(0, 80) : row.purpose,
-      has('invoice_number') ? String(b.invoice_number || '').slice(0, 400) : row.invoice_number,
+      has('invoice_number') ? String(b.invoice_number || '').slice(0, 41000) : row.invoice_number,
       has('period_start') ? String(b.period_start || '').slice(0, 40) : row.period_start,
       has('period_end') ? String(b.period_end || '').slice(0, 40) : row.period_end,
       has('pay_portion') ? String(b.pay_portion || '').slice(0, 20) : row.pay_portion,
@@ -44755,12 +44771,14 @@ app.put('/api/admin/bank-statements/:id/boxes/:txnId', requireAdmin, blockManage
     const b = req.body || {};
     const clamp01 = v => Math.max(0, Math.min(1, parseFloat(v) || 0));
     const has = k => Object.prototype.hasOwnProperty.call(b, k);
+    const tooMany = annItemsTooMany(b);
+    if (tooMany) return res.status(400).json({ error: tooMany });
     let invItemsVal = row.inv_items;
     if (has('inv_items')) {
-      // Validate: must be a JSON array of {inv, ps, pe, amt}; cap the size.
+      // Validate: must be a JSON array of {inv, ps, pe, amt}; size checked above.
       try {
         const arr = typeof b.inv_items === 'string' ? JSON.parse(b.inv_items) : b.inv_items;
-        invItemsVal = JSON.stringify((Array.isArray(arr) ? arr : []).slice(0, 30).map(x => ({
+        invItemsVal = JSON.stringify((Array.isArray(arr) ? arr : []).map(x => ({
           inv: String((x && x.inv) || '').slice(0, 80),
           ps: String((x && x.ps) || '').slice(0, 40),
           pe: String((x && x.pe) || '').slice(0, 40),
@@ -44784,7 +44802,7 @@ app.put('/api/admin/bank-statements/:id/boxes/:txnId', requireAdmin, blockManage
         has('payee') ? String(b.payee || '').slice(0, 120) : row.payee,
         has('direction') ? (b.direction === 'in' ? 'in' : 'out') : row.direction,
         has('purpose') ? String(b.purpose || '').slice(0, 80) : row.purpose,
-        has('invoice_number') ? String(b.invoice_number || '').slice(0, 400) : row.invoice_number,
+        has('invoice_number') ? String(b.invoice_number || '').slice(0, 41000) : row.invoice_number,
         has('period_start') ? String(b.period_start || '').slice(0, 40) : row.period_start,
         has('period_end') ? String(b.period_end || '').slice(0, 40) : row.period_end,
         has('pay_portion') ? String(b.pay_portion || '').slice(0, 20) : row.pay_portion,
