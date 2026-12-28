@@ -49555,6 +49555,10 @@ function _bsPayeeDisplay(payee) {
     const n = p.slice('国内员工:'.length);
     return '🇨🇳 国内员工工资' + (n ? ' · ' + n : '');
   }
+  if (p.indexOf('弃货:') === 0) { // 在银行页 (bank-ann.js) 标注的, 这里只显示
+    const n = p.slice(3);
+    return '📦 Bintique 弃货' + (n ? ' · ' + n : '');
+  }
   if (p.indexOf('401K:') === 0) { // 在银行页 (bank-ann.js) 标注的, 这里只显示
     const n = p.slice(5);
     return '🏦 401K' + (n ? ' · ' + n : '');

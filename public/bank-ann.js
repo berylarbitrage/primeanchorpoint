@@ -49,6 +49,9 @@ const BS_PAYEE_PALLET = '__pallet__';
 const BS_PALLET_PREFIX = '木板钱:';
 const BS_PALLET_CUSTOMERS_IN = ['48', 'All MATERIALS MATTER', 'Cargowill', 'DV Fulfillment LLC', 'Efulfillus', 'GA Golden Archs', 'Jason', 'KC pallet', 'Nexware', 'RYKM LLC', 'SLM GROUP', 'Speed C CHB', 'Tolead', 'Wecharmer', '派速捷', '现金自提神秘人'];
 const BS_PALLET_SUPPLIERS_OUT = ['631', 'All MATERIALS MATTER', 'GOFO', 'GOFO-SELF', 'M & S Pallet Solutions'];
+// Bintique 弃货: 勾清货账单 (liquidation.bintique.com), 客户 / 供应商跟着账单走; 存成 '弃货:<客户>'
+const BS_PAYEE_LIQ = '__liq__';
+const BS_LIQ_PREFIX = '弃货:';
 const BS_PAYEE_CHECK_DEP = '__checkdep__';
 const BS_PAYEE_CHECK_WD = '__checkwd__';
 const BS_CHECK_DEP_PREFIX = '存支票:';
@@ -170,6 +173,7 @@ function _bsPayeeDisplay(payee) {
     return '👷 ' + [co, nm].filter(Boolean).join(' · ');
   }
   if (p.indexOf('木板钱:') === 0) { const cust = p.slice('木板钱:'.length); return '🪵 木板钱' + (cust ? ' · ' + cust : ''); }
+  if (_bsIsLiq(p)) { const c = p.slice(BS_LIQ_PREFIX.length); return '📦 Bintique 弃货' + (c ? ' · ' + c : ''); }
   if (p.indexOf('存支票:') === 0 || p.indexOf('取支票:') === 0) {
     const dep = p.indexOf('存支票:') === 0;
     const names = p.slice(4).split('|').filter(Boolean);
@@ -212,6 +216,7 @@ function _bsNoteSatisfied(box) {
   if (kind === 'pallet' && _bsPalletParse(box.payee)
     && String(box.invoice_number || '').trim()
     && String(box.period_start || '').trim() && String(box.period_end || '').trim()) return true;
+  if (kind === 'liq' && String(box.invoice_number || '').trim()) return true;
   if (kind === 'check' && _bsCheckParse(box.payee).names.length) return true;
   if (kind === 'truck' && _bsTruckParse(box.payee)) return true;
   if (kind === 'internal' && _bsInternalParse(box.payee)) return true;
@@ -246,6 +251,7 @@ function _bsPayeeKind(box) {
   if (p === BS_PAYEE_WAGERETURN) return 'wagereturn';
   if (_bsIsEmp(p)) return 'employee';
   if (_bsIsPallet(p)) return 'pallet';
+  if (_bsIsLiq(p)) return 'liq';
   if (_bsIsCheck(p)) return 'check';
   if (_bsIsTruck(p)) return 'truck';
   if (_bsIsInternal(p)) return 'internal';
@@ -266,7 +272,7 @@ function _bsPayeeKind(box) {
 }
 function _bsWantsInvoice(box) {
   const k = _bsPayeeKind(box);
-  return k === 'employee' || k === 'unload' || k === 'pallet' || k === 'wagereturn' || k === 'truck' || (k === 'company' && box.direction === 'in');
+  return k === 'employee' || k === 'unload' || k === 'pallet' || k === 'liq' || k === 'wagereturn' || k === 'truck' || (k === 'company' && box.direction === 'in');
 }
 function _bsHasInvoiceInfo(box) {
   return !!(String(box.invoice_number || '').trim() && String(box.period_start || '').trim() && String(box.period_end || '').trim());
@@ -303,6 +309,7 @@ function _bsPayeeOptionDefs(direction) {
     { v: BS_PAYEE_CNSTAFF, t: '🇨🇳 国内员工工资（选员工）', d: 'out' },
     { v: BS_PAYEE_K401, t: '🏦 401K（选人名）', d: 'both' },
     { v: BS_PAYEE_PALLET, t: direction === 'in' ? '🪵 木板钱（选客户）' : '🪵 木板钱（选供应商）', d: 'both' },
+    { v: BS_PAYEE_LIQ, t: '📦 Bintique 弃货（选清货账单）', d: 'both' },
     { v: BS_PAYEE_UNLOAD, t: '📦 卸柜费用 · 支付卸柜账单（选公司）', d: 'out' },
     { v: BS_PAYEE_BANKFEE, t: '🏦 银行费用', d: 'out' },
     { v: BS_PAYEE_OFFICE, t: '🧾 公司办公费用（选分类）', d: 'out' },
@@ -384,6 +391,7 @@ function _bsPalletCustOptions(current, direction) {
   return parts.join('');
 }
 function bsPalletUpdate(id, el) { bsUpdateBoxField(id, 'payee', _bsPalletJoin(el.value)); bsUpdateBoxSections(id); }
+function _bsIsLiq(payee) { return typeof payee === 'string' && payee.indexOf(BS_LIQ_PREFIX) === 0; }
 function _bsIsTruck(payee) { return typeof payee === 'string' && payee.indexOf(BS_TRUCK_PREFIX) === 0; }
 function _bsTruckParse(payee) { return _bsIsTruck(payee) ? payee.slice(BS_TRUCK_PREFIX.length) : ''; }
 function _bsTruckJoin(co) { return BS_TRUCK_PREFIX + (co || ''); }
@@ -670,6 +678,7 @@ function bsPayeeSelChange(id, sel) {
   const _bx0 = _bsBoxList.find(b => b.id === id);
   const wasEmp = !!(_bx0 && _bsIsEmp(_bx0.payee));
   const wasRepay = _bsIsRepay(_bx0);
+  const wasLiq = !!(_bx0 && _bsIsLiq(_bx0.payee));
   const wrap = item.querySelector('.bs-emp-wrap');
   const pwrap = item.querySelector('.bs-pallet-wrap');
   const cwrap = item.querySelector('.bs-check-wrap');
@@ -694,6 +703,9 @@ function bsPayeeSelChange(id, sel) {
   } else if (sel.value === BS_PAYEE_PALLET) {
     hideAll();
     if (pwrap) { pwrap.style.display = ''; const c = pwrap.querySelector('.bs-bx-pallet-cust'); if (c) { c.focus(); bsPalletUpdate(id, c); } }
+  } else if (sel.value === BS_PAYEE_LIQ) {
+    hideAll();
+    if (!wasLiq) bsUpdateBoxField(id, 'payee', BS_LIQ_PREFIX);
   } else if (sel.value === BS_PAYEE_TRUCK) {
     hideAll();
     if (twrap) { twrap.style.display = ''; const c = twrap.querySelector('.bs-bx-truck-co'); if (c) { c.focus(); bsTruckUpdate(id, c); } }
@@ -750,7 +762,7 @@ function bsPayeeSelChange(id, sel) {
   }
   bsUpdateBoxSections(id);
   const _bx1 = _bsBoxList.find(b => b.id === id);
-  if (_bx1 && (wasEmp !== _bsIsEmp(_bx1.payee) || wasRepay !== _bsIsRepay(_bx1))) _bsRenderBoxPanel();
+  if (_bx1 && (wasEmp !== _bsIsEmp(_bx1.payee) || wasRepay !== _bsIsRepay(_bx1) || wasLiq !== _bsIsLiq(_bx1.payee))) _bsRenderBoxPanel();
 }
 function bsUpdateBoxSections(id) {
   const box = _bsBoxList.find(b => b.id === id);
@@ -866,6 +878,8 @@ function _bsNoteMissing(box) {
   } else if (kind === 'pallet' || kind === 'unload' || kind === 'employee') {
     if (!String(box.invoice_number || '').trim()) missing.push(kind === 'pallet' ? '账单号' : '发票号');
     if (!String(box.period_start || '').trim() || !String(box.period_end || '').trim()) missing.push('账期');
+  } else if (kind === 'liq') {
+    if (!String(box.invoice_number || '').trim()) missing.push('清货账单');
   } else if (kind === 'k401') {
     if (!_bsK401Parse(box.payee).length) missing.push('人名');
   } else if (kind === 'bankfee' || kind === 'office' || kind === 'compfee' || kind === 'meal' || kind === 'acct' || kind === 'personal') {
@@ -1399,6 +1413,66 @@ function _bsEmpBlocksHtml(box) {
     + `<button type="button" onclick="bsEmpBlockAdd(${box.id})" style="font-size:.74rem;padding:.2rem .6rem;border:1px dashed #059669;background:#f0fdf4;color:#047857;border-radius:6px;cursor:pointer;font-weight:600">＋ 新加一个公司（和它的发票）</button>`
     + `<div class="bs-ann-check" style="font-size:.72rem;line-height:1.55;margin-top:.35rem"></div>`;
 }
+// ── 📦 Bintique 弃货: 列出清货账单直接勾, 不用手输发票号 ──
+// 收入列销售发票、支出列采购发票。勾上 = 存进 inv_items (co = 客户), 清货账单页签按发票号认这笔收付款
+let _bsLiqBills = null, _bsLiqErr = '', _bsLiqAt = 0, _bsLiqP = null;
+function _bsLiqLoad() {
+  if (_bsLiqP || (_bsLiqBills && Date.now() - _bsLiqAt < 60 * 1000)) return;
+  _bsLiqP = annApi('/plaid/liquidation-bills?fresh=1').then(r => {
+    _bsLiqBills = (r && r.rows) || [];
+    _bsLiqErr = !r.configured ? '还没接通 Liquidation' : (r.sync_error || '');
+  }).catch(e => { _bsLiqBills = _bsLiqBills || []; _bsLiqErr = (e && e.message) || '加载失败'; }).then(() => {
+    _bsLiqAt = Date.now(); _bsLiqP = null;
+    const box = _bsBoxList.find(b => b.id === _annOpenId);
+    const el = document.querySelector('#annBody .bs-liq-list');
+    if (box && el) el.innerHTML = _bsLiqListHtml(box);
+  });
+}
+function bsLiqReload() { _bsLiqAt = 0; _bsLiqLoad(); }
+function _bsLiqItems(box) { return _bsInvItems(box).filter(it => it.inv.trim()); }
+function _bsLiqListHtml(box) {
+  const key = s => String(s || '').trim().toUpperCase();
+  const items = _bsLiqItems(box), picked = new Set(items.map(it => key(it.inv)));
+  const all = _bsLiqBills || [];
+  const rows = all.filter(r => r.direction === (box.direction === 'in' ? 'in' : 'out'));
+  // 已经勾过、但列表里没有的 (那边关了显示 / 换类型前手填的号) 照样列出来, 可以取消
+  const shown = new Set(rows.map(r => key(r.invoice_number)));
+  const extra = items.filter(it => !shown.has(key(it.inv))).map(it => ({ invoice_number: it.inv.trim(), customer: it.co, amount: parseFloat(it.amt) || 0, date: '', missing: !!_bsLiqBills }));
+  const line = r => {
+    const k = key(r.invoice_number), on = picked.has(k);
+    const used = _bsBoxList.filter(b => b.id !== box.id && b.direction === box.direction && _bsInvItems(b).some(it => key(it.inv) === k));
+    return `<label style="display:flex;gap:.4rem;align-items:flex-start;padding:.3rem .4rem;border:1px solid ${on ? '#059669' : 'var(--gray-200)'};border-radius:6px;background:${on ? '#ecfdf5' : '#fff'};margin-bottom:.25rem;cursor:pointer;font-size:.8rem">
+      <input type="checkbox" data-num="${esc(r.invoice_number)}"${on ? ' checked' : ''} onchange="bsLiqToggle(${box.id},this.dataset.num,this.checked)" style="margin-top:.15rem">
+      <span style="flex:1;min-width:0"><b>${esc(r.invoice_number)}</b>${r.customer ? ' · ' + esc(r.customer) : ''}
+        ${r.date ? `<span style="color:var(--gray-400);font-size:.72rem"> ${esc(r.date)}</span>` : ''}
+        ${r.missing ? '<div style="color:#dc2626;font-size:.7rem">清货账单列表里没有这张</div>' : ''}
+        ${used.length ? `<div style="color:#b45309;font-size:.7rem">已被别的交易关联：${used.map(b => `${esc(String(b.txn_date || '').slice(5) || '?')} ${money(Math.abs(Number(b.amount) || 0))}`).join('、')}</div>` : ''}</span>
+      <b style="flex:0 0 auto">${money(r.amount)}</b></label>`;
+  };
+  const err = _bsLiqErr ? `<div style="color:#b45309;font-size:.72rem;margin-bottom:.25rem">⚠️ ${esc(_bsLiqErr)}</div>` : '';
+  const empty = !_bsLiqBills ? '<div style="color:var(--gray-400);font-size:.76rem">账单加载中…</div>'
+    : !rows.length ? `<div style="color:var(--gray-500);font-size:.76rem">没有${box.direction === 'in' ? '销售' : '采购'}账单。在 Liquidation 的发票上勾「Prime 会计显示」后，点下面「刷新账单」。</div>` : '';
+  return err + extra.concat(rows).map(line).join('') + empty;
+}
+function _bsLiqHtml(box) {
+  _bsLiqLoad();
+  return `<div class="bs-liq-list" style="max-height:260px;overflow:auto">${_bsLiqListHtml(box)}</div>`
+    + `<button type="button" onclick="bsLiqReload()" style="font-size:.72rem;padding:.15rem .5rem;border:1px dashed #059669;background:#f0fdf4;color:#047857;border-radius:6px;cursor:pointer;margin-top:.2rem">🔄 刷新账单</button>`
+    + `<div class="bs-ann-check" style="font-size:.72rem;line-height:1.55;margin-top:.35rem"></div>`;
+}
+function bsLiqToggle(boxId, num, on) {
+  const box = _bsBoxList.find(b => b.id === boxId); if (!box) return;
+  const key = s => String(s || '').trim().toUpperCase();
+  const items = _bsLiqItems(box).filter(it => key(it.inv) !== key(num));
+  const r = (_bsLiqBills || []).find(x => key(x.invoice_number) === key(num));
+  if (on) items.push({ inv: num, ps: '', pe: '', amt: r && r.amount ? r.amount.toFixed(2) : '', co: (r && r.customer) || '', who: '' });
+  _bsInvItemsSave(box, items);
+  const payee = BS_LIQ_PREFIX + [...new Set(items.map(it => it.co).filter(Boolean))].join('、');
+  if (payee !== box.payee) bsUpdateBoxField(boxId, 'payee', payee);
+  const el = document.querySelector(`.bs-box-item[data-id="${boxId}"] .bs-liq-list`);
+  if (el) el.innerHTML = _bsLiqListHtml(box);
+  bsRefreshNoteState(boxId);
+}
 // 一张发票的输入行 (发票号 / 账期 / 金额); showNo = 标 #序号, canDel = 带 ✕
 function _bsInvRowHtml(box, it, i, showNo, canDel) {
   const isTruck = _bsPayeeKind(box) === 'truck';
@@ -1420,6 +1494,7 @@ function _bsInvRowHtml(box, it, i, showNo, canDel) {
 }
 function _bsInvItemsHtml(box) {
   if (_bsPayeeKind(box) === 'employee' && _bsIsEmp(box.payee)) return _bsEmpBlocksHtml(box);
+  if (_bsPayeeKind(box) === 'liq') return _bsLiqHtml(box);
   const items = _bsInvItems(box);
   const many = items.length > 1;
   if (_bsPayeeKind(box) === 'truck') _bsTruckInvsLoad();
@@ -1444,6 +1519,7 @@ function _bsAnnCheckMode(box) {
   const k = _bsPayeeKind(box);
   if (k === 'company' && box.direction === 'in') return 'full';
   if (k === 'pallet') return 'full'; // 木板钱: 发票号去 Bintique 账单里核对 (号码/账期/金额/公司)
+  if (k === 'liq') return 'full'; // Bintique 弃货: 勾的清货账单, 核对金额
   if (k === 'truck') return 'full'; // 卡车费: 关联卡车单 (卡车费用页签), 核对 公司/账期/金额 + 有没有被别的交易付过
   if (k === 'employee') return 'exist';
   if (k === 'wagereturn') return 'exist'; // 员工工资退回款: 核对系统里有没有这张发票、账期对不对
@@ -2062,7 +2138,7 @@ function _bsRenderBoxPanel() {
       </div>
       ${_bsLinksHtml(box)}
       <div class="bs-date-err" style="color:#dc2626;font-size:.72rem;margin:-.1rem 0 .3rem;min-height:0"></div>
-      <select class="bs-bx-payee" onchange="bsPayeeSelChange(${box.id},this)" style="width:100%;padding:.32rem .4rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.82rem;margin-bottom:.35rem;background:#fff">${_bsPayeeOptions(_bsIsEmp(box.payee) ? BS_PAYEE_EMP : (_bsIsPallet(box.payee) ? BS_PAYEE_PALLET : (_bsIsCheck(box.payee) ? (_bsCheckParse(box.payee).type === 'wd' ? BS_PAYEE_CHECK_WD : BS_PAYEE_CHECK_DEP) : (_bsIsTruck(box.payee) ? BS_PAYEE_TRUCK : (_bsIsInternal(box.payee) ? BS_PAYEE_INTERNAL : (_bsIsUnload(box.payee) ? BS_PAYEE_UNLOAD : (_bsIsRent(box.payee) ? BS_PAYEE_RENT : (_bsIsInsur(box.payee) ? BS_PAYEE_INSUR : (_bsIsFx(box.payee) ? BS_PAYEE_FX : (_bsIsWhdep(box.payee) ? BS_PAYEE_WHDEP : (_bsIsReferral(box.payee) ? BS_PAYEE_REFERRAL : (_bsIsWageBonus(box.payee) ? BS_PAYEE_WAGEBONUS : (_bsIsCollect(box.payee) ? BS_PAYEE_COLLECT : (_bsIsCnStaff(box.payee) ? BS_PAYEE_CNSTAFF : (_bsIsK401(box.payee) ? BS_PAYEE_K401 : (_bsIsLoan(box.payee) ? _bsLoanSentinel(box.payee) : (box.payee || '')))))))))))))))), box.direction)}</select>
+      <select class="bs-bx-payee" onchange="bsPayeeSelChange(${box.id},this)" style="width:100%;padding:.32rem .4rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.82rem;margin-bottom:.35rem;background:#fff">${_bsPayeeOptions(_bsIsEmp(box.payee) ? BS_PAYEE_EMP : (_bsIsPallet(box.payee) ? BS_PAYEE_PALLET : _bsIsLiq(box.payee) ? BS_PAYEE_LIQ : (_bsIsCheck(box.payee) ? (_bsCheckParse(box.payee).type === 'wd' ? BS_PAYEE_CHECK_WD : BS_PAYEE_CHECK_DEP) : (_bsIsTruck(box.payee) ? BS_PAYEE_TRUCK : (_bsIsInternal(box.payee) ? BS_PAYEE_INTERNAL : (_bsIsUnload(box.payee) ? BS_PAYEE_UNLOAD : (_bsIsRent(box.payee) ? BS_PAYEE_RENT : (_bsIsInsur(box.payee) ? BS_PAYEE_INSUR : (_bsIsFx(box.payee) ? BS_PAYEE_FX : (_bsIsWhdep(box.payee) ? BS_PAYEE_WHDEP : (_bsIsReferral(box.payee) ? BS_PAYEE_REFERRAL : (_bsIsWageBonus(box.payee) ? BS_PAYEE_WAGEBONUS : (_bsIsCollect(box.payee) ? BS_PAYEE_COLLECT : (_bsIsCnStaff(box.payee) ? BS_PAYEE_CNSTAFF : (_bsIsK401(box.payee) ? BS_PAYEE_K401 : (_bsIsLoan(box.payee) ? _bsLoanSentinel(box.payee) : (box.payee || '')))))))))))))))), box.direction)}</select>
       <div class="bs-pallet-wrap" style="display:${_bsIsPallet(box.payee) ? '' : 'none'};background:#fefce8;border:1px dashed #fde68a;border-radius:6px;padding:.4rem;margin-bottom:.35rem">
         <div class="bs-pallet-label" style="font-size:.72rem;color:#92400e;margin-bottom:.25rem">${box.direction === 'in' ? '选择客户（木板卖给谁）' : '选择供应商（木板从谁那买）'}</div>
         <select class="bs-bx-pallet-cust" onchange="bsPalletUpdate(${box.id},this)" style="width:100%;padding:.3rem .4rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.82rem;background:#fff">${_bsPalletCustOptions(_bsPalletParse(box.payee), box.direction)}</select>
@@ -2158,7 +2234,7 @@ function _bsRenderBoxPanel() {
         <input type="text" class="bs-bx-cat" list="bsPersonalCatList" placeholder="换汇 / 自己工资 / 公司转账" value="${esc(_bsPayeeKind(box) === 'personal' ? (box.purpose || '') : '')}" onchange="bsUpdateBoxField(${box.id},'purpose',this.value)" style="width:100%;box-sizing:border-box;padding:.3rem .4rem;border:1px solid var(--gray-200);border-radius:6px;font-size:.82rem">
       </div>
       <div class="bs-income-wrap" style="display:${_bsWantsInvoice(box) ? '' : 'none'};background:#f0fdf4;border:1px dashed #bbf7d0;border-radius:6px;padding:.45rem .5rem;margin-bottom:.35rem">
-        <div class="bs-income-title" style="font-size:.72rem;color:#059669;margin-bottom:.3rem">${_bsIsEmp(box.payee) ? '公司 / 员工 / Invoice（每家公司下面放它的发票；给几家公司干活就加几家）' : 'Invoice / 账期'}</div>
+        <div class="bs-income-title" style="font-size:.72rem;color:#059669;margin-bottom:.3rem">${_bsIsEmp(box.payee) ? '公司 / 员工 / Invoice（每家公司下面放它的发票；给几家公司干活就加几家）' : _bsIsLiq(box.payee) ? '清货账单（勾这笔钱对应的账单，可以勾几张）' : 'Invoice / 账期'}</div>
         <div class="bs-portion-row" style="display:${_bsPayeeKind(box) === 'employee' ? '' : 'none'};margin-bottom:.3rem">
           <select class="bs-bx-portion" onchange="bsUpdateBoxField(${box.id},'pay_portion',this.value);bsRecolorPortion(this)" style="width:100%;padding:.3rem .4rem;border:1px solid ${box.pay_portion ? 'var(--gray-200)' : '#dc2626'};border-radius:6px;font-size:.82rem;${box.pay_portion ? 'background:#fff' : 'background:#fff5f5'}">
             <option value="">— 全额 / 部分（必选）—</option>
