@@ -40803,7 +40803,7 @@ app.post('/api/plaid/annotations/:id/approve', requireAdmin, requireRole('admin'
     // 「原因/备注」(可附照片) 说明差额原因才能通过审核 —— 没解释不给过。
     // 发票号本系统找不到时去 Bintique 账单里找 (木板钱的 BINV/BPINV)。
     const isTruckAnn = String(box.payee || '').indexOf('卡车费:') === 0;
-    if (box.direction === 'in' || String(box.payee || '').indexOf('木板钱') === 0 || isTruckAnn) {
+    if (box.direction === 'in' || String(box.payee || '').indexOf('木板钱') === 0 || String(box.payee || '').indexOf('弃货:') === 0 || isTruckAnn) {
       let items = []; try { items = JSON.parse(box.inv_items || '[]'); } catch (e2) { items = []; }
       if (!Array.isArray(items)) items = [];
       items = items.filter(it => it && String(it.inv || '').trim());
@@ -44931,6 +44931,7 @@ function _bsPayeeDisplaySrv(payee) {
   if (!p) return '';
   if (p.indexOf('员工:') === 0) { const rest = p.slice(3), i = rest.indexOf('|'); const co = i < 0 ? '' : rest.slice(0, i); const nm = i < 0 ? rest : rest.slice(i + 1); return '员工 ' + [co, nm].filter(Boolean).join(' · '); }
   if (p.indexOf('木板钱:') === 0) { const c = p.slice(4); return '木板钱' + (c ? ' · ' + c : ''); }
+  if (p.indexOf('弃货:') === 0) { const c = p.slice(3); return 'Bintique 弃货' + (c ? ' · ' + c : ''); }
   if (p.indexOf('卡车费:') === 0) { const c = p.slice(4); return '卡车费' + (c ? ' · ' + c : ''); }
   if (p.indexOf('存支票:') === 0) { const n = p.slice(4).split('|').filter(Boolean); return '存支票' + (n.length ? ' · ' + n.join('、') : ''); }
   if (p.indexOf('取支票:') === 0) { const n = p.slice(4).split('|').filter(Boolean); return '取支票' + (n.length ? ' · ' + n.join('、') : ''); }
@@ -46167,6 +46168,17 @@ app.get('/api/acct/liquidation-bills', requireAdmin, requireAcctView, async (req
     _acctAttachAnnTxns(rows);
     _acctInvoiceVerify(rows);
     res.json({ count: rows.length, rows, configured: !!process.env.LIQUIDATION_API_KEY, sync_error: _liqInvCache.error, synced_at: _liqInvCache.at || null });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 银行标注「Bintique 弃货」选账单用: 收入列销售发票、支出列采购发票 (前端按 direction 筛)
+app.get('/api/plaid/liquidation-bills', requireAdmin, requireRole('admin', 'cs', 'accounting'), async (req, res) => {
+  try {
+    const rows = ((await _liqFetchInvoices(req.query.fresh === '1')) || []).map(inv => ({
+      invoice_number: String(inv.invoice_number || '').trim(), customer: inv.entity_name || '', date: inv.invoice_date || '',
+      amount: Number(inv.total_amount) || 0, direction: inv.invoice_type === 'purchase' ? 'out' : 'in',
+    })).filter(r => r.invoice_number);
+    rows.sort((a, b) => String(b.date).localeCompare(String(a.date)) || b.invoice_number.localeCompare(a.invoice_number));
+    res.json({ rows, configured: !!process.env.LIQUIDATION_API_KEY, sync_error: _liqInvCache.error });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // 手动木板发票审核通过 → 推到 Bintique, 那边建成 SO (销售) / PO (采购) 订单, 不开发票: 在 Bintique 用批量发票合开
