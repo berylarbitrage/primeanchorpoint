@@ -34280,7 +34280,8 @@ async function openInvpForEdit(id) {
       // (avoids 40h appearing as 5.71 × 7 = 39.97).
       if (dates.length && item.hours) {
         emp._spread = true;
-        const totalHrs = item.hours;
+        // 手填加班是每天工时之外另加的，只把正常工时摊到每天，不然加班会重复算
+        const totalHrs = item.ot_manual === 2 ? (Number(item.regHours) || 0) : item.hours;
         const perDay = Math.round((totalHrs / dates.length) * 100) / 100;
         let acc = 0;
         dates.forEach((d, idx) => {
@@ -39222,11 +39223,11 @@ function renderInvpManualTable(skipSave) {
       <td style="padding:3px 4px;text-align:right;white-space:nowrap">
         <button type="button" tabindex="-1" class="invp-man-otreset" onclick="invpOtHrsReset(this)" title="恢复自动（按每周超 40 小时计算）" style="display:${_invpHasManualOt(emp) ? 'inline' : 'none'};border:none;background:none;color:#b45309;cursor:pointer;font-size:.85rem;padding:0 3px">↺</button><input type="number" class="invp-man-othrs" data-uid="${emp.uid}" value="${otHrs > 0 || _invpHasManualOt(emp) ? otHrs.toFixed(2) : ''}"
           min="0" step="any" placeholder="—"
-          title="默认按每周超 40 小时自动算。直接填数字 = 手动指定加班工时（总工时不满 40 也可以），正常工时 = 合计 − 加班；填 0 = 不算加班；清空 = 恢复自动"
+          title="默认按每周超 40 小时自动算。直接填数字 = 在每天工时之外另加的加班（总工时不满 40 也可以），合计 = 每天工时 + 加班；填 0 = 不算加班；清空 = 恢复自动"
           style="width:64px;text-align:right;border:1px solid ${_invpHasManualOt(emp) ? '#d97706' : 'var(--gray-200)'};border-radius:4px;padding:2px 5px;font-size:.83rem;background:${_invpHasManualOt(emp) ? '#fef3c7' : '#fff'};color:#b45309;font-weight:600"
           onfocus="this.select()" oninput="invpOtHrsEdited(this)" onchange="invpOtHrsCommit(this)">
       </td>
-      <td class="invp-man-totalhrs" style="padding:3px 6px;text-align:right;font-size:.84rem;white-space:nowrap">${totalHrs.toFixed(1)}h</td>
+      <td class="invp-man-totalhrs" style="padding:3px 6px;text-align:right;font-size:.84rem;white-space:nowrap">${(_invpHasManualOt(emp) ? regHrs + otHrs : totalHrs).toFixed(1)}h</td>
       <td class="invp-man-subtotal" style="padding:3px 6px;text-align:right;font-size:.84rem;white-space:nowrap;font-weight:600">$${subtotal.toFixed(2)}</td>
       <td class="invp-man-billed" style="padding:3px 6px;text-align:right;font-size:.84rem;white-space:nowrap;font-weight:700;color:${emp.markup ? '#1d4ed8' : '#64748b'}">${'$'+empBilled.toFixed(2)}</td>
       <td style="padding:3px 4px;white-space:nowrap">
@@ -39577,15 +39578,14 @@ function invpOtHrsEdited(inp) {
   window._invpDirty = true;
   invpUpdateRowTotal(row);
 }
-// 填完离开格子：加班不能超过合计工时，超了按合计工时算
+// 填完离开格子：每天工时已超 40 又手填加班时提醒一句，免得加班填重
 function invpOtHrsCommit(inp) {
   const row = inp.closest('tr');
   const emp = (window._invpManualEmps || []).find(e => String(e.uid) === String(row.dataset.uid));
   if (!emp) return;
   const total = [...row.querySelectorAll('.invp-man-day')].reduce((s, i) => s + (parseFloat(i.value) || 0), 0);
-  if (_invpHasManualOt(emp) && emp.manualOt > total + 0.001) {
-    showToast(`加班工时不能超过合计工时，已改为 ${total.toFixed(2)}h（加班包含在合计里，请先填每天工时）`, 'warning', 5000);
-    emp.manualOt = total > 0 ? Math.round(total * 100) / 100 : null;
+  if (_invpHasManualOt(emp) && emp.manualOt > 0 && total > 40.001) {
+    showToast(`每天工时已有 ${total.toFixed(2)}h（超过 40）。手填的加班是另外加的：正常 ${total.toFixed(2)}h + 加班 ${emp.manualOt.toFixed(2)}h。要按超 40 自动算，点 ↺`, 'warning', 7000);
   }
   invpUpdateRowTotal(row, true);
 }
@@ -39612,7 +39612,7 @@ function invpUpdateRowTotal(row, syncOt) {
   const regHrs = _sp.reg;
   const otHrs  = _sp.ot;
   const subtotal = regHrs * rate + otHrs * otRate;
-  row.querySelector('.invp-man-totalhrs').textContent = totalHrs.toFixed(1) + 'h';
+  row.querySelector('.invp-man-totalhrs').textContent = (_invpHasManualOt(emp) ? regHrs + otHrs : totalHrs).toFixed(1) + 'h';
   row.querySelector('.invp-man-reghrs').textContent = regHrs.toFixed(2) + 'h' + (emp && emp.fixedSplit ? ' 🔒' : '');
   const otCell = row.querySelector('.invp-man-othrs');
   const manualOt = _invpHasManualOt(emp);
@@ -42935,12 +42935,12 @@ function _invpDisplayWorkerName(n) { return String(n || '').replace(/^chinese[-_
 // 正常/加班拆分：默认按「每周超 40 小时算加班」规则；带 fixedSplit 的行
 // （Excel 导入的跨账期/补差价行，40h 规则复现不了它的拆分）锁定按 Excel 原样，
 // 保证导入后的金额与工资表完全一致。
-// 手填了加班工时 (manualOt, 0 也算) 的行最优先：加班 = 手填值，正常 = 合计 − 加班。
+// 手填了加班工时 (manualOt, 0 也算) 的行最优先：每天工时全算正常，手填的加班另外加，
+// 合计 = 每天工时 + 加班。
 function _invpHasManualOt(emp) { return !!emp && emp.manualOt != null; }
 function _invpRowSplit(emp, totalHrs) {
   if (_invpHasManualOt(emp)) {
-    const ot = Math.min(Math.max(Number(emp.manualOt) || 0, 0), totalHrs);
-    return { reg: Math.round((totalHrs - ot) * 10000) / 10000, ot };
+    return { reg: totalHrs, ot: Math.max(Number(emp.manualOt) || 0, 0) };
   }
   if (emp && emp.fixedSplit && ((Number(emp.fixedReg) || 0) + (Number(emp.fixedOt) || 0)) > 0) {
     return { reg: Number(emp.fixedReg) || 0, ot: Number(emp.fixedOt) || 0 };
@@ -43009,7 +43009,8 @@ function getInvpManualItems() {
       const billed = _invpRowBilled(emp, regAmt, otAmt, markup);
       const it = { name, category: emp.category || '', subcontractor: emp.subcontractor || '', referrer: emp.referrer || '', missedPay: emp.missedPay ? 1 : 0, note: emp.note || '', noteType: emp.noteType || '', noteDate: emp.noteDate || '', hours: totalHours, regHours, otHours, rate, otRate, total, regAmt, otAmt, markup, otFee: _invpOtFeeRate(), billed, employee_id: emp.linked_employee_id || null, employee_code: emp.linked_employee_code || '', employee_name: emp.linked_employee_name || '' };
       if (emp.fixedSplit) it.fixed_split = 1; // 重开发票时按原样恢复锁定
-      if (_invpHasManualOt(emp)) it.ot_manual = 1; // 手填的加班工时, 重开后保持
+      // 手填的加班工时, 重开后保持。2 = 加班在每天工时之外另加 (hours 含加班); 旧的 1 = 加班含在每天工时里
+      if (_invpHasManualOt(emp)) { it.ot_manual = 2; it.hours = Math.round((regHours + otHours) * 10000) / 10000; }
       if (Number(emp.stmtBilled) > 0) it.stmt_billed = Number(emp.stmtBilled); // SLM 对账单金额, 重开后照样用
       // 每天的工时随发票存档，重开后还原（按日期分类模板要用）；平均摊出来的不是真数据，不存
       if (!emp._spread) {
@@ -43315,13 +43316,16 @@ async function generateInvpPreview() {
             <td style="${cell};text-align:right;font-weight:600">$${r.a.toFixed(2)}</td></tr>`).join('') + sub(dh, da);
       }).join('');
       // 和员工汇总的差额 = 加班多出来的钱 (以及按天四舍五入的几分钱)
-      const adj = items.map(i => ({ i, a: Math.round(((i.total || 0) - (i.hours || 0) * (i.rate || 0)) * 100) / 100 })).filter(x => Math.abs(x.a) >= 0.005);
+      // 手填的加班不在每天工时里，这里按整个加班时薪列出来，工时也计入合计
+      const dayHrs = i => i.ot_manual ? (i.regHours || 0) : (i.hours || 0);
+      const adj = items.map(i => ({ i, a: Math.round(((i.total || 0) - dayHrs(i) * (i.rate || 0)) * 100) / 100 })).filter(x => Math.abs(x.a) >= 0.005);
+      grandH += items.reduce((s, i) => s + (i.ot_manual ? (i.otHours || 0) : 0), 0);
       if (adj.length) {
         const aa = adj.reduce((s, x) => s + x.a, 0);
         grandA += aa;
-        body += head('⏱ Overtime Premium') + adj.map((x, n) => `<tr style="background:${n % 2 ? '#f8fafc' : '#fff'}">
+        body += head(items.some(i => i.ot_manual && i.otHours > 0) ? '⏱ Overtime' : '⏱ Overtime Premium') + adj.map((x, n) => `<tr style="background:${n % 2 ? '#f8fafc' : '#fff'}">
             <td style="${cell};text-align:center;color:#64748b">${n + 1}</td>${nameTd(x.i)}${posTd(x.i)}
-            ${amtOnly ? '' : `<td style="${cell};text-align:right">${(x.i.otHours || 0) > 0 ? (x.i.otHours).toFixed(2) : ''}</td><td style="${cell};text-align:right">${(x.i.otHours || 0) > 0 ? '+$' + ((x.i.otRate || 0) - (x.i.rate || 0)).toFixed(2) : ''}</td>`}
+            ${amtOnly ? '' : `<td style="${cell};text-align:right">${(x.i.otHours || 0) > 0 ? (x.i.otHours).toFixed(2) : ''}</td><td style="${cell};text-align:right">${(x.i.otHours || 0) > 0 ? (x.i.ot_manual ? '$' + (x.i.otRate || 0).toFixed(2) : '+$' + ((x.i.otRate || 0) - (x.i.rate || 0)).toFixed(2)) : ''}</td>`}
             <td style="${cell};text-align:right;font-weight:600">$${x.a.toFixed(2)}</td></tr>`).join('') + sub(null, aa);
       }
       // 有天数里没工时的员工 (例如只填了总额) 合计会对不上，这种情况别用这个模板
