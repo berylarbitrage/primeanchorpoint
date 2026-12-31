@@ -6,9 +6,9 @@ const SITE = 'https://primeanchorworkforce.com';
 const TOOLS = 'https://primeanchorpoint.com';
 
 // 可以被搜索引擎收录的页面
-const INDEXED = new Set(['/', '/apply', '/privacy', '/terms', '/data-deletion']);
-// 也属于官网, 但不收录: 短信合规页必须写登记的公司名 (Prime Anchor Point LLC), 收录了就会被搜到
-const PUBLIC = new Set([...INDEXED, '/sms-terms', '/sms-consent-proof', '/robots.txt', '/sitemap.xml']);
+const INDEXED = new Set(['/', '/privacy', '/terms', '/data-deletion']);
+// 也属于官网, 但不收录: 招工页和短信合规页上有登记的公司名 (Prime Anchor Point LLC), 收录了就会被搜到
+const PUBLIC = new Set([...INDEXED, '/apply', '/sms-terms', '/sms-consent-proof', '/robots.txt', '/sitemap.xml']);
 
 const ASSET_RE = /\.(png|jpe?g|svg|gif|ico|css|js|webmanifest|woff2?|ttf|mp4|pdf)$/i;
 const BOUNCE_COOKIE = 'pa_site_redirect';
