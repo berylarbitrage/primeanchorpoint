@@ -4179,32 +4179,10 @@ setInterval(() => {
 // ─── Middleware ───
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
-// 旧域名/onrender 子域名 → 新域名 301 跳转 (只跳浏览器页面请求; API/webhook 不跳,
-// 避免 Twilio 等 POST 回调跟不上重定向而丢失; /healthz 不跳, 留给 Render 健康检查).
-// 旧域名的 DNS/证书保留期间, 所有旧链接/二维码仍然可用, 但访客地址栏统一变成新域名.
+// /healthz 不跳转, 留给 Render 健康检查
 app.get('/healthz', (req, res) => res.json({ ok: true }));
-app.use((req, res, next) => {
-  const host = String(req.get('host') || '').toLowerCase();
-  // 主域名 = primeanchorpoint.com (入职二维码统一印这个域); workforce 域名的
-  // 旧链接仍可达, 但访客地址栏统一跳成 point
-  const oldHost = /(^|\.)primeanchorworkforce\.com$/.test(host) || /\.onrender\.com$/.test(host);
-  // 图片等静态资源不跳转: 彩信附图走 onrender 直连域名 (/my-qr.png、/mms-test.png),
-  // 301 会把 Twilio 弹回抓不到的主域名 → 11200 发不出图; 资源文件也不需要地址栏统一
-  const isAssetPath = /\.(png|jpe?g|svg|gif|ico|css|js|webmanifest|woff2?|ttf|mp4|pdf)$/i.test(req.path);
-  if (oldHost && (req.method === 'GET' || req.method === 'HEAD') && !req.path.startsWith('/api/') && req.path !== '/healthz' && !isAssetPath) {
-    return res.redirect(301, 'https://primeanchorpoint.com' + req.originalUrl);
-  }
-  next();
-});
-// 搜索引擎屏蔽: 除公开页面(首页/招工/隐私条款等)外, 内部工具页和 API 全部 noindex,
-// 已被 Google 收录的(如 /sms-inbox)会在爬虫重访后被移出搜索结果
-const SEO_PUBLIC_PATHS = new Set(['/', '/index', '/index.html', '/apply', '/privacy', '/terms', '/sms-terms', '/sms-consent-proof', '/data-deletion', '/robots.txt', '/sitemap.xml']);
-app.use((req, res, next) => {
-  const p = req.path.replace(/\.html$/, '').toLowerCase() || '/';
-  const isAsset = /\.(png|jpe?g|svg|gif|ico|css|js|webmanifest|woff2?|ttf|mp4|pdf)$/i.test(req.path);
-  if (!SEO_PUBLIC_PATHS.has(p) && !isAsset) res.set('X-Robots-Tag', 'noindex, nofollow');
-  next();
-});
+// 官网 = primeanchorworkforce.com, 内部工具 = primeanchorpoint.com (不收录); 规则见 site-domain.js
+app.use(require('./site-domain').siteDomain);
 // Redirect *.html URLs to clean URLs (e.g. /admin.html → /admin). Preserve the query
 // string — dropping it broke links like /emp-doc-review.html?token=…&ids=… (the page
 // then saw no ids and showed 链接无效). Use 302 so a stale cached redirect can't pin a
